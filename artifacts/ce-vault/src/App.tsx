@@ -392,6 +392,43 @@ export default function App() {
     }
   }
 
+  async function handleSlipImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLoadingAction('scan-ocr');
+    try {
+      const imageBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('อ่านไฟล์รูปไม่สำเร็จ'));
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch('/api/transactions/scan-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64, filename: file.name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(`❌ OCR ไม่สำเร็จ: ${data.message || data.error || 'Error'}`);
+        return;
+      }
+      const p = data.parsed || {};
+      if (p.thb > 0) setScanThb(String(p.thb));
+      if (p.bank) setScanBank(String(p.bank));
+      if (p.account) setScanAccount(String(p.account));
+      if (p.sender) setScanSender(String(p.sender));
+      if (p.slipDate) setScanSlipDate(String(p.slipDate));
+      if (typeof p.confidence === 'number') setScanConfidence(String(p.confidence));
+      showToast(`🧠 OpenThai 2.1 OCR อ่านสลิปแล้ว (${data.ocr?.confidence ?? p.confidence}% · ${p.bank || ''} ฿${p.thb || 0}) — ตรวจข้อมูลแล้วกดรับสลิป`);
+    } catch (err) {
+      showToast(`❌ อ่านรูปสลิปไม่สำเร็จ: ${String(err)}`);
+    } finally {
+      setLoadingAction(null);
+    }
+  }
+
   async function handleScanSubmit(forceDuplicate = false) {
     setLoadingAction('scan');
     try {
@@ -2108,11 +2145,37 @@ export default function App() {
                 gap: '18px',
               }}
             >
-              <div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--t1)' }}>📷 รับสลิปใหม่ (Scan Slip)</div>
-                <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
-                  ระบบตรวจสอบบัญชี PIN ({summary?.pinnedBank.code}) และวันที่สลิปอัตโนมัติ
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--t1)' }}>📷 รับสลิปใหม่ (Scan Slip)</div>
+                  <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
+                    รองรับอ่านรูปสลิปจริงด้วย OpenThai 2.1 OCR · ตรวจบัญชี PIN ({summary?.pinnedBank.code || 'ยังไม่ตั้ง'}) อัตโนมัติ
+                  </div>
                 </div>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '9px 14px',
+                    borderRadius: '10px',
+                    background: 'var(--c)',
+                    color: 'var(--on-c)',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    cursor: loadingAction === 'scan-ocr' ? 'wait' : 'pointer',
+                    opacity: loadingAction === 'scan-ocr' ? 0.7 : 1,
+                  }}
+                >
+                  {loadingAction === 'scan-ocr' ? '⏳ กำลังอ่านสลิป...' : '🧠 อัปโหลดรูปสลิป (OpenThai 2.1 OCR)'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    disabled={loadingAction === 'scan-ocr'}
+                    onChange={handleSlipImageUpload}
+                  />
+                </label>
               </div>
 
               {/* 1-Click Quick Scenarios (demo only — hidden in live mode so test values never enter the real ledger) */}

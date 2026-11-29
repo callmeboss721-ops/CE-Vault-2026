@@ -26,6 +26,10 @@ import {
   sanitizeBot,
   summarizeFleet,
 } from './botFleet.mjs';
+import {
+  runOpenThaiOcrBuffer,
+  parseThaiSlipText,
+} from './slipOcr.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.CE_DATA_DIR || path.join(__dirname, '..', 'data');
@@ -678,6 +682,31 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // OCR real slip image via OpenThai 2.1 OCR Text (CPU)
+    if (req.method === 'POST' && pathname === '/api/transactions/scan-image') {
+      const body = await parseJsonBody(req);
+      const rawB64 = String(body.imageBase64 || '').trim();
+      if (!rawB64) {
+        return sendJson(res, 400, { ok: false, error: 'missing_image', message: 'กรุณาแนบรูปสลิป (imageBase64 required)' });
+      }
+      const cleanB64 = rawB64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+      const buf = Buffer.from(cleanB64, 'base64');
+      if (!buf.length || buf.length > 10 * 1024 * 1024) {
+        return sendJson(res, 400, { ok: false, error: 'invalid_image', message: 'ไฟล์รูปไม่ถูกต้องหรือใหญ่เกิน 10MB' });
+      }
+      const ext = /\.png$/i.test(String(body.filename || '')) ? '.png' : '.jpg';
+      const ocr = await runOpenThaiOcrBuffer(buf, ext);
+      if (!ocr.ok) {
+        return sendJson(res, 503, { ok: false, error: ocr.error || 'ocr_unavailable', message: ocr.message || 'OpenThai 2.1 OCR ไม่พร้อมใช้งาน' });
+      }
+      const parsed = parseThaiSlipText(ocr.text, ocr.confidence, state.pinnedBank?.code || '');
+      return sendJson(res, 200, {
+        ok: true,
+        ocr: { engine: ocr.engine, text: ocr.text, confidence: ocr.confidence, lineCount: ocr.lineCount },
+        parsed,
+      });
+    }
+
     // Scan / Intake new slip
     if (req.method === 'POST' && pathname === '/api/transactions/scan') {
       const body = await parseJsonBody(req);
@@ -1128,6 +1157,36 @@ const server = http.createServer(async (req, res) => {
           }
           return sendJson(res, 200, { ok: true, handled: 'smart-pin', parsed, sent, pinned: Boolean(pinRes?.ok) });
         }
+      }
+
+      // 1b. Auto-OCR slip photo sent in Telegram group/chat via OpenThai 2.1 OCR Text
+      if (Array.isArray(msg?.photo) && msg.photo.length > 0 && CFG.integrations.telegram.botToken) {
+        const bestPhoto = msg.photo[msg.photo.length - 1];
+        try {
+          const gf = await fetch(`https://api.telegram.org/bot${CFG.integrations.telegram.botToken}/getFile?file_id=${encodeURIComponent(bestPhoto.file_id)}`);
+          const gfj = await gf.json();
+          const filePath = gfj?.result?.file_path;
+          if (filePath) {
+            const imgRes = await fetch(`https://api.telegram.org/file/bot${CFG.integrations.telegram.botToken}/${filePath}`);
+            const imgBuf = Buffer.from(await imgRes.arrayBuffer());
+            const ocr = await runOpenThaiOcrBuffer(imgBuf, path.extname(filePath) || '.jpg');
+            if (ocr.ok) {
+              const parsed = parseThaiSlipText(ocr.text, ocr.confidence, state.pinnedBank?.code || '');
+              if (parsed.thb > 0) {
+                const text = [
+                  '◈ CE VAULT · OpenThai 2.1 OCR',
+                  `💵 ยอดเงิน (THB): ฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+                  `🏦 ธนาคาร: ${parsed.bank}${parsed.account ? ` · ${parsed.account}` : ''}`,
+                  `👤 ผู้โอน: ${parsed.sender}`,
+                  `🗓 วันที่สลิป: ${parsed.slipDate}`,
+                  `🎯 ความแม่นยำ OCR: ${parsed.confidence}%`,
+                ].join('\n');
+                const sent = await sendReply(text, 'webhook-slip-ocr');
+                return sendJson(res, 200, { ok: true, handled: 'slip-ocr', parsed, sent });
+              }
+            }
+          }
+        } catch {}
       }
 
       // 2. Parse slash commands (supports /cmd, /cmd@BotName, and multiline arguments)
