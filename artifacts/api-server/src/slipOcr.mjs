@@ -7,6 +7,8 @@ import { THAI_BANKS, formatThaiSlipDateTime } from './smartPin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = path.join(__dirname, 'ocr_runner.py');
+const VENV_PY = path.resolve(__dirname, '..', '..', '..', '.venv', 'bin', 'python3');
+const PYTHON_BIN = fs.existsSync(VENV_PY) ? VENV_PY : 'python3';
 
 const THAI_MONTHS = {
   'ม.ค.': 1, 'มกราคม': 1, 'ก.พ.': 2, 'กุมภาพันธ์': 2, 'มี.ค.': 3, 'มีนาคม': 3,
