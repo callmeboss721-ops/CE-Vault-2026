@@ -30,6 +30,7 @@ import {
 import {
   runOpenThaiOcrBuffer,
   parseThaiSlipText,
+  renderDynamicScanMp4,
 } from './slipOcr.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -850,13 +851,23 @@ const server = http.createServer(async (req, res) => {
               slipTime: slipDate,
               blocked: false,
             });
-        const scanAnim = dateMismatch || status === 'MISMATCH' ? 'alert' : status === 'REVIEW' ? 'match' : 'in';
-        void sendTelegramAnimation(
-          CFG,
-          scanAnim,
-          cardText,
-          { event: dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan', parseMode: '' }
-        );
+        const fxKind = status === 'READY' ? 'ok' : (status === 'MISMATCH' || dateMismatch ? 'alert' : 'review');
+        void (async () => {
+          const dynMp4 = await renderDynamicScanMp4({ thb, rate: state.rate, usdt: usdtExpected, bank, kind: fxKind });
+          await sendTelegramAnimation(
+            CFG,
+            'ocr',
+            cardText,
+            {
+              event: dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan',
+              parseMode: '',
+              customMp4Path: dynMp4 || undefined,
+              width: 640,
+              height: 360,
+            }
+          );
+          if (dynMp4) { try { fs.unlinkSync(dynMp4); } catch {} }
+        })();
       }
 
       return sendJson(res, 201, {
@@ -1285,6 +1296,9 @@ const server = http.createServer(async (req, res) => {
           overrideChatId: chatId,
           replyMarkup: extra.replyMarkup ?? QUICK_KB,
           effectId: extra.effectId ?? (anim === 'settled' ? TG_EFFECTS.party : anim === 'pin' ? TG_EFFECTS.fire : TG_EFFECTS.thumbsup),
+          customMp4Path: extra.customMp4Path,
+          width: extra.width,
+          height: extra.height,
         });
 
       // 1. Auto-format & re-pin when someone pins a raw bank message in Telegram
@@ -1430,7 +1444,20 @@ const server = http.createServer(async (req, res) => {
                     ],
                   ];
 
-            const sent = await sendAnim(stepAnim, lines.join('\n'), 'webhook-slip-ocr', {
+            const fxKind = status === 'READY' ? 'ok' : (status === 'MISMATCH' || dateMismatch ? 'alert' : 'review');
+            const dynMp4 = await renderDynamicScanMp4({
+              slipBuffer: imgBuf,
+              ext: path.extname(filePath) || '.jpg',
+              thb: parsed.thb,
+              rate: state.rate,
+              usdt: usdtExpected,
+              bank: parsed.bank,
+              kind: fxKind,
+            });
+            const sent = await sendAnim('ocr', lines.join('\n'), 'webhook-slip-ocr', {
+              customMp4Path: dynMp4 || undefined,
+              width: 640,
+              height: 360,
               replyMarkup: {
                 inline_keyboard: [
                   ...txButtons,
@@ -1438,6 +1465,7 @@ const server = http.createServer(async (req, res) => {
                 ],
               },
             });
+            if (dynMp4) { try { fs.unlinkSync(dynMp4); } catch {} }
             return sendJson(res, 200, { ok: true, handled: 'slip-ocr', tx: newTx, parsed, sent });
           }
         } catch (err) {

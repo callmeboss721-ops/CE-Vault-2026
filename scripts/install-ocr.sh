@@ -8,7 +8,7 @@ MODEL_DIR="$ROOT_DIR/artifacts/api-server/ocr-model"
 echo "🧠 [CE-Vault] Installing Python onnxruntime + OpenThai 2.1 OCR Text (6.6 MB)..."
 python3 -m venv "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --no-cache-dir -q --upgrade pip
-"$VENV_DIR/bin/pip" install --no-cache-dir -q "numpy>=2.0,<3" opencv-python-headless pyclipper onnxruntime huggingface_hub
+"$VENV_DIR/bin/pip" install --no-cache-dir -q "numpy>=2.0,<3" opencv-python-headless pyclipper onnxruntime huggingface_hub imageio-ffmpeg
 
 if [ ! -d "$MODEL_DIR/runtime" ]; then
   "$VENV_DIR/bin/python" -c "

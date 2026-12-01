@@ -7,8 +7,34 @@ import { THAI_BANKS, formatThaiSlipDateTime } from './smartPin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = path.join(__dirname, 'ocr_runner.py');
+const FX_RUNNER = path.join(__dirname, 'render_scan_fx.py');
 const VENV_PY = path.resolve(__dirname, '..', '..', '..', '.venv', 'bin', 'python3');
 const PYTHON_BIN = fs.existsSync(VENV_PY) ? VENV_PY : 'python3';
+
+export function renderDynamicScanMp4({ slipBuffer, ext = '.jpg', thb = 0, rate = 34, usdt = 0, bank = 'BANK', kind = 'ok' } = {}) {
+  return new Promise((resolve) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const tmpSlip = slipBuffer ? path.join(os.tmpdir(), `ce-fx-slip-${id}${ext}`) : '-';
+    const outMp4 = path.join(os.tmpdir(), `ce-fx-out-${id}.mp4`);
+    try {
+      if (slipBuffer) fs.writeFileSync(tmpSlip, slipBuffer);
+    } catch {
+      return resolve(null);
+    }
+    execFile(
+      PYTHON_BIN,
+      [FX_RUNNER, tmpSlip, String(thb), String(rate), String(usdt), String(bank || 'BANK'), String(kind), outMp4],
+      { timeout: 25000 },
+      (err) => {
+        if (slipBuffer) {
+          try { fs.unlinkSync(tmpSlip); } catch {}
+        }
+        if (err || !fs.existsSync(outMp4)) return resolve(null);
+        resolve(outMp4);
+      }
+    );
+  });
+}
 
 const THAI_MONTHS = {
   'ม.ค.': 1, 'มกราคม': 1, 'ก.พ.': 2, 'กุมภาพันธ์': 2, 'มี.ค.': 3, 'มีนาคม': 3,

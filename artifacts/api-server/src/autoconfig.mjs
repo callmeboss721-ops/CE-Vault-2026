@@ -363,14 +363,14 @@ export async function sendTelegramAnimation(
   cfg,
   animName,
   caption,
-  { event = 'animation', overrideToken, overrideChatId, parseMode = 'HTML', replyMarkup, effectId } = {}
+  { event = 'animation', overrideToken, overrideChatId, parseMode = 'HTML', replyMarkup, effectId, customMp4Path, width, height } = {}
 ) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
   if (!token || !chatId) {
     return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
   }
-  const mp4Path = path.join(ANIM_DIR, `${animName}.mp4`);
+  const mp4Path = customMp4Path && fs.existsSync(customMp4Path) ? customMp4Path : path.join(ANIM_DIR, `${animName}.mp4`);
   if (!fs.existsSync(mp4Path)) {
     return sendTelegramDetailed(cfg, caption, { event, overrideToken, overrideChatId });
   }
@@ -383,8 +383,8 @@ export async function sendTelegramAnimation(
     if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
     // message_effect_id is supported in private chats (positive numeric chat_id)
     if (effectId && /^\d+$/.test(chatId)) form.append('message_effect_id', effectId);
-    form.append('width', '400');
-    form.append('height', '480');
+    form.append('width', String(width || (animName === 'ocr' ? 640 : 400)));
+    form.append('height', String(height || (animName === 'ocr' ? 360 : 480)));
     form.append('animation', new Blob([fs.readFileSync(mp4Path)], { type: 'video/mp4' }), `${animName}.mp4`);
     const r = await fetch(`https://api.telegram.org/bot${token}/sendAnimation`, {
       method: 'POST',
