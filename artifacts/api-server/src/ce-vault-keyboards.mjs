@@ -1,4 +1,4 @@
-// AUTO-GENERATED from ce-vault-keyboards.ts (Node ESM runtime). Edit the .ts source and re-transpile.
+// AUTO-GENERATED from ce-vault-keyboards.ts
 /**
  * CE VAULT · State-Based Telegram Inline Keyboards (v2.3)
  * ออกแบบสำหรับจอมือถือ Telegram:
@@ -108,9 +108,10 @@ export function settledKeyboard(txId, deskUrl = DEFAULT_DESK_URL) {
     return {
         inline_keyboard: [
             [
+                { text: "🧾 ออกใบเสร็จลูกค้า", callback_data: safeCallback("tx:receipt", txId) },
                 { text: "📊 สรุปรอบนี้", callback_data: "summary:show" },
-                deskButton("🌐 ดูรายการใน Desk", deskUrl, txId),
             ],
+            [deskButton("🌐 ดูรายการใน Desk", deskUrl, txId)],
         ],
     };
 }

@@ -127,9 +127,10 @@ export function settledKeyboard(txId: string, deskUrl = DEFAULT_DESK_URL): Inlin
   return {
     inline_keyboard: [
       [
+        { text: "🧾 ออกใบเสร็จลูกค้า", callback_data: safeCallback("tx:receipt", txId) },
         { text: "📊 สรุปรอบนี้", callback_data: "summary:show" },
-        deskButton("🌐 ดูรายการใน Desk", deskUrl, txId),
       ],
+      [deskButton("🌐 ดูรายการใน Desk", deskUrl, txId)],
     ],
   };
 }
