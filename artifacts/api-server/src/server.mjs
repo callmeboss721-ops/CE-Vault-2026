@@ -252,6 +252,29 @@ function saveState(state) {
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
 }
 
+// Per-room (Telegram chatId) rate & PIN isolation so each room uses its own rate and PIN!
+function getRoom(state, chatId) {
+  if (!state.rooms || typeof state.rooms !== 'object') state.rooms = {};
+  const key = String(chatId || '').trim();
+  if (!key) {
+    return { rate: state.rate, rateMode: state.rateMode || 'auto', pinnedBank: state.pinnedBank, limitThb: state.limitThb };
+  }
+  if (!state.rooms[key]) {
+    state.rooms[key] = {
+      rate: Number(state.rate) || 34.0,
+      rateMode: state.rateMode || 'auto',
+      limitThb: Number(state.limitThb) || 500000,
+      pinnedBank: state.pinnedBank ? { ...state.pinnedBank } : { ...NO_PIN },
+      title: '',
+    };
+  }
+  const r = state.rooms[key];
+  if (r.rateMode === 'auto' && market.rate) {
+    r.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+  }
+  return r;
+}
+
 function computeSummary(state) {
   const activeStatuses = new Set(['READY', 'PENDING', 'SETTLED', 'SHORT']);
   let usedThb = 0;
@@ -386,6 +409,11 @@ async function refreshMarket() {
     state.rateMode = 'auto';
   } else if (state.rateMode === 'auto') {
     state.rate = autoDesk;
+  }
+  if (state.rooms && typeof state.rooms === 'object') {
+    for (const r of Object.values(state.rooms)) {
+      if (r && r.rateMode === 'auto') r.rate = autoDesk;
+    }
   }
   saveState(state);
 }
@@ -699,12 +727,14 @@ const server = http.createServer(async (req, res) => {
       const ext = /\.png$/i.test(String(body.filename || '')) ? '.png' : '.jpg';
       const ocr = await runOpenThaiOcrBuffer(buf, ext);
       if (!ocr.ok) {
-        return sendJson(res, 503, { ok: false, error: ocr.error || 'ocr_unavailable', message: 'ระบบอ่านสลิป ซิมเน็ตกระต่าย ไม่พร้อมใช้งานชั่วคราว' });
+        return sendJson(res, 503, { ok: false, error: ocr.error || 'ocr_unavailable', message: 'ระบบสแกนสลิป CE VISION ไม่พร้อมใช้งานชั่วคราว' });
       }
-      const parsed = parseThaiSlipText(ocr.text, ocr.confidence, state.pinnedBank?.code || '');
+      const roomPin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
+            const roomRate = Number(room.rate || state.rate);
+            const parsed = parseThaiSlipText(ocr.text, ocr.confidence, roomPin?.code || '');
       return sendJson(res, 200, {
         ok: true,
-        ocr: { engine: 'rabbit-net', text: ocr.text, confidence: ocr.confidence, lineCount: ocr.lineCount },
+        ocr: { engine: 'ce-vision', text: ocr.text, confidence: ocr.confidence, lineCount: ocr.lineCount },
         parsed,
       });
     }
@@ -748,7 +778,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       let status = 'READY';
-      let notes = '🐇 ซิมเน็ตกระต่าย ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓';
+      let notes = '◈ CE VISION ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓';
 
       if (confidence < 60) {
         return sendJson(res, 422, {
@@ -1248,24 +1278,30 @@ const server = http.createServer(async (req, res) => {
         await answerCallbackQuery(CFG, cb.id, '⏳ กำลังอัปเดต...');
         if (data === 'rate:auto') {
           await refreshMarket();
-          state.rateMode = 'auto';
-          if (market.rate) state.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+          const room = getRoom(state, cbChatId);
+          room.rateMode = 'auto';
+          if (market.rate) room.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+          if (String(cbChatId) === String(CFG.integrations.telegram.chatId)) {
+            state.rateMode = 'auto';
+            state.rate = room.rate;
+          }
           saveState(state);
           const sent = await sendTelegramAnimation(
             CFG,
             'rate',
-            `<b>🤖 ตั้งเรทอัตโนมัติตาม Binance TH</b>\n💱 DESK: <code>${state.rate.toFixed(2)}</code> THB/USDT\n📈 MARKET: <code>${(market.rate ?? state.marketRate).toFixed(2)}</code> THB/USDT`,
+            `<b>◈ CE VISION · ตั้งเรทห้องนี้อัตโนมัติ</b>\n💱 เรทห้องนี้: <code>${room.rate.toFixed(2)}</code> THB/USDT (AUTO)\n📈 Binance TH: <code>${(market.rate ?? state.marketRate).toFixed(2)}</code> THB/USDT`,
             { event: 'cb-rate-auto', overrideChatId: cbChatId, effectId: TG_EFFECTS.thumbsup }
           );
           return sendJson(res, 200, { ok: true, handled: 'cb-rate-auto', sent });
         }
         if (data === 'rate:refresh' || data === 'status:refresh') {
           await refreshMarket();
+          const room = getRoom(state, cbChatId);
           const s = computeSummary(state);
           const sent = await sendTelegramAnimation(
             CFG,
             data === 'rate:refresh' ? 'rate' : 'settled',
-            `<b>◈ CE VAULT · ${s.cycle}</b>\n💱 DESK: <code>${s.rate.toFixed(2)}</code> (MKT <code>${(market.rate ?? s.marketRate).toFixed(2)}</code>)\n💵 รับเงิน: <code>฿${s.receivedThb.toLocaleString()}</code> · 💎 โอนแล้ว: <code>${s.sentUsdt.toFixed(2)} USDT</code>`,
+            `<b>◈ CE VISION · ${s.cycle}</b>\n💱 เรทห้องนี้: <code>${room.rate.toFixed(2)}</code> (${room.rateMode === 'auto' ? 'AUTO' : 'MANUAL'} · MKT <code>${(market.rate ?? s.marketRate).toFixed(2)}</code>)\n💵 รับเงินรวม: <code>฿${s.receivedThb.toLocaleString()}</code> · 💎 โอนแล้ว: <code>${s.sentUsdt.toFixed(2)} USDT</code>`,
             { event: `cb-${data}`, overrideChatId: cbChatId, effectId: TG_EFFECTS.thumbsup }
           );
           return sendJson(res, 200, { ok: true, handled: `cb-${data}`, sent });
@@ -1276,6 +1312,9 @@ const server = http.createServer(async (req, res) => {
       const msg = update?.message || update?.channel_post;
       const chatId = msg?.chat?.id ? String(msg.chat.id) : null;
       if (!chatId) return sendJson(res, 200, { ok: true, handled: 'ignored' });
+      const room = getRoom(state, chatId);
+      room.title = msg?.chat?.title || msg?.chat?.first_name || room.title || chatId;
+      const isMainOpsChat = String(chatId) === String(CFG.integrations.telegram.chatId);
 
       const QUICK_KB = {
         inline_keyboard: [
@@ -1304,16 +1343,21 @@ const server = http.createServer(async (req, res) => {
       // 1. Auto-format & re-pin when someone pins a raw bank message in Telegram
       const pinnedRaw = msg?.pinned_message?.text || msg?.pinned_message?.caption || '';
       if (pinnedRaw && !pinnedRaw.includes('◈ CE EMPIRE · ข้อมูลบัญชีรับเงิน')) {
-        const parsed = parseSmartPinText(pinnedRaw, state.limitThb);
+        const parsed = parseSmartPinText(pinnedRaw, room.limitThb || state.limitThb);
         if (parsed) {
-          state.pinnedBank = {
+          const newPin = {
             code: parsed.code,
             name: parsed.name,
             account: parsed.account,
             holder: parsed.holder,
             updatedAt: `${nowHHMM()} น.`,
           };
-          state.limitThb = parsed.limitThb;
+          room.pinnedBank = newPin;
+          room.limitThb = parsed.limitThb;
+          if (isMainOpsChat || !state.pinnedBank?.account) {
+            state.pinnedBank = { ...newPin };
+            state.limitThb = parsed.limitThb;
+          }
           const idx = state.banks.findIndex((b) => String(b.code).toUpperCase() === parsed.code.toUpperCase() && b.account === parsed.account);
           if (idx >= 0) state.banks[idx] = { code: parsed.code, name: parsed.name, account: parsed.account, holder: parsed.holder };
           else state.banks.unshift({ code: parsed.code, name: parsed.name, account: parsed.account, holder: parsed.holder });
@@ -1328,7 +1372,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // 1b. Auto-OCR slip photo sent in Telegram group/chat (ซิมเน็ตกระต่าย · 5-Step Flow)
+      // 1b. Auto-OCR slip photo sent in Telegram group/chat (◈ CE VISION · Per-Room Rate & 5-Step Flow)
       const tgToken = CFG.integrations.telegram.token;
       if (Array.isArray(msg?.photo) && msg.photo.length > 0 && tgToken) {
         const bestPhoto = msg.photo[msg.photo.length - 1];
@@ -1354,8 +1398,8 @@ const server = http.createServer(async (req, res) => {
               return sendJson(res, 200, { ok: true, handled: 'slip-no-amount', parsed, sent });
             }
 
-            const pinCode = String(state.pinnedBank?.code || '').toUpperCase();
-            const pinAcct = String(state.pinnedBank?.account || '');
+            const pinCode = String(roomPin?.code || '').toUpperCase();
+            const pinAcct = String(roomPin?.account || '');
             const todayDate = formatThaiSlipDateTime().split(' ')[0];
             const dateMismatch = Boolean(parsed.slipDate) && parsed.slipDate.split(' ')[0] !== todayDate;
             const bankMatch = !pinAcct || parsed.bank.toUpperCase() === pinCode;
@@ -1388,7 +1432,7 @@ const server = http.createServer(async (req, res) => {
               alertNote = 'กรุณาตรวจสอบยอดและผู้โอนก่อนกดยืนยัน';
             }
 
-            const usdtExpected = Number((parsed.thb / state.rate).toFixed(2));
+            const usdtExpected = Number((parsed.thb / roomRate).toFixed(2));
             const maxExisting = state.transactions.reduce((m, t) => {
               const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
               return n > m ? n : m;
@@ -1400,7 +1444,9 @@ const server = http.createServer(async (req, res) => {
               thb: parsed.thb,
               usdtExpected,
               usdtSent: 0,
-              rate: state.rate,
+              rate: roomRate,
+              chatId,
+              roomTitle: room.title,
               bank: parsed.bank,
               account: parsed.account || pinAcct || '-',
               sender: parsed.sender,
@@ -1411,17 +1457,17 @@ const server = http.createServer(async (req, res) => {
               confidence: parsed.confidence,
               fingerprint: `FP-${parsed.thb}-${parsed.bank}-${parsed.sender}-${parsed.slipDate}`,
               settlements: [],
-              notes: alertNote || '🐇 ซิมเน็ตกระต่าย ✓ · รับสลิปผ่าน Telegram',
+              notes: alertNote || '◈ CE VISION ✓ · รับสลิปผ่าน Telegram',
             };
             state.transactions.unshift(newTx);
             saveState(state);
 
             const lines = [
-              '<b>◈ CE EMPIRE · 🐇 ซิมเน็ตกระต่าย</b>',
+              '<b>◈ CE VISION · ระบบสแกนอัจฉริยะ CE</b>',
               `<b>${stepHeader}</b>`,
               `🆔 รายการ: <code>${newTx.id}</code>`,
               `💵 ยอดรับ (THB): <code>฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
-              `📈 เรทโต๊ะ: <code>${state.rate.toFixed(2)}</code> → 💎 <code>${usdtExpected.toFixed(2)} USDT</code>`,
+              `📈 เรทห้องนี้: <code>${roomRate.toFixed(2)}</code> → 💎 <code>${usdtExpected.toFixed(2)} USDT</code>`,
               `🏦 ปลายทาง: <code>${parsed.bank}</code>${parsed.account ? ` · <code>${parsed.account}</code>` : ''}`,
               `👤 ผู้โอน: ${parsed.sender}`,
               `🗓 สลิป: <code>${parsed.slipDate}</code>`,
@@ -1449,7 +1495,7 @@ const server = http.createServer(async (req, res) => {
               slipBuffer: imgBuf,
               ext: path.extname(filePath) || '.jpg',
               thb: parsed.thb,
-              rate: state.rate,
+              rate: roomRate,
               usdt: usdtExpected,
               bank: parsed.bank,
               kind: fxKind,
@@ -1483,34 +1529,40 @@ const server = http.createServer(async (req, res) => {
       const arg = (cmdMatch[2] || '').trim();
 
       if (cmd === 'pin') {
+        const activePin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
         if (!arg) {
-          if (!state.pinnedBank?.account) {
-            const sent = await sendAnim('alert', '⚠️ ยังไม่ได้ตั้งบัญชีรับเงิน (No PIN)\nพิมพ์: /pin ชื่อ-สกุล เลขบัญชี ธนาคาร วงเงิน\nเช่น: /pin ศักดิ์ดา อุบลภาพ 3074087884 ไทยพาณิชย์ วงเงิน 500000', 'webhook-pin-show');
+          if (!activePin?.account) {
+            const sent = await sendAnim('alert', '⚠️ ห้องนี้ยังไม่ได้ตั้งบัญชีรับเงิน (No PIN)\nพิมพ์: /pin ชื่อ-สกุล เลขบัญชี ธนาคาร วงเงิน\nเช่น: /pin ศักดิ์ดา อุบลภาพ 3074087884 ไทยพาณิชย์ วงเงิน 500000', 'webhook-pin-show');
             return sendJson(res, 200, { ok: true, handled: 'pin-empty', sent });
           }
           const card = formatSmartPinCard({
-            code: state.pinnedBank.code,
-            account: state.pinnedBank.account,
-            holder: state.pinnedBank.holder,
-            limitThb: state.limitThb,
+            code: activePin.code,
+            account: activePin.account,
+            holder: activePin.holder,
+            limitThb: room.limitThb || state.limitThb,
           });
           const sent = await sendAnim('pin', card, 'webhook-pin-show');
           return sendJson(res, 200, { ok: true, handled: 'pin-show', sent });
         }
 
-        const parsed = parseSmartPinText(arg, state.limitThb);
+        const parsed = parseSmartPinText(arg, room.limitThb || state.limitThb);
         if (!parsed) {
           const sent = await sendAnim('alert', '❌ อ่านข้อมูลบัญชีไม่สำเร็จ กรุณาระบุชื่อ เลขบัญชี และธนาคาร\nเช่น:\n/pin ศักดิ์ดา อุบลภาพ 3074087884 ไทยพาณิชย์ วงเงิน 500000', 'webhook-pin-error');
           return sendJson(res, 200, { ok: true, handled: 'pin-parse-failed', sent });
         }
-        state.pinnedBank = {
+        const newPin = {
           code: parsed.code,
           name: parsed.name,
           account: parsed.account,
           holder: parsed.holder,
           updatedAt: `${nowHHMM()} น.`,
         };
-        state.limitThb = parsed.limitThb;
+        room.pinnedBank = newPin;
+        room.limitThb = parsed.limitThb;
+        if (isMainOpsChat || !state.pinnedBank?.account) {
+          state.pinnedBank = { ...newPin };
+          state.limitThb = parsed.limitThb;
+        }
         const idx = state.banks.findIndex((b) => String(b.code).toUpperCase() === parsed.code.toUpperCase() && b.account === parsed.account);
         if (idx >= 0) state.banks[idx] = { code: parsed.code, name: parsed.name, account: parsed.account, holder: parsed.holder };
         else state.banks.unshift({ code: parsed.code, name: parsed.name, account: parsed.account, holder: parsed.holder });
@@ -1527,10 +1579,14 @@ const server = http.createServer(async (req, res) => {
       if (cmd === 'rate') {
         await refreshMarket();
         if (arg.toLowerCase() === 'auto') {
-          state.rateMode = 'auto';
-          if (market.rate) state.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+          room.rateMode = 'auto';
+          if (market.rate) room.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+          if (isMainOpsChat) {
+            state.rateMode = 'auto';
+            state.rate = room.rate;
+          }
           saveState(state);
-          const sent = await sendAnim('rate', `🤖 ตั้งเรทอัตโนมัติตาม Binance TH\n💱 DESK: ${state.rate.toFixed(2)} THB/USDT (+${CFG.rateSpread})\n📈 MARKET: ${(market.rate ?? state.marketRate).toFixed(2)} THB/USDT`, 'webhook-rate');
+          const sent = await sendAnim('rate', `<b>◈ CE VISION · ตั้งเรทห้องนี้อัตโนมัติ</b>\n💱 เรทห้องนี้: <code>${room.rate.toFixed(2)}</code> THB/USDT (+${CFG.rateSpread})\n📈 Binance TH: <code>${(market.rate ?? state.marketRate).toFixed(2)}</code> THB/USDT`, 'webhook-rate');
           return sendJson(res, 200, { ok: true, handled: 'rate-auto', sent });
         }
         if (arg) {
@@ -1539,21 +1595,25 @@ const server = http.createServer(async (req, res) => {
             const sent = await sendAnim('alert', '❌ เรทไม่ถูกต้อง พิมพ์ /rate 34.50 หรือ /rate auto', 'webhook-rate-error');
             return sendJson(res, 200, { ok: true, handled: 'rate-invalid', sent });
           }
-          state.rate = Number(val.toFixed(2));
-          state.rateMode = 'manual';
+          room.rate = Number(val.toFixed(2));
+          room.rateMode = 'manual';
+          if (isMainOpsChat) {
+            state.rate = room.rate;
+            state.rateMode = 'manual';
+          }
           saveState(state);
-          const sent = await sendAnim('rate', `💱 ตั้งเรทโต๊ะ (Manual) เป็น ${state.rate.toFixed(2)} THB/USDT\n📈 MARKET: ${(market.rate ?? state.marketRate).toFixed(2)} THB/USDT (Binance TH)`, 'webhook-rate');
-          return sendJson(res, 200, { ok: true, handled: 'rate-set', sent });
+          const sent = await sendAnim('rate', `<b>◈ CE VISION · ตั้งเรทประจำห้องนี้แล้ว</b>\n💱 เรทห้องนี้: <code>${room.rate.toFixed(2)}</code> THB/USDT (MANUAL)\n📈 Binance TH: <code>${(market.rate ?? state.marketRate).toFixed(2)}</code> THB/USDT`, 'webhook-rate');
+          return sendJson(res, 200, { ok: true, handled: 'rate-set', sent, roomRate: room.rate });
         }
         const mkt = market.rate ?? state.marketRate;
         const text = [
-          '◈ CE VAULT · RATE',
-          `💱 DESK: ${state.rate.toFixed(2)} THB/USDT (${state.rateMode === 'auto' ? 'AUTO' : 'MANUAL'})`,
-          `📈 MARKET: ${mkt.toFixed(2)} THB/USDT · ${market.source || 'Binance TH'}`,
+          '<b>◈ CE VISION · RATE (เรทประจำห้องนี้)</b>',
+          `💱 เรทห้องนี้: <code>${room.rate.toFixed(2)}</code> THB/USDT (${room.rateMode === 'auto' ? 'AUTO' : 'MANUAL'})`,
+          `📈 ตลาด Binance TH: <code>${mkt.toFixed(2)}</code> THB/USDT`,
           `⏱️ ${nowHHMM()} น.`,
         ].join('\n');
         const sent = await sendAnim('rate', text, 'webhook-rate');
-        return sendJson(res, 200, { ok: true, handled: 'rate-show', sent });
+        return sendJson(res, 200, { ok: true, handled: 'rate-show', sent, roomRate: room.rate });
       }
 
       if (cmd === 'status' || cmd === 'summary' || cmd === 'vault') {

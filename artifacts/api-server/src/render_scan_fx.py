@@ -31,31 +31,33 @@ if bg is None:
 else:
     bg = cv2.resize(bg, (W, H), interpolation=cv2.INTER_AREA)
 
-# Clear the center viewport of the HUD so we can composite the actual slip cleanly
-vp_x0, vp_y0, vp_x1, vp_y1 = int(W * 0.045), int(H * 0.255), int(W * 0.955), int(H * 0.905)
-bg_clean = bg.copy()
-bg_clean[vp_y0:vp_y1, vp_x0:vp_x1] = (20, 12, 6)
-
-# Place slip image (actual uploaded slip if provided, else keep original center slip from HUD)
-slip_canvas = bg_clean.copy()
+# Viewport inside the new CE VISION HUD (between gold corner brackets)
+vp_x0, vp_y0, vp_x1, vp_y1 = int(W * 0.146), int(H * 0.198), int(W * 0.896), int(H * 0.845)
+slip_canvas = bg.copy()
 slip_img = cv2.imread(slip_arg) if (slip_arg and slip_arg != "-" and os.path.isfile(slip_arg)) else None
 if slip_img is not None:
-    max_h = vp_y1 - vp_y0 - 14
-    max_w = int((vp_x1 - vp_x0) * 0.42)
+    max_h = vp_y1 - vp_y0 - 12
+    max_w = int((vp_x1 - vp_x0) * 0.44)
     sh, sw = slip_img.shape[:2]
     scale = min(max_w / max(1, sw), max_h / max(1, sh))
     nw, nh = max(40, int(sw * scale)), max(60, int(sh * scale))
-    resized = cv2.resize(slip_img, (nw, nh), interpolation=cv2.INTER_AREA)
-    sx = W // 2 - nw // 2
+    sx = (vp_x0 + vp_x1) // 2 - nw // 2
     sy = vp_y0 + (vp_y1 - vp_y0 - nh) // 2
-    cv2.rectangle(slip_canvas, (sx - 5, sy - 5), (sx + nw + 5, sy + nh + 5), (75, 45, 20), -1)
+    resized = cv2.resize(slip_img, (nw, nh), interpolation=cv2.INTER_AREA)
+    cv2.rectangle(slip_canvas, (sx - 4, sy - 4), (sx + nw + 4, sy + nh + 4), (75, 48, 22), -1)
     slip_canvas[sy:sy + nh, sx:sx + nw] = resized
     slip_box = (sx, sy, sx + nw, sy + nh)
 else:
-    # Keep the slip from the original HUD template
-    slip_canvas = bg.copy()
-    sx, sy = int(W * 0.42), int(H * 0.28)
-    slip_box = (sx, sy, int(W * 0.58), int(H * 0.88))
+    # Draw stylized sleek digital slip silhouette when no image file is passed
+    nw, nh = 136, int((vp_y1 - vp_y0) * 0.84)
+    sx = (vp_x0 + vp_x1) // 2 - nw // 2
+    sy = vp_y0 + (vp_y1 - vp_y0 - nh) // 2
+    cv2.rectangle(slip_canvas, (sx, sy), (sx + nw, sy + nh), (38, 26, 16), -1)
+    cv2.rectangle(slip_canvas, (sx, sy), (sx + nw, sy + nh), (190, 160, 70), 1, cv2.LINE_AA)
+    for k in range(5):
+        ly_line = sy + 24 + k * 26
+        cv2.line(slip_canvas, (sx + 16, ly_line), (sx + nw - 16, ly_line), (110, 90, 60), 2, cv2.LINE_AA)
+    slip_box = (sx, sy, sx + nw, sy + nh)
 
 # Colors (BGR)
 CYAN = (255, 224, 63)
@@ -71,6 +73,7 @@ for f in range(FRAMES):
     # Cover bottom-left "READING SLIP" area so we can animate status text cleanly
     cv2.rectangle(frame, (int(W * 0.05), int(H * 0.915)), (int(W * 0.55), int(H * 0.985)), (16, 10, 5), -1)
 
+    cx_mid = (vp_x0 + vp_x1) // 2
     if f < 24:
         # Phase 1: Laser scanning down & up across the slip
         p = f / 23.0
@@ -80,59 +83,52 @@ for f in range(FRAMES):
         cv2.rectangle(glow, (vp_x0 + 8, max(vp_y0, ly - 12)), (vp_x1 - 8, min(vp_y1, ly + 12)), CYAN, -1)
         frame = cv2.addWeighted(glow, 0.25, frame, 0.75, 0)
         cv2.line(frame, (vp_x0 + 8, ly), (vp_x1 - 8, ly), WHITE, 2, cv2.LINE_AA)
-        # Corner brackets around slip
         bx0, by0, bx1, by1 = slip_box
         cv2.rectangle(frame, (bx0 - 4, by0 - 4), (bx1 + 4, by1 + 4), CYAN, 1, cv2.LINE_AA)
         dots = "." * ((f // 4) % 4)
-        cv2.putText(frame, f"READING SLIP{dots}", (int(W * 0.06), int(H * 0.962)), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (200, 215, 230), 1, cv2.LINE_AA)
+        cv2.putText(frame, f"CE VISION · SCANNING SLIP{dots}", (vp_x0, int(H * 0.935)), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (200, 215, 230), 1, cv2.LINE_AA)
     else:
         # Phase 2: Dim slip & reveal glowing converted USDT HUD card!
-        t = min(1.0, (f - 24) / 8.0)  # quick 0.4s pop-in, then hold & pulse
+        t = min(1.0, (f - 24) / 8.0)
         pulse = 0.5 + 0.5 * math.sin((f - 24) * 0.35)
 
         dark = frame.copy()
-        cv2.rectangle(dark, (vp_x0, vp_y0), (vp_x1, vp_y1), (14, 9, 5), -1)
-        frame = cv2.addWeighted(dark, 0.72 * t, frame, 1.0 - 0.72 * t, 0)
+        cv2.rectangle(dark, (vp_x0 + 4, vp_y0 + 4), (vp_x1 - 4, vp_y1 - 4), (14, 9, 5), -1)
+        frame = cv2.addWeighted(dark, 0.76 * t, frame, 1.0 - 0.76 * t, 0)
 
-        # Slide slip preview slightly left or keep subtle behind card; draw main HUD conversion card
-        cw, ch = int(430 * (0.88 + 0.12 * t)), int(178 * (0.88 + 0.12 * t))
-        cx0, cy0 = W // 2 - cw // 2, (vp_y0 + vp_y1) // 2 - ch // 2
+        cw, ch = int(410 * (0.88 + 0.12 * t)), int(172 * (0.88 + 0.12 * t))
+        cx0, cy0 = cx_mid - cw // 2, (vp_y0 + vp_y1) // 2 - ch // 2
         cx1, cy1 = cx0 + cw, cy0 + ch
 
         card = frame.copy()
         cv2.rectangle(card, (cx0, cy0), (cx1, cy1), (28, 18, 10), -1)
         frame = cv2.addWeighted(card, 0.92, frame, 0.08, 0)
         cv2.rectangle(frame, (cx0, cy0), (cx1, cy1), ACCENT, 2, cv2.LINE_AA)
-        # Outer pulse halo
         pad = int(4 + 5 * pulse)
         halo = frame.copy()
         cv2.rectangle(halo, (cx0 - pad, cy0 - pad), (cx1 + pad, cy1 + pad), CYAN, 1, cv2.LINE_AA)
         frame = cv2.addWeighted(halo, 0.45, frame, 0.55, 0)
 
         if t > 0.45:
-            # Top line: THB -> RATE
             thb_str = f"THB {thb:,.2f}   @ {rate:.2f}   [{bank}]" if thb > 0 else f"RATE {rate:.2f} THB/USDT"
-            (tw1, _), _ = cv2.getTextSize(thb_str, cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1)
-            cv2.putText(frame, thb_str, (W // 2 - tw1 // 2, cy0 + 34), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (205, 220, 235), 1, cv2.LINE_AA)
+            (tw1, _), _ = cv2.getTextSize(thb_str, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
+            cv2.putText(frame, thb_str, (cx_mid - tw1 // 2, cy0 + 34), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (205, 220, 235), 1, cv2.LINE_AA)
 
-            # Divider
             cv2.line(frame, (cx0 + 24, cy0 + 48), (cx1 - 24, cy0 + 48), (75, 55, 35), 1, cv2.LINE_AA)
 
-            # Big glowing USDT amount (count-up during reveal, then hold)
             cnt = min(1.0, (f - 25) / 8.0)
             shown_usdt = usdt * cnt
             usdt_num = f"{shown_usdt:,.2f}" if usdt > 0 else "READY"
             label_big = f"+ {usdt_num} USDT" if usdt > 0 else "SCAN VERIFIED"
-            (tw2, _), _ = cv2.getTextSize(label_big, cv2.FONT_HERSHEY_SIMPLEX, 1.15, 3)
-            cv2.putText(frame, label_big, (W // 2 - tw2 // 2, cy0 + 108), cv2.FONT_HERSHEY_SIMPLEX, 1.15, ACCENT, 3, cv2.LINE_AA)
+            (tw2, _), _ = cv2.getTextSize(label_big, cv2.FONT_HERSHEY_SIMPLEX, 1.12, 3)
+            cv2.putText(frame, label_big, (cx_mid - tw2 // 2, cy0 + 106), cv2.FONT_HERSHEY_SIMPLEX, 1.12, ACCENT, 3, cv2.LINE_AA)
 
-            # Sub-badge
-            sub = "VERIFIED - READY TO SEND" if kind == "ok" else ("CHECK REQUIRED" if kind == "alert" else "REVIEW BEFORE SEND")
-            (tw3, _), _ = cv2.getTextSize(sub, cv2.FONT_HERSHEY_SIMPLEX, 0.50, 2)
-            cv2.putText(frame, sub, (W // 2 - tw3 // 2, cy0 + 150), cv2.FONT_HERSHEY_SIMPLEX, 0.50, CYAN if kind == "ok" else ACCENT, 2, cv2.LINE_AA)
+            sub = "CE VISION · VERIFIED" if kind == "ok" else ("CHECK REQUIRED" if kind == "alert" else "REVIEW BEFORE SEND")
+            (tw3, _), _ = cv2.getTextSize(sub, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 2)
+            cv2.putText(frame, sub, (cx_mid - tw3 // 2, cy0 + 148), cv2.FONT_HERSHEY_SIMPLEX, 0.48, CYAN if kind == "ok" else ACCENT, 2, cv2.LINE_AA)
 
-        bot_txt = f"CONVERTED: {usdt:,.2f} USDT" if usdt > 0 else "SLIP PROCESSED"
-        cv2.putText(frame, bot_txt, (int(W * 0.06), int(H * 0.962)), cv2.FONT_HERSHEY_SIMPLEX, 0.52, ACCENT, 2, cv2.LINE_AA)
+        bot_txt = f"CE VISION · CONVERTED {usdt:,.2f} USDT" if usdt > 0 else "CE VISION · SLIP PROCESSED"
+        cv2.putText(frame, bot_txt, (vp_x0, int(H * 0.935)), cv2.FONT_HERSHEY_SIMPLEX, 0.50, ACCENT, 2, cv2.LINE_AA)
 
     cv2.imwrite(os.path.join(tmp, f"f_{f:03d}.png"), frame)
 

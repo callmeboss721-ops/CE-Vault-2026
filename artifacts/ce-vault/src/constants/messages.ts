@@ -73,12 +73,12 @@ export const MSG = {
 
   // ══ INTAKE ══════════════════════════════════════════
   OCR_LOADING: (): string =>
-`◈ CE · 🐇 ซิมเน็ตกระต่าย
+`◈ CE VISION ·
 🔄 กำลังอ่านสลิป... (Scanning Slip...)
 ⏳ ระบบกำลังประมวลผลสลิป`,
 
   OCR_READY: (d: MsgData): string =>
-`◈ CE · 🐇 ซิมเน็ตกระต่าย
+`◈ CE VISION ·
 🟢 สลิปผ่านการตรวจ พร้อมยืนยันโอน (READY)
 💵 THB (รับ): ${d.thb || '0.00'}
 📈 RATE: ${d.rate || '43.00'}
@@ -90,7 +90,7 @@ ${bankLine(d)}
 🗓 สลิป: ${slipStamp(d)}`,
 
   OCR_FAIL: (): string =>
-`◈ CE · 🐇 ซิมเน็ตกระต่าย
+`◈ CE VISION ·
 🔴 อ่านสลิปไม่สำเร็จ
 💵 THB (รับ): —
 📈 RATE: —
@@ -102,7 +102,7 @@ ${bankLine(d)}
 💢 กรุณาถ่ายรูปสลิปใหม่ให้ชัดขึ้น 💢`,
 
   OCR_LOW_CONFIDENCE: (d: MsgData): string =>
-`◈ CE · 🐇 ซิมเน็ตกระต่าย
+`◈ CE VISION ·
 🟡 รอตรวจสอบสลิปก่อนยืนยัน (Review)
 💵 THB (รับ): ${d.thb || '0.00'}
 📈 RATE: ${d.rate || '43.00'}

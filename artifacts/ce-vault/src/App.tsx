@@ -268,7 +268,7 @@ export default function App() {
     else if (msg.includes('PENDING')) triggerFx('wait');
     else if (msg.includes('READY')) triggerFx('in');
     else if (msg.includes('REVIEW') || msg.includes('ตรวจข้อมูล')) triggerFx('match');
-    else if (msg.includes('🐇') || msg.includes('รับสลิป')) triggerFx('ocr');
+    else if (msg.includes('CE VISION') || msg.includes('รับสลิป')) triggerFx('ocr');
     else if (msg.includes('SETTLED') || msg.includes('🚀')) triggerFx('settled');
     else if (msg.includes('💱') || msg.includes('📈') || msg.includes('เรท')) triggerFx('rate');
     else if (msg.startsWith('❌') || msg.startsWith('⚠️')) triggerFx('alert');
@@ -473,14 +473,14 @@ export default function App() {
           setTransactions(sub.data.transactions);
           setSelectedTxId(sub.data.tx.id);
           fetchSettings();
-          showToast(`🐇 ซิมเน็ตกระต่าย รับสลิป ${sub.data.tx.id} เรียบร้อย (${sub.data.tx.status})`);
+          showToast(`◈ CE VISION รับสลิป ${sub.data.tx.id} เรียบร้อย (${sub.data.tx.status})`);
           return;
         }
       }
       showToast(
         conf >= 90
-          ? `🐇 ซิมเน็ตกระต่าย อ่านสลิปเรียบร้อย (${p.bank || ''} ฿${p.thb || 0}) — พร้อมยืนยันได้เลย`
-          : `🐇 ซิมเน็ตกระต่าย อ่านสลิปแล้ว — กรุณาตรวจข้อมูลก่อนกดยืนยัน`
+          ? `◈ CE VISION อ่านสลิปเรียบร้อย (${p.bank || ''} ฿${p.thb || 0}) — พร้อมยืนยันได้เลย`
+          : `◈ CE VISION อ่านสลิปแล้ว — กรุณาตรวจข้อมูลก่อนกดยืนยัน`
       );
     } catch (err) {
       showToast(`❌ อ่านรูปสลิปไม่สำเร็จ: ${String(err)}`);
@@ -2202,9 +2202,9 @@ export default function App() {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                 <div>
-                  <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--t1)' }}>📷 รับสลิปใหม่ · 🐇 ซิมเน็ตกระต่าย</div>
+                  <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--t1)' }}>📷 รับสลิปใหม่ · ◈ CE VISION</div>
                   <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
-                    ระบบอ่านรูปสลิปอัตโนมัติ (ซิมเน็ตกระต่าย) · สลิปชัดเจนยืนยันเข้าคิวให้อัตโนมัติ · PIN ({summary?.pinnedBank.code || 'ยังไม่ตั้ง'})
+                    ระบบอ่านรูปสลิปอัตโนมัติ (CE VISION) · สลิปชัดเจนยืนยันเข้าคิวให้อัตโนมัติ · PIN ({summary?.pinnedBank.code || 'ยังไม่ตั้ง'})
                   </div>
                 </div>
                 <label
@@ -2222,7 +2222,7 @@ export default function App() {
                     opacity: loadingAction === 'scan-ocr' ? 0.7 : 1,
                   }}
                 >
-                  {loadingAction === 'scan-ocr' ? '⏳ กำลังอ่านสลิป...' : '🐇 อัปโหลดรูปสลิป (ซิมเน็ตกระต่าย)'}
+                  {loadingAction === 'scan-ocr' ? '⏳ กำลังอ่านสลิป...' : '🐇 อัปโหลดรูปสลิป (CE VISION)'}
                   <input
                     type="file"
                     accept="image/*"

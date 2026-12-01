@@ -993,7 +993,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     }
 
     let status = 'READY';
-    let notes = '🐇 ซิมเน็ตกระต่าย ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓';
+    let notes = '◈ CE VISION ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓';
     if (dateMismatch) {
       status = 'REVIEW';
       notes = `วันที่สลิปไม่ตรง (${slipDate}) — เวลาไม่ตรงกับปัจจุบัน (Slip Date Mismatch)`;
