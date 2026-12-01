@@ -12,6 +12,7 @@ import {
   detectTelegramChats,
   sendTelegramDetailed,
   sendTelegram,
+  sendTelegramAnimation,
   pinTelegramMessage,
 } from './autoconfig.mjs';
 import {
@@ -390,7 +391,7 @@ async function refreshMarket() {
 refreshMarket();
 setInterval(refreshMarket, CFG.rateRefreshMs).unref();
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webm': 'video/webm' };
 function serveStatic(pathname, res) {
   let file = path.normalize(path.join(STATIC_DIR, pathname));
   if (!file.startsWith(STATIC_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -1131,6 +1132,8 @@ const server = http.createServer(async (req, res) => {
 
       const sendReply = (text, event) =>
         sendTelegramDetailed(CFG, text, { event, overrideChatId: chatId });
+      const sendAnim = (anim, text, event) =>
+        sendTelegramAnimation(CFG, anim, text, { event, overrideChatId: chatId });
 
       // 1. Auto-format & re-pin when someone pins a raw bank message in Telegram
       const pinnedRaw = msg?.pinned_message?.text || msg?.pinned_message?.caption || '';
@@ -1150,7 +1153,7 @@ const server = http.createServer(async (req, res) => {
           else state.banks.unshift({ code: parsed.code, name: parsed.name, account: parsed.account, holder: parsed.holder });
           saveState(state);
 
-          const sent = await sendReply(parsed.formattedMessage, 'webhook-smart-pin');
+          const sent = await sendAnim('pin', parsed.formattedMessage, 'webhook-smart-pin');
           let pinRes = null;
           if (sent.ok && sent.messageId) {
             pinRes = await pinTelegramMessage(CFG, sent.messageId, { overrideChatId: chatId });
@@ -1181,7 +1184,7 @@ const server = http.createServer(async (req, res) => {
                   `🗓 วันที่สลิป: ${parsed.slipDate}`,
                   `🎯 ความแม่นยำ OCR: ${parsed.confidence}%`,
                 ].join('\n');
-                const sent = await sendReply(text, 'webhook-slip-ocr');
+                const sent = await sendAnim('ocr', text, 'webhook-slip-ocr');
                 return sendJson(res, 200, { ok: true, handled: 'slip-ocr', parsed, sent });
               }
             }
@@ -1200,7 +1203,7 @@ const server = http.createServer(async (req, res) => {
       if (cmd === 'pin') {
         if (!arg) {
           if (!state.pinnedBank?.account) {
-            const sent = await sendReply('⚠️ ยังไม่ได้ตั้งบัญชีรับเงิน (No PIN)\nพิมพ์: /pin ชื่อ-สกุล เลขบัญชี ธนาคาร วงเงิน\nเช่น: /pin ศักดิ์ดา อุบลภาพ 3074087884 ไทยพาณิชย์ วงเงิน 500000', 'webhook-pin-show');
+            const sent = await sendAnim('alert', '⚠️ ยังไม่ได้ตั้งบัญชีรับเงิน (No PIN)\nพิมพ์: /pin ชื่อ-สกุล เลขบัญชี ธนาคาร วงเงิน\nเช่น: /pin ศักดิ์ดา อุบลภาพ 3074087884 ไทยพาณิชย์ วงเงิน 500000', 'webhook-pin-show');
             return sendJson(res, 200, { ok: true, handled: 'pin-empty', sent });
           }
           const card = formatSmartPinCard({
@@ -1209,13 +1212,13 @@ const server = http.createServer(async (req, res) => {
             holder: state.pinnedBank.holder,
             limitThb: state.limitThb,
           });
-          const sent = await sendReply(card, 'webhook-pin-show');
+          const sent = await sendAnim('pin', card, 'webhook-pin-show');
           return sendJson(res, 200, { ok: true, handled: 'pin-show', sent });
         }
 
         const parsed = parseSmartPinText(arg, state.limitThb);
         if (!parsed) {
-          const sent = await sendReply('❌ อ่านข้อมูลบัญชีไม่สำเร็จ กรุณาระบุชื่อ เลขบัญชี และธนาคาร\nเช่น:\n/pin ศักดิ์ดา อุบลภาพ 3074087884 ไทยพาณิชย์ วงเงิน 500000', 'webhook-pin-error');
+          const sent = await sendAnim('alert', '❌ อ่านข้อมูลบัญชีไม่สำเร็จ กรุณาระบุชื่อ เลขบัญชี และธนาคาร\nเช่น:\n/pin ศักดิ์ดา อุบลภาพ 3074087884 ไทยพาณิชย์ วงเงิน 500000', 'webhook-pin-error');
           return sendJson(res, 200, { ok: true, handled: 'pin-parse-failed', sent });
         }
         state.pinnedBank = {
@@ -1231,7 +1234,7 @@ const server = http.createServer(async (req, res) => {
         else state.banks.unshift({ code: parsed.code, name: parsed.name, account: parsed.account, holder: parsed.holder });
         saveState(state);
 
-        const sent = await sendReply(parsed.formattedMessage, 'webhook-smart-pin');
+        const sent = await sendAnim('pin', parsed.formattedMessage, 'webhook-smart-pin');
         let pinRes = null;
         if (sent.ok && sent.messageId) {
           pinRes = await pinTelegramMessage(CFG, sent.messageId, { overrideChatId: chatId });
@@ -1245,19 +1248,19 @@ const server = http.createServer(async (req, res) => {
           state.rateMode = 'auto';
           if (market.rate) state.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
           saveState(state);
-          const sent = await sendReply(`🤖 ตั้งเรทอัตโนมัติตาม Binance TH\n💱 DESK: ${state.rate.toFixed(2)} THB/USDT (+${CFG.rateSpread})\n📈 MARKET: ${(market.rate ?? state.marketRate).toFixed(2)} THB/USDT`, 'webhook-rate');
+          const sent = await sendAnim('rate', `🤖 ตั้งเรทอัตโนมัติตาม Binance TH\n💱 DESK: ${state.rate.toFixed(2)} THB/USDT (+${CFG.rateSpread})\n📈 MARKET: ${(market.rate ?? state.marketRate).toFixed(2)} THB/USDT`, 'webhook-rate');
           return sendJson(res, 200, { ok: true, handled: 'rate-auto', sent });
         }
         if (arg) {
           const val = Number(arg.replace(/,/g, ''));
           if (!Number.isFinite(val) || val <= 0) {
-            const sent = await sendReply('❌ เรทไม่ถูกต้อง พิมพ์ /rate 34.50 หรือ /rate auto', 'webhook-rate-error');
+            const sent = await sendAnim('alert', '❌ เรทไม่ถูกต้อง พิมพ์ /rate 34.50 หรือ /rate auto', 'webhook-rate-error');
             return sendJson(res, 200, { ok: true, handled: 'rate-invalid', sent });
           }
           state.rate = Number(val.toFixed(2));
           state.rateMode = 'manual';
           saveState(state);
-          const sent = await sendReply(`💱 ตั้งเรทโต๊ะ (Manual) เป็น ${state.rate.toFixed(2)} THB/USDT\n📈 MARKET: ${(market.rate ?? state.marketRate).toFixed(2)} THB/USDT (Binance TH)`, 'webhook-rate');
+          const sent = await sendAnim('rate', `💱 ตั้งเรทโต๊ะ (Manual) เป็น ${state.rate.toFixed(2)} THB/USDT\n📈 MARKET: ${(market.rate ?? state.marketRate).toFixed(2)} THB/USDT (Binance TH)`, 'webhook-rate');
           return sendJson(res, 200, { ok: true, handled: 'rate-set', sent });
         }
         const mkt = market.rate ?? state.marketRate;
@@ -1267,7 +1270,7 @@ const server = http.createServer(async (req, res) => {
           `📈 MARKET: ${mkt.toFixed(2)} THB/USDT · ${market.source || 'Binance TH'}`,
           `⏱️ ${nowHHMM()} น.`,
         ].join('\n');
-        const sent = await sendReply(text, 'webhook-rate');
+        const sent = await sendAnim('rate', text, 'webhook-rate');
         return sendJson(res, 200, { ok: true, handled: 'rate-show', sent });
       }
 

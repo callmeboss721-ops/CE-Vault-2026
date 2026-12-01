@@ -351,6 +351,60 @@ export async function sendTelegram(cfg, text, event = 'notification') {
   return res.ok;
 }
 
+const ANIM_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'assets', 'animations');
+
+export async function sendTelegramAnimation(cfg, animName, caption, { event = 'animation', overrideToken, overrideChatId } = {}) {
+  const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
+  const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
+  if (!token || !chatId) {
+    return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
+  }
+  const filePath = path.join(ANIM_DIR, `${animName}.webm`);
+  if (!fs.existsSync(filePath)) {
+    return sendTelegramDetailed(cfg, caption, { event, overrideToken, overrideChatId });
+  }
+  const t0 = Date.now();
+  try {
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    form.append('caption', String(caption || '').slice(0, 1024));
+    form.append('animation', new Blob([fs.readFileSync(filePath)], { type: 'video/webm' }), `${animName}.webm`);
+    const r = await fetch(`https://api.telegram.org/bot${token}/sendAnimation`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(15000),
+    });
+    const j = await r.json();
+    const latencyMs = Date.now() - t0;
+    if (!r.ok || !j.ok) {
+      return sendTelegramDetailed(cfg, caption, { event, overrideToken, overrideChatId });
+    }
+    const entry = {
+      id: `TG-${Date.now().toString(36).toUpperCase()}`,
+      timestamp: new Date().toISOString(),
+      event: `${event}:${animName}.webm`,
+      chatId,
+      ok: true,
+      messageId: j.result.message_id,
+      status: r.status,
+      latencyMs,
+      detail: `Animation #${j.result.message_id}`,
+    };
+    const nextLog = [entry, ...(cfg.deliveryLog || [])].slice(0, 15);
+    saveRuntimeSettings(cfg, { deliveryLog: nextLog });
+    return {
+      ok: true,
+      latencyMs,
+      messageId: j.result.message_id,
+      chatTitle: j.result.chat?.title || j.result.chat?.first_name || chatId,
+      animation: `${animName}.webm`,
+      entry,
+    };
+  } catch {
+    return sendTelegramDetailed(cfg, caption, { event, overrideToken, overrideChatId });
+  }
+}
+
 export async function pinTelegramMessage(cfg, messageId, { overrideToken, overrideChatId, disableNotification = false } = {}) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();

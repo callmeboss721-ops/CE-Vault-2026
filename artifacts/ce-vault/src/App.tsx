@@ -250,12 +250,25 @@ export default function App() {
   // Messages filter
   const [msgGroup, setMsgGroup] = useState<string>('ALL');
 
+  const [fxAnim, setFxAnim] = useState<'pin' | 'ocr' | 'settled' | 'alert' | 'rate' | null>(null);
+  const fxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const triggerFx = useCallback((name: 'pin' | 'ocr' | 'settled' | 'alert' | 'rate') => {
+    setFxAnim(name);
+    if (fxTimerRef.current) clearTimeout(fxTimerRef.current);
+    fxTimerRef.current = setTimeout(() => setFxAnim(null), 2200);
+  }, []);
+
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(null), msg.startsWith('❌') ? 6000 : 3500);
-  }, []);
+    if (msg.includes('📌') || msg.includes('บัญชีหลัก')) triggerFx('pin');
+    else if (msg.includes('🧠') || msg.includes('รับสลิป')) triggerFx('ocr');
+    else if (msg.includes('SETTLED') || msg.includes('🚀')) triggerFx('settled');
+    else if (msg.includes('💱') || msg.includes('📈') || msg.includes('เรท')) triggerFx('rate');
+    else if (msg.startsWith('❌') || msg.startsWith('⚠️')) triggerFx('alert');
+  }, [triggerFx]);
 
   const fetchSettings = useCallback(async () => {
     try {
@@ -2889,6 +2902,34 @@ export default function App() {
           </div>
         )}
       </main>
+      {fxAnim && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '84px',
+            right: '22px',
+            zIndex: 9998,
+            width: '132px',
+            height: '132px',
+            borderRadius: '18px',
+            overflow: 'hidden',
+            border: '1px solid var(--c)',
+            boxShadow: '0 12px 32px rgba(0,0,0,0.55)',
+            background: '#090e16',
+            pointerEvents: 'none',
+          }}
+        >
+          <video
+            key={fxAnim}
+            src={`./animations/${fxAnim}.webm`}
+            autoPlay
+            loop
+            muted
+            playsInline
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          />
+        </div>
+      )}
     </div>
   );
 }
