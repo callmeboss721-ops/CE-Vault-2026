@@ -1374,12 +1374,19 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // 1b. Auto-OCR slip photo sent in Telegram group/chat (◈ CE VISION · Per-Room Rate & 5-Step Flow)
+      // 1b. Auto-OCR slip photo OR uncompressed image document sent in Telegram (◈ CE VISION · Per-Room Rate & 5-Step Flow)
       const tgToken = CFG.integrations.telegram.token;
-      if (Array.isArray(msg?.photo) && msg.photo.length > 0 && tgToken) {
-        const bestPhoto = msg.photo[msg.photo.length - 1];
+      const docImgFileId =
+        msg?.document?.file_id && /^image\//i.test(String(msg?.document?.mime_type || ''))
+          ? msg.document.file_id
+          : null;
+      const photoFileId =
+        Array.isArray(msg?.photo) && msg.photo.length > 0
+          ? msg.photo[msg.photo.length - 1].file_id
+          : docImgFileId;
+      if (photoFileId && tgToken) {
         try {
-          const gf = await fetch(`https://api.telegram.org/bot${tgToken}/getFile?file_id=${encodeURIComponent(bestPhoto.file_id)}`);
+          const gf = await fetch(`https://api.telegram.org/bot${tgToken}/getFile?file_id=${encodeURIComponent(photoFileId)}`);
           const gfj = await gf.json();
           const filePath = gfj?.result?.file_path;
           if (filePath) {
@@ -1387,14 +1394,16 @@ const server = http.createServer(async (req, res) => {
             const imgBuf = Buffer.from(await imgRes.arrayBuffer());
             const ocr = await runOpenThaiOcrBuffer(imgBuf, path.extname(filePath) || '.jpg');
             if (!ocr.ok) {
-              const sent = await sendAnim('alert', '<b>◈ CE EMPIRE · 🔴 อ่านรูปสลิปไม่สำเร็จ</b>\nกรุณาส่งรูปสลิปที่ชัดเจนอีกครั้ง', 'webhook-slip-fail');
+              const sent = await sendAnim('alert', '<b>◈ CE VISION · 🔴 อ่านรูปสลิปไม่สำเร็จ</b>\nกรุณาส่งรูปสลิปที่ชัดเจนอีกครั้ง', 'webhook-slip-fail');
               return sendJson(res, 200, { ok: true, handled: 'slip-ocr-fail', sent });
             }
-            const parsed = parseThaiSlipText(ocr.text, ocr.confidence, state.pinnedBank?.code || '');
+            const roomPin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
+            const roomRate = Number(room.rate || state.rate || 34.0);
+            const parsed = parseThaiSlipText(ocr.text, ocr.confidence, roomPin?.code || '');
             if (!parsed.thb || parsed.thb <= 0) {
               const sent = await sendAnim(
                 'ocr',
-                '<b>◈ CE EMPIRE · ① OCR (ไม่พบยอดโอนในรูป)</b>\nกรุณาส่งรูปสลิปที่มีตัวเลขยอดเงินชัดเจน',
+                '<b>◈ CE VISION · ① OCR (ไม่พบยอดโอนในรูป)</b>\nกรุณาส่งรูปสลิปที่มีตัวเลขยอดเงินชัดเจน',
                 'webhook-slip-no-amount'
               );
               return sendJson(res, 200, { ok: true, handled: 'slip-no-amount', parsed, sent });
