@@ -353,14 +353,25 @@ export async function sendTelegram(cfg, text, event = 'notification') {
 
 const ANIM_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'assets', 'animations');
 
-export async function sendTelegramAnimation(cfg, animName, caption, { event = 'animation', overrideToken, overrideChatId } = {}) {
+export const TG_EFFECTS = {
+  fire: '5104841245755180586',
+  party: '5046509860389126442',
+  thumbsup: '5107584321108051014',
+};
+
+export async function sendTelegramAnimation(
+  cfg,
+  animName,
+  caption,
+  { event = 'animation', overrideToken, overrideChatId, parseMode = 'HTML', replyMarkup, effectId } = {}
+) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
   if (!token || !chatId) {
     return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
   }
-  const filePath = path.join(ANIM_DIR, `${animName}.webm`);
-  if (!fs.existsSync(filePath)) {
+  const mp4Path = path.join(ANIM_DIR, `${animName}.mp4`);
+  if (!fs.existsSync(mp4Path)) {
     return sendTelegramDetailed(cfg, caption, { event, overrideToken, overrideChatId });
   }
   const t0 = Date.now();
@@ -368,7 +379,13 @@ export async function sendTelegramAnimation(cfg, animName, caption, { event = 'a
     const form = new FormData();
     form.append('chat_id', chatId);
     form.append('caption', String(caption || '').slice(0, 1024));
-    form.append('animation', new Blob([fs.readFileSync(filePath)], { type: 'video/webm' }), `${animName}.webm`);
+    if (parseMode) form.append('parse_mode', parseMode);
+    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+    // message_effect_id is supported in private chats (positive numeric chat_id)
+    if (effectId && /^\d+$/.test(chatId)) form.append('message_effect_id', effectId);
+    form.append('width', '384');
+    form.append('height', '384');
+    form.append('animation', new Blob([fs.readFileSync(mp4Path)], { type: 'video/mp4' }), `${animName}.mp4`);
     const r = await fetch(`https://api.telegram.org/bot${token}/sendAnimation`, {
       method: 'POST',
       body: form,
@@ -377,12 +394,12 @@ export async function sendTelegramAnimation(cfg, animName, caption, { event = 'a
     const j = await r.json();
     const latencyMs = Date.now() - t0;
     if (!r.ok || !j.ok) {
-      return sendTelegramDetailed(cfg, caption, { event, overrideToken, overrideChatId });
+      return sendTelegramDetailed(cfg, caption.replace(/<[^>]+>/g, ''), { event, overrideToken, overrideChatId });
     }
     const entry = {
       id: `TG-${Date.now().toString(36).toUpperCase()}`,
       timestamp: new Date().toISOString(),
-      event: `${event}:${animName}.webm`,
+      event: `${event}:${animName}.mp4`,
       chatId,
       ok: true,
       messageId: j.result.message_id,
@@ -397,11 +414,27 @@ export async function sendTelegramAnimation(cfg, animName, caption, { event = 'a
       latencyMs,
       messageId: j.result.message_id,
       chatTitle: j.result.chat?.title || j.result.chat?.first_name || chatId,
-      animation: `${animName}.webm`,
+      animation: `${animName}.mp4`,
       entry,
     };
   } catch {
-    return sendTelegramDetailed(cfg, caption, { event, overrideToken, overrideChatId });
+    return sendTelegramDetailed(cfg, caption.replace(/<[^>]+>/g, ''), { event, overrideToken, overrideChatId });
+  }
+}
+
+export async function answerCallbackQuery(cfg, callbackQueryId, text = '✅ ดำเนินการแล้ว') {
+  const token = String(cfg.integrations.telegram.token || '').trim();
+  if (!token || !callbackQueryId) return { ok: false };
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callback_query_id: callbackQueryId, text }),
+      signal: AbortSignal.timeout(8000),
+    });
+    return await r.json();
+  } catch {
+    return { ok: false };
   }
 }
 

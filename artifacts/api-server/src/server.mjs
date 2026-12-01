@@ -1123,17 +1123,67 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // Telegram Webhook handler (Smart PIN + all operator commands: /pin, /rate, /status, /bots, /help)
+    // Telegram Webhook handler (Smart PIN + OpenThai 2.1 OCR + Inline Buttons + Message Effects)
     if (req.method === 'POST' && pathname === '/api/telegram/webhook') {
       const update = await parseJsonBody(req);
+
+      // 0. Handle Interactive Inline Button taps (callback_query)
+      const cb = update?.callback_query;
+      if (cb?.id && cb?.message?.chat?.id) {
+        const cbChatId = String(cb.message.chat.id);
+        const data = String(cb.data || '');
+        await answerCallbackQuery(CFG, cb.id, '⏳ กำลังอัปเดต...');
+        if (data === 'rate:auto') {
+          await refreshMarket();
+          state.rateMode = 'auto';
+          if (market.rate) state.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+          saveState(state);
+          const sent = await sendTelegramAnimation(
+            CFG,
+            'rate',
+            `<b>🤖 ตั้งเรทอัตโนมัติตาม Binance TH</b>\n💱 DESK: <code>${state.rate.toFixed(2)}</code> THB/USDT\n📈 MARKET: <code>${(market.rate ?? state.marketRate).toFixed(2)}</code> THB/USDT`,
+            { event: 'cb-rate-auto', overrideChatId: cbChatId, effectId: TG_EFFECTS.thumbsup }
+          );
+          return sendJson(res, 200, { ok: true, handled: 'cb-rate-auto', sent });
+        }
+        if (data === 'rate:refresh' || data === 'status:refresh') {
+          await refreshMarket();
+          const s = computeSummary(state);
+          const sent = await sendTelegramAnimation(
+            CFG,
+            data === 'rate:refresh' ? 'rate' : 'settled',
+            `<b>◈ CE VAULT · ${s.cycle}</b>\n💱 DESK: <code>${s.rate.toFixed(2)}</code> (MKT <code>${(market.rate ?? s.marketRate).toFixed(2)}</code>)\n💵 รับเงิน: <code>฿${s.receivedThb.toLocaleString()}</code> · 💎 โอนแล้ว: <code>${s.sentUsdt.toFixed(2)} USDT</code>`,
+            { event: `cb-${data}`, overrideChatId: cbChatId, effectId: TG_EFFECTS.thumbsup }
+          );
+          return sendJson(res, 200, { ok: true, handled: `cb-${data}`, sent });
+        }
+        return sendJson(res, 200, { ok: true, handled: 'callback-ack', data });
+      }
+
       const msg = update?.message || update?.channel_post;
       const chatId = msg?.chat?.id ? String(msg.chat.id) : null;
       if (!chatId) return sendJson(res, 200, { ok: true, handled: 'ignored' });
 
+      const QUICK_KB = {
+        inline_keyboard: [
+          [
+            { text: '🔄 รีเฟรชเรท', callback_data: 'rate:refresh' },
+            { text: '🤖 ออโต้ Binance', callback_data: 'rate:auto' },
+            { text: '📊 สรุปยอด', callback_data: 'status:refresh' },
+          ],
+          [{ text: '🌐 เปิด CE Vault Desk', url: 'https://ce-vault-2026.vercel.app' }],
+        ],
+      };
+
       const sendReply = (text, event) =>
         sendTelegramDetailed(CFG, text, { event, overrideChatId: chatId });
-      const sendAnim = (anim, text, event) =>
-        sendTelegramAnimation(CFG, anim, text, { event, overrideChatId: chatId });
+      const sendAnim = (anim, text, event, extra = {}) =>
+        sendTelegramAnimation(CFG, anim, text, {
+          event,
+          overrideChatId: chatId,
+          replyMarkup: extra.replyMarkup ?? QUICK_KB,
+          effectId: extra.effectId ?? (anim === 'settled' ? TG_EFFECTS.party : anim === 'pin' ? TG_EFFECTS.fire : TG_EFFECTS.thumbsup),
+        });
 
       // 1. Auto-format & re-pin when someone pins a raw bank message in Telegram
       const pinnedRaw = msg?.pinned_message?.text || msg?.pinned_message?.caption || '';
