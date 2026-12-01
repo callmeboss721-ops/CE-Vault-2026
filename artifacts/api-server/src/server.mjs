@@ -1647,20 +1647,23 @@ const server = http.createServer(async (req, res) => {
                     ],
                   ];
 
-            const fxKind = status === 'READY' ? 'ok' : (status === 'MISMATCH' || dateMismatch ? 'alert' : 'review');
-            const dynMp4 = await renderDynamicScanMp4({
-              slipBuffer: imgBuf,
-              ext: path.extname(filePath) || '.jpg',
-              thb: parsed.thb,
-              rate: roomRate,
-              usdt: usdtExpected,
-              bank: parsed.bank,
-              kind: fxKind,
-            });
-            const sent = await sendAnim('ocr', lines.join('\n'), 'webhook-slip-ocr', {
+            const usePackAnim = status === 'MISMATCH' || dateMismatch ? 'alert' : status === 'REVIEW' ? 'match' : 'ocr';
+            const dynMp4 =
+              usePackAnim === 'ocr'
+                ? await renderDynamicScanMp4({
+                    slipBuffer: imgBuf,
+                    ext: path.extname(filePath) || '.jpg',
+                    thb: parsed.thb,
+                    rate: roomRate,
+                    usdt: usdtExpected,
+                    bank: parsed.bank,
+                    kind: 'ok',
+                  })
+                : null;
+            const sent = await sendAnim(usePackAnim, lines.join('\n'), 'webhook-slip-ocr', {
               customMp4Path: dynMp4 || undefined,
-              width: 640,
-              height: 360,
+              width: dynMp4 ? 640 : 960,
+              height: dynMp4 ? 360 : 540,
               replyMarkup: {
                 inline_keyboard: [
                   ...txButtons,
@@ -1734,7 +1737,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, handled: 'smart-pin', parsed, sent, pinned: Boolean(pinRes?.ok) });
       }
 
-      if (cmd === 'rate') {
+      if (cmd === 'rate' || cmd === 'price') {
         await refreshMarket();
         if (arg.toLowerCase() === 'auto') {
           room.rateMode = 'auto';

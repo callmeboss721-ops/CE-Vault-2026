@@ -1,0 +1,61 @@
+{
+  "brand": "CE EMPIRE / CE VAULT",
+  "version": "1.0.0",
+  "telegram_method": "sendAnimation",
+  "video_spec": {
+    "resolution": "960x540",
+    "fps": 24,
+    "codec": "H.264 (yuv420p, faststart, silent)",
+    "auto_loop_gif": true
+  },
+  "assets": [
+    {
+      "step": "1_OCR_TO_3_IN",
+      "file": "media/ocr.mp4",
+      "trigger": "เมื่อสแกนสลิปใบจริงและคำนวณยอด USDT ตามเรทห้อง",
+      "caption_template": "💎 CE VAULT · อ่านสลิปสำเร็จ\nยอด: +{{AMOUNT_USDT}} USDT (เรทห้อง {{ROOM_RATE}})\nสถานะ: {{NEXT_STEP}}"
+    },
+    {
+      "step": "2_MATCH",
+      "file": "media/match.mp4",
+      "trigger": "เมื่อรายการเข้าคิวตรวจทานก่อนบันทึก (REVIEW · ตรวจก่อนบันทึก)",
+      "caption_template": "🛡️ CE VAULT · REVIEW ตรวจก่อนบันทึก\nรายการ: {{ORDER_ID}} · ยอด {{AMOUNT_THB}} THB → {{AMOUNT_USDT}} USDT"
+    },
+    {
+      "step": "3_IN",
+      "file": "media/in.mp4",
+      "trigger": "เมื่อบัญชีตรงและบันทึกยอดเข้าสำเร็จ (MONEY SUCCESS)",
+      "caption_template": "✅ MONEY SUCCESS · บันทึกยอดเข้าสำเร็จ\nยอด: +{{AMOUNT_USDT}} USDT · ห้อง: {{ROOM_NAME}}"
+    },
+    {
+      "step": "3_ALERT",
+      "file": "media/alert.mp4",
+      "trigger": "เมื่อชื่อหรือเลขบัญชีรับเงินไม่ตรงกับบัญชีห้อง (BANK ALERT)",
+      "caption_template": "🚨 BANK ALERT · บัญชีรับเงินไม่ตรง\nกรุณาตรวจสอบสลิปและบัญชีห้องก่อนดำเนินการ"
+    },
+    {
+      "step": "4_WAIT",
+      "file": "media/wait.mp4",
+      "trigger": "ระหว่างรอโอน / ประมวลผล USDT เข้าธนาคาร (WAIT)",
+      "caption_template": "⏳ WAIT · กำลังดำเนินการโอน\nยอด: {{AMOUNT_USDT}} USDT · รายการ: {{ORDER_ID}}"
+    },
+    {
+      "step": "5_DONE",
+      "file": "media/settled.mp4",
+      "trigger": "เมื่อปิดรายการและโอนสำเร็จเรียบร้อย (Success · สำเร็จแล้ว)",
+      "caption_template": "🎉 Success · สำเร็จแล้ว\nปิดรายการ {{ORDER_ID}} เรียบร้อย · ยอด {{AMOUNT_USDT}} USDT"
+    },
+    {
+      "step": "PIN",
+      "file": "media/pin.mp4",
+      "trigger": "ข้อความปักหมุดต้อนรับเข้าห้อง (CE EMPIRE Welcome)",
+      "caption_template": "✨ CE EMPIRE · ยินดีต้อนรับ\nส่งสลิปในห้องนี้เพื่อเริ่มตรวจสอบอัตโนมัติ"
+    },
+    {
+      "step": "RATE",
+      "file": "media/rate.mp4",
+      "trigger": "แบนเนอร์เช็กเรท / เมนูหลักบอท (/price, /rate, /start)",
+      "caption_template": "👑 CE EMPIRE BOT · อัปเดตเรทล่าสุด\nเรทห้องปัจจุบัน: {{ROOM_RATE}} THB / USDT"
+    }
+  ]
+}
