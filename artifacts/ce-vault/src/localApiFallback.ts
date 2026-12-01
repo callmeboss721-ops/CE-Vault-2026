@@ -13,6 +13,11 @@ import {
   CE_TEMPLATES,
   type TelegramCardPayload,
 } from './ce-vault-messages';
+import {
+  rateAndSummaryKeyboard,
+  keyboardForStatus,
+  type InlineKeyboardMarkup,
+} from './telegram-sender';
 import { DEFAULT_BOT_FLEET, StoredBotRecord } from './constants/botFleetSeed';
 
 const STORAGE_KEY = 'ce_vault_state_v1';
@@ -569,7 +574,8 @@ async function browserSendTelegram(
   event = 'notification',
   overrideToken?: string,
   overrideChatId?: string,
-  parseMode: 'HTML' | '' = 'HTML'
+  parseMode: 'HTML' | '' = 'HTML',
+  replyMarkup?: InlineKeyboardMarkup
 ) {
   const token = String(overrideToken || settings.botToken || '').trim();
   const chatId = String(overrideChatId || settings.chatId || '').trim();
@@ -580,6 +586,7 @@ async function browserSendTelegram(
   try {
     const reqBody: Record<string, unknown> = { chat_id: chatId, text };
     if (parseMode) reqBody.parse_mode = parseMode;
+    if (replyMarkup) reqBody.reply_markup = replyMarkup;
     let r = await origFetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -587,10 +594,12 @@ async function browserSendTelegram(
     });
     let j = await r.json().catch(() => ({}));
     if (!r.ok && parseMode && /can't parse entities/i.test(String(j?.description || ''))) {
+      const fbBody: Record<string, unknown> = { chat_id: chatId, text: text.replace(/<[^>]+>/g, '') };
+      if (replyMarkup) fbBody.reply_markup = replyMarkup;
       r = await origFetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text: text.replace(/<[^>]+>/g, '') }),
+        body: JSON.stringify(fbBody),
       });
       j = await r.json().catch(() => ({}));
     }
@@ -642,12 +651,14 @@ async function browserSendTelegramPayload(
   payload: TelegramCardPayload | string,
   event = 'notification',
   overrideToken?: string,
-  overrideChatId?: string
+  overrideChatId?: string,
+  replyMarkup?: InlineKeyboardMarkup
 ) {
   const card: TelegramCardPayload =
     typeof payload === 'string' ? { text: payload, parse_mode: 'HTML' } : payload;
+  const kb = replyMarkup ?? rateAndSummaryKeyboard();
   if (!card.media) {
-    return browserSendTelegram(card.text, event, overrideToken, overrideChatId, card.parse_mode || 'HTML');
+    return browserSendTelegram(card.text, event, overrideToken, overrideChatId, card.parse_mode || 'HTML', kb);
   }
 
   const token = String(overrideToken || settings.botToken || '').trim();
@@ -673,6 +684,7 @@ async function browserSendTelegramPayload(
     form.append('parse_mode', card.parse_mode || 'HTML');
     form.append('width', '960');
     form.append('height', '540');
+    form.append('reply_markup', JSON.stringify(kb));
     form.append('animation', new Blob([blob], { type: 'video/mp4' }), fileName);
     return origFetch(`https://api.telegram.org/bot${token}/sendAnimation`, {
       method: 'POST',
@@ -694,6 +706,7 @@ async function browserSendTelegramPayload(
           parse_mode: card.parse_mode || 'HTML',
           width: 960,
           height: 540,
+          reply_markup: kb,
         }),
       });
       usedCache = true;
@@ -711,7 +724,7 @@ async function browserSendTelegramPayload(
     }
 
     if (!r.ok || !j.ok) {
-      return browserSendTelegram(card.text, event, overrideToken, overrideChatId, card.parse_mode || 'HTML');
+      return browserSendTelegram(card.text, event, overrideToken, overrideChatId, card.parse_mode || 'HTML', kb);
     }
 
     const returnedFileId = j.result?.animation?.file_id || j.result?.document?.file_id;
@@ -743,7 +756,7 @@ async function browserSendTelegramPayload(
       entry,
     };
   } catch {
-    return browserSendTelegram(card.text, event, overrideToken, overrideChatId, card.parse_mode || 'HTML');
+    return browserSendTelegram(card.text, event, overrideToken, overrideChatId, card.parse_mode || 'HTML', kb);
   }
 }
 
@@ -782,10 +795,11 @@ async function browserSendDynamicPinPhoto(params: {
     limitThb: params.limitThb,
     rate: params.rate,
   });
+  const kb = rateAndSummaryKeyboard();
   const token = String(settings.botToken || '').trim();
   const chatId = String(params.overrideChatId || settings.chatId || '').trim();
   if (!token || !chatId) {
-    return browserSendTelegramPayload(pinPayload, 'smart-pin', undefined, params.overrideChatId);
+    return browserSendTelegramPayload(pinPayload, 'smart-pin', undefined, params.overrideChatId, kb);
   }
 
   const t0 = Date.now();
@@ -840,6 +854,7 @@ async function browserSendDynamicPinPhoto(params: {
     form.append('chat_id', chatId);
     form.append('caption', pinPayload.text.slice(0, 1024));
     form.append('parse_mode', 'HTML');
+    form.append('reply_markup', JSON.stringify(kb));
     form.append('photo', pngBlob, `pin-${upperCode.toLowerCase()}.png`);
 
     const r = await origFetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
@@ -848,7 +863,7 @@ async function browserSendDynamicPinPhoto(params: {
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) {
-      return browserSendTelegramPayload(pinPayload, 'smart-pin', undefined, params.overrideChatId);
+      return browserSendTelegramPayload(pinPayload, 'smart-pin', undefined, params.overrideChatId, kb);
     }
     const latencyMs = Date.now() - t0;
     const entry: DeliveryEntry = {
@@ -1378,7 +1393,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
           });
       void browserSendTelegramPayload(
         cardPayload,
-        dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan'
+        dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan',
+        undefined,
+        undefined,
+        keyboardForStatus(newTx.status, newTx.id)
       );
     }
 
@@ -1453,7 +1471,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
               account: tx.account,
               slip_time: tx.slipDate || formatThaiSlipDateTime(),
             });
-        void browserSendTelegramPayload(confirmPayload, 'tx-confirm');
+        void browserSendTelegramPayload(confirmPayload, 'tx-confirm', undefined, undefined, keyboardForStatus(tx.status, tx.id));
       }
     } else if (action === 'queue') {
       tx.status = 'PENDING';
@@ -1471,7 +1489,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
             account: tx.account,
             slip_time: tx.slipDate || formatThaiSlipDateTime(),
           }),
-          'queued-wait'
+          'queued-wait',
+          undefined,
+          undefined,
+          keyboardForStatus(tx.status, tx.id)
         );
       }
     } else if (action === 'override') {
@@ -1489,7 +1510,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
             time: nowHHMM(),
             reason,
           }),
-          'override'
+          'override',
+          undefined,
+          undefined,
+          keyboardForStatus(tx.status, tx.id)
         );
       }
     } else if (action === 'recheck') {
@@ -1499,7 +1523,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
         if (tgEnabled && settings.notifyEvents.onMismatch) {
           void browserSendTelegramPayload(
             CE_TEMPLATES.MISMATCH_CLEARED({ thb: tx.thb, usdt: tx.usdtExpected }),
-            'recheck-cleared'
+            'recheck-cleared',
+            undefined,
+            undefined,
+            keyboardForStatus(tx.status, tx.id)
           );
         }
       } else {
@@ -1513,7 +1540,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
               pin_bank: state.pinnedBank.code,
               pin_account: state.pinnedBank.account,
             }),
-            'recheck-still'
+            'recheck-still',
+            undefined,
+            undefined,
+            keyboardForStatus(tx.status, tx.id)
           );
         }
       }
@@ -1523,7 +1553,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       if (tgEnabled && settings.notifyEvents.onMismatch) {
         void browserSendTelegramPayload(
           CE_TEMPLATES.TX_REJECTED({ id: tx.id, thb: tx.thb, reason: body.reason || 'ไม่ผ่านการตรวจสอบ' }),
-          'tx-rejected'
+          'tx-rejected',
+          undefined,
+          undefined,
+          keyboardForStatus(tx.status, tx.id)
         );
       }
     } else if (action === 'reverse') {
@@ -1538,7 +1571,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
             operator: body.operator || 'ADMIN',
             reason: body.reason || 'ปรับปรุงรายการ',
           }),
-          'tx-reversed'
+          'tx-reversed',
+          undefined,
+          undefined,
+          keyboardForStatus(tx.status, tx.id)
         );
       }
     } else if (action === 'settle' || action === 'recover-short') {
@@ -1615,7 +1651,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
               });
         void browserSendTelegramPayload(
           settlePayload,
-          tx.status === 'SETTLED' ? 'settled' : 'short-settle'
+          tx.status === 'SETTLED' ? 'settled' : 'short-settle',
+          undefined,
+          undefined,
+          keyboardForStatus(tx.status, tx.id)
         );
       }
     } else {

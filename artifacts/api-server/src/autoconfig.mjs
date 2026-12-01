@@ -4,6 +4,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {
+  rateAndSummaryKeyboard,
+  keyboardForStatus,
+  sendMessage as tgSendMessage,
+  sendAnimation as tgSendAnimation,
+  sendPhoto as tgSendPhoto,
+  sendTelegramCard as tgSendCard,
+  editMessageCaption as tgEditCaption,
+  editMessageReplyMarkup as tgEditReplyMarkup,
+  answerCallbackQuery as tgAnswerCallback,
+  pinChatMessage as tgPinMessage,
+} from './telegram-sender.mjs';
+
+export { rateAndSummaryKeyboard, keyboardForStatus };
 
 export function maskSecret(token) {
   const s = String(token || '').trim();
@@ -282,10 +296,36 @@ export async function detectTelegramChats(token) {
   }
 }
 
+function recordDelivery(cfg, event, chatId, res) {
+  const detail = res.ok
+    ? `${res.method === 'sendPhoto' ? 'Photo' : res.method === 'sendAnimation' ? 'Animation' : 'Message'} #${res.messageId}${res.cached ? ' (cached)' : ''}`
+    : res.description || `HTTP ${res.status || 0}`;
+  const entry = {
+    id: `TG-${Date.now().toString(36).toUpperCase()}`,
+    timestamp: new Date().toISOString(),
+    event: res.media ? `${event}:${res.media}` : event,
+    chatId,
+    ok: Boolean(res.ok),
+    messageId: res.messageId || null,
+    status: res.status || (res.ok ? 200 : 0),
+    latencyMs: res.latencyMs || 0,
+    detail,
+  };
+  const nextLog = [entry, ...(cfg.deliveryLog || [])].slice(0, 15);
+  saveRuntimeSettings(cfg, { deliveryLog: nextLog });
+  return entry;
+}
+
+export const TG_EFFECTS = {
+  fire: '5104841245755180586',
+  party: '5046509860389126442',
+  thumbsup: '5107584321108051014',
+};
+
 export async function sendTelegramDetailed(
   cfg,
   text,
-  { event = 'notification', overrideToken, overrideChatId, parseMode = 'HTML', replyMarkup } = {}
+  { event = 'notification', overrideToken, overrideChatId, replyMarkup, effectId } = {}
 ) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
@@ -295,73 +335,10 @@ export async function sendTelegramDetailed(
       description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID (Missing Bot Token or Chat ID)',
     };
   }
-  const t0 = Date.now();
-  try {
-    const reqBody = { chat_id: chatId, text: String(text || '') };
-    if (parseMode) reqBody.parse_mode = parseMode;
-    if (replyMarkup) reqBody.reply_markup = replyMarkup;
-
-    let r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(reqBody),
-      signal: AbortSignal.timeout(8000),
-    });
-    let j = await r.json().catch(() => ({}));
-    if (!r.ok && parseMode && /can't parse entities/i.test(String(j?.description || ''))) {
-      const plainBody = { chat_id: chatId, text: String(text || '').replace(/<[^>]+>/g, '') };
-      if (replyMarkup) plainBody.reply_markup = replyMarkup;
-      r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(plainBody),
-        signal: AbortSignal.timeout(8000),
-      });
-      j = await r.json().catch(() => ({}));
-    }
-    const latencyMs = Date.now() - t0;
-    const entry = {
-      id: `TG-${Date.now().toString(36).toUpperCase()}`,
-      timestamp: new Date().toISOString(),
-      event,
-      chatId,
-      ok: Boolean(r.ok && j.ok),
-      messageId: j?.result?.message_id || null,
-      status: r.status,
-      latencyMs,
-      detail: r.ok && j.ok ? `Message #${j.result.message_id}` : j.description || `HTTP ${r.status}`,
-    };
-    const nextLog = [entry, ...(cfg.deliveryLog || [])].slice(0, 15);
-    saveRuntimeSettings(cfg, { deliveryLog: nextLog });
-
-    if (!r.ok || !j.ok) {
-      return { ok: false, status: r.status, latencyMs, description: entry.detail, entry };
-    }
-    return {
-      ok: true,
-      latencyMs,
-      messageId: j.result.message_id,
-      chatTitle: j.result.chat?.title || j.result.chat?.first_name || chatId,
-      entry,
-    };
-  } catch (err) {
-    const latencyMs = Date.now() - t0;
-    const detail = String(err?.message || err);
-    const entry = {
-      id: `TG-${Date.now().toString(36).toUpperCase()}`,
-      timestamp: new Date().toISOString(),
-      event,
-      chatId,
-      ok: false,
-      messageId: null,
-      status: 0,
-      latencyMs,
-      detail,
-    };
-    const nextLog = [entry, ...(cfg.deliveryLog || [])].slice(0, 15);
-    saveRuntimeSettings(cfg, { deliveryLog: nextLog });
-    return { ok: false, latencyMs, description: detail, entry };
-  }
+  const res = await tgSendMessage({ token, chatId, text, replyMarkup, effectId });
+  const entry = recordDelivery(cfg, event, chatId, res);
+  if (!res.ok) return { ...res, description: entry.detail, entry };
+  return { ...res, entry };
 }
 
 export async function sendTelegram(cfg, textOrPayload, event = 'notification') {
@@ -370,171 +347,31 @@ export async function sendTelegram(cfg, textOrPayload, event = 'notification') {
   return res.ok;
 }
 
-const SRC_DIR = path.dirname(new URL(import.meta.url).pathname);
-const MEDIA_DIR = path.join(SRC_DIR, '..', '..', '..', 'media');
-const ANIM_DIR = path.join(SRC_DIR, '..', 'assets', 'animations');
-
-export const TG_EFFECTS = {
-  fire: '5104841245755180586',
-  party: '5046509860389126442',
-  thumbsup: '5107584321108051014',
-};
-
-// Cache Telegram animation file_ids per (tokenTail:fileName:fileSize) so repeat sends use file_id immediately
-const ANIM_FILE_ID_CACHE = new Map();
-
-function resolveMediaMp4Path(cleanName) {
-  const fileName = `${cleanName}.mp4`;
-  const fromMediaDir = path.join(MEDIA_DIR, fileName);
-  if (fs.existsSync(fromMediaDir)) return fromMediaDir;
-  return path.join(ANIM_DIR, fileName);
-}
-
 export async function sendTelegramAnimation(
   cfg,
   animNameOrFile,
   caption,
-  { event = 'animation', overrideToken, overrideChatId, parseMode = 'HTML', replyMarkup, effectId, customMp4Path, width, height } = {}
+  { event = 'animation', overrideToken, overrideChatId, replyMarkup, effectId, width, height } = {}
 ) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
   if (!token || !chatId) {
     return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
   }
-  const cleanName = String(animNameOrFile || '')
-    .trim()
-    .replace(/^media\//i, '')
-    .replace(/\.mp4$/i, '');
-  const fileName = `${cleanName}.mp4`;
-  const effectiveParseMode = parseMode || 'HTML';
-
-  const isCustom = Boolean(customMp4Path && fs.existsSync(customMp4Path));
-  const mp4Path = isCustom ? customMp4Path : resolveMediaMp4Path(cleanName);
-  if (!fs.existsSync(mp4Path)) {
-    return sendTelegramDetailed(cfg, caption, {
-      event,
-      overrideToken,
-      overrideChatId,
-      parseMode: effectiveParseMode,
-      replyMarkup,
-    });
-  }
-  const statSize = fs.statSync(mp4Path).size;
-  const cacheKey = !isCustom ? `${token.slice(-8)}:${fileName}:${statSize}` : '';
-  let cachedFileId = cacheKey ? ANIM_FILE_ID_CACHE.get(cacheKey) : null;
-
-  const uploadMp4Once = async () => {
-    const form = new FormData();
-    form.append('chat_id', chatId);
-    form.append('caption', String(caption || '').slice(0, 1024));
-    form.append('parse_mode', effectiveParseMode);
-    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
-    if (effectId && /^\d+$/.test(chatId)) form.append('message_effect_id', effectId);
-    form.append('width', String(width || 960));
-    form.append('height', String(height || 540));
-    form.append('animation', new Blob([fs.readFileSync(mp4Path)], { type: 'video/mp4' }), fileName);
-    return fetch(`https://api.telegram.org/bot${token}/sendAnimation`, {
-      method: 'POST',
-      body: form,
-      signal: AbortSignal.timeout(15000),
-    });
-  };
-
-  const t0 = Date.now();
-  try {
-    let r;
-    let usedCache = false;
-    if (cachedFileId) {
-      const payload = {
-        chat_id: chatId,
-        animation: cachedFileId,
-        caption: String(caption || '').slice(0, 1024),
-        parse_mode: effectiveParseMode,
-        width: Number(width || 960),
-        height: Number(height || 540),
-      };
-      if (replyMarkup) payload.reply_markup = replyMarkup;
-      if (effectId && /^\d+$/.test(chatId)) payload.message_effect_id = effectId;
-      r = await fetch(`https://api.telegram.org/bot${token}/sendAnimation`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15000),
-      });
-      usedCache = true;
-    } else {
-      r = await uploadMp4Once();
-    }
-
-    let j = await r.json().catch(() => ({}));
-    if ((!r.ok || !j.ok) && usedCache) {
-      if (cacheKey) ANIM_FILE_ID_CACHE.delete(cacheKey);
-      cachedFileId = null;
-      usedCache = false;
-      r = await uploadMp4Once();
-      j = await r.json().catch(() => ({}));
-    }
-
-    const latencyMs = Date.now() - t0;
-    if (!r.ok || !j.ok) {
-      if (cacheKey) ANIM_FILE_ID_CACHE.delete(cacheKey);
-      return sendTelegramDetailed(cfg, caption, {
-        event,
-        overrideToken,
-        overrideChatId,
-        parseMode: effectiveParseMode,
-        replyMarkup,
-      });
-    }
-    const returnedFileId = j.result?.animation?.file_id || j.result?.document?.file_id;
-    if (cacheKey && returnedFileId) {
-      ANIM_FILE_ID_CACHE.set(cacheKey, returnedFileId);
-    }
-    const entry = {
-      id: `TG-${Date.now().toString(36).toUpperCase()}`,
-      timestamp: new Date().toISOString(),
-      event: `${event}:${fileName}`,
-      chatId,
-      ok: true,
-      messageId: j.result.message_id,
-      status: r.status,
-      latencyMs,
-      detail: `Animation #${j.result.message_id}${usedCache ? ' (cached)' : ''}`,
-    };
-    const nextLog = [entry, ...(cfg.deliveryLog || [])].slice(0, 15);
-    saveRuntimeSettings(cfg, { deliveryLog: nextLog });
-    return {
-      ok: true,
-      latencyMs,
-      messageId: j.result.message_id,
-      chatTitle: j.result.chat?.title || j.result.chat?.first_name || chatId,
-      animation: fileName,
-      cached: usedCache,
-      entry,
-    };
-  } catch {
-    return sendTelegramDetailed(cfg, caption, {
-      event,
-      overrideToken,
-      overrideChatId,
-      parseMode: effectiveParseMode,
-      replyMarkup,
-    });
-  }
+  const res = await tgSendAnimation({
+    token,
+    chatId,
+    media: animNameOrFile,
+    caption,
+    replyMarkup,
+    effectId,
+    width,
+    height,
+  });
+  const entry = recordDelivery(cfg, event, chatId, res);
+  if (!res.ok) return { ...res, description: entry.detail, entry };
+  return { ...res, entry };
 }
-
-export async function sendTelegramPayload(cfg, payload, opts = {}) {
-  if (!payload) return { ok: false, description: 'empty_payload' };
-  const card = typeof payload === 'string' ? { text: payload, parse_mode: 'HTML' } : payload;
-  const parseMode = card.parse_mode || opts.parseMode || 'HTML';
-  if (card.media) {
-    return sendTelegramAnimation(cfg, card.media, card.text, { ...opts, parseMode });
-  }
-  return sendTelegramDetailed(cfg, card.text, { ...opts, parseMode });
-}
-
-// Cache Telegram photo file_ids for static banner images (e.g. summary-banner.png)
-const PHOTO_FILE_ID_CACHE = new Map();
 
 export async function sendTelegramPhoto(
   cfg,
@@ -546,7 +383,6 @@ export async function sendTelegramPhoto(
     event = 'photo',
     overrideToken,
     overrideChatId,
-    parseMode = 'HTML',
     replyMarkup,
     effectId,
   } = {}
@@ -556,165 +392,66 @@ export async function sendTelegramPhoto(
   if (!token || !chatId) {
     return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
   }
-  const effectiveParseMode = parseMode || 'HTML';
-
-  const hasBuffer = Buffer.isBuffer(photoBuffer) && photoBuffer.length > 0;
-  const hasPath = !hasBuffer && photoPath && fs.existsSync(photoPath);
-  if (!hasBuffer && !hasPath) {
-    return sendTelegramDetailed(cfg, caption, {
-      event,
-      overrideToken,
-      overrideChatId,
-      parseMode: effectiveParseMode,
-      replyMarkup,
-    });
-  }
-
-  const statSize = hasPath ? fs.statSync(photoPath).size : 0;
-  const baseFileName = hasPath ? path.basename(photoPath) : filename;
-  const cacheKey = hasPath ? `${token.slice(-8)}:${baseFileName}:${statSize}` : '';
-  let cachedFileId = cacheKey ? PHOTO_FILE_ID_CACHE.get(cacheKey) : null;
-
-  const uploadPhotoOnce = async () => {
-    const rawBuf = hasBuffer ? photoBuffer : fs.readFileSync(photoPath);
-    const mime = /\.jpe?g$/i.test(baseFileName) ? 'image/jpeg' : 'image/png';
-    const form = new FormData();
-    form.append('chat_id', chatId);
-    if (caption) form.append('caption', String(caption).slice(0, 1024));
-    form.append('parse_mode', effectiveParseMode);
-    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
-    if (effectId && /^\d+$/.test(chatId)) form.append('message_effect_id', effectId);
-    form.append('photo', new Blob([rawBuf], { type: mime }), baseFileName);
-    return fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
-      method: 'POST',
-      body: form,
-      signal: AbortSignal.timeout(15000),
-    });
-  };
-
-  const t0 = Date.now();
-  try {
-    let r;
-    let usedCache = false;
-    if (cachedFileId) {
-      const payload = {
-        chat_id: chatId,
-        photo: cachedFileId,
-        caption: String(caption || '').slice(0, 1024),
-        parse_mode: effectiveParseMode,
-      };
-      if (replyMarkup) payload.reply_markup = replyMarkup;
-      if (effectId && /^\d+$/.test(chatId)) payload.message_effect_id = effectId;
-      r = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15000),
-      });
-      usedCache = true;
-    } else {
-      r = await uploadPhotoOnce();
-    }
-
-    let j = await r.json().catch(() => ({}));
-    if ((!r.ok || !j.ok) && usedCache) {
-      if (cacheKey) PHOTO_FILE_ID_CACHE.delete(cacheKey);
-      cachedFileId = null;
-      usedCache = false;
-      r = await uploadPhotoOnce();
-      j = await r.json().catch(() => ({}));
-    }
-
-    const latencyMs = Date.now() - t0;
-    if (!r.ok || !j.ok) {
-      if (cacheKey) PHOTO_FILE_ID_CACHE.delete(cacheKey);
-      return sendTelegramDetailed(cfg, caption, {
-        event,
-        overrideToken,
-        overrideChatId,
-        parseMode: effectiveParseMode,
-        replyMarkup,
-      });
-    }
-
-    const photos = Array.isArray(j.result?.photo) ? j.result.photo : [];
-    const returnedFileId = photos.length > 0 ? photos[photos.length - 1]?.file_id : null;
-    if (cacheKey && returnedFileId) {
-      PHOTO_FILE_ID_CACHE.set(cacheKey, returnedFileId);
-    }
-
-    const entry = {
-      id: `TG-${Date.now().toString(36).toUpperCase()}`,
-      timestamp: new Date().toISOString(),
-      event: `${event}:${baseFileName}`,
-      chatId,
-      ok: true,
-      messageId: j.result.message_id,
-      status: r.status,
-      latencyMs,
-      detail: `Photo #${j.result.message_id}${usedCache ? ' (cached)' : ''}`,
-    };
-    const nextLog = [entry, ...(cfg.deliveryLog || [])].slice(0, 15);
-    saveRuntimeSettings(cfg, { deliveryLog: nextLog });
-    return {
-      ok: true,
-      latencyMs,
-      messageId: j.result.message_id,
-      chatTitle: j.result.chat?.title || j.result.chat?.first_name || chatId,
-      photo: baseFileName,
-      cached: usedCache,
-      entry,
-    };
-  } catch {
-    return sendTelegramDetailed(cfg, caption, {
-      event,
-      overrideToken,
-      overrideChatId,
-      parseMode: effectiveParseMode,
-      replyMarkup,
-    });
-  }
+  const res = await tgSendPhoto({
+    token,
+    chatId,
+    photo: photoBuffer || photoPath,
+    filename,
+    caption,
+    replyMarkup,
+    effectId,
+  });
+  const entry = recordDelivery(cfg, event, chatId, res);
+  if (!res.ok) return { ...res, description: entry.detail, entry };
+  return { ...res, entry };
 }
 
-export async function answerCallbackQuery(cfg, callbackQueryId, text = '✅ ดำเนินการแล้ว') {
-  const token = String(cfg.integrations.telegram.token || '').trim();
-  if (!token || !callbackQueryId) return { ok: false };
-  try {
-    const r = await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ callback_query_id: callbackQueryId, text }),
-      signal: AbortSignal.timeout(8000),
-    });
-    return await r.json();
-  } catch {
-    return { ok: false };
+export async function sendTelegramPayload(
+  cfg,
+  payload,
+  { event = 'card', overrideToken, overrideChatId, photo, filename, replyMarkup, effectId } = {}
+) {
+  if (!payload) return { ok: false, description: 'empty_payload' };
+  const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
+  const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
+  if (!token || !chatId) {
+    return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
   }
+  const card = typeof payload === 'string' ? { text: payload, parse_mode: 'HTML' } : payload;
+  const res = await tgSendCard({
+    token,
+    chatId,
+    payload: card,
+    photo,
+    filename,
+    replyMarkup,
+    effectId,
+  });
+  const entry = recordDelivery(cfg, event, chatId, res);
+  if (!res.ok) return { ...res, description: entry.detail, entry };
+  return { ...res, entry };
+}
+
+export async function editTelegramCaption(cfg, { chatId, messageId, caption, replyMarkup, overrideToken } = {}) {
+  const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
+  const targetChat = String(chatId || cfg.integrations.telegram.chatId || '').trim();
+  return tgEditCaption({ token, chatId: targetChat, messageId, caption, replyMarkup });
+}
+
+export async function editTelegramReplyMarkup(cfg, { chatId, messageId, replyMarkup, overrideToken } = {}) {
+  const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
+  const targetChat = String(chatId || cfg.integrations.telegram.chatId || '').trim();
+  return tgEditReplyMarkup({ token, chatId: targetChat, messageId, replyMarkup });
+}
+
+export async function answerCallbackQuery(cfg, callbackQueryId, text = '✅ ดำเนินการแล้ว', showAlert = false) {
+  const token = String(cfg.integrations.telegram.token || '').trim();
+  return tgAnswerCallback({ token, callbackQueryId, text, showAlert });
 }
 
 export async function pinTelegramMessage(cfg, messageId, { overrideToken, overrideChatId, disableNotification = false } = {}) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
-  if (!token || !chatId || !messageId) {
-    return { ok: false, description: 'ข้อมูลไม่ครบสำหรับปักหมุด (Missing token, chatId, or messageId)' };
-  }
-  try {
-    const r = await fetch(`https://api.telegram.org/bot${token}/pinChatMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        message_id: Number(messageId),
-        disable_notification: Boolean(disableNotification),
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.ok) {
-      return { ok: false, status: r.status, description: j.description || `HTTP ${r.status}` };
-    }
-    return { ok: true, messageId: Number(messageId) };
-  } catch (err) {
-    return { ok: false, description: String(err?.message || err) };
-  }
+  return tgPinMessage({ token, chatId, messageId, disableNotification });
 }
+

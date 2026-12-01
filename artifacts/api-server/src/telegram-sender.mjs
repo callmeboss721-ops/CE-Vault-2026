@@ -1,0 +1,494 @@
+/**
+ * CE VAULT · Central Telegram Sender & Status Keyboards (v2.4 — Node ESM Runtime)
+ * - รองรับ sendAnimation (พร้อม in-memory file_id cache สำหรับ media/*.mp4)
+ * - รองรับ sendPhoto (รองรับทั้ง Buffer และไฟล์ path)
+ * - Fallback อัตโนมัติเป็น sendMessage
+ * - รองรับ editMessageCaption, editMessageReplyMarkup, answerCallbackQuery, pinChatMessage
+ * - กำหนด parse_mode: "HTML" ทุกเมธอดเสมอ
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_MEDIA_DIR = path.join(__dirname, '..', '..', '..', 'media');
+const FALLBACK_ANIM_DIR = path.join(__dirname, '..', 'assets', 'animations');
+
+const ANIMATION_FILE_ID_CACHE = new Map();
+const PHOTO_FILE_ID_CACHE = new Map();
+const DEFAULT_DESK_URL = 'https://ce-vault-2026.vercel.app';
+
+export function rateAndSummaryKeyboard(deskUrl = DEFAULT_DESK_URL) {
+  return {
+    inline_keyboard: [
+      [
+        { text: '🔄 รีเฟรชเรท', callback_data: 'rate:refresh' },
+        { text: '🤖 เรทออโต้ Binance', callback_data: 'rate:auto' },
+      ],
+      [
+        { text: '📊 สรุปยอดรอบนี้', callback_data: 'summary:show' },
+        { text: '📌 ดูบัญชี PIN', callback_data: 'pin:show' },
+      ],
+      [{ text: '🌐 เปิด CE Vault Desk', url: deskUrl }],
+    ],
+  };
+}
+
+export function keyboardForStatus(status, txId) {
+  const st = String(status || '').toUpperCase();
+
+  if (st === 'MISMATCH') {
+    return {
+      inline_keyboard: [
+        [
+          { text: '🔄 ตรวจซ้ำกับ PIN', callback_data: `mismatch:recheck:${txId}` },
+          { text: '⚡ อนุมัติพิเศษ (Override)', callback_data: `tx:override:${txId}` },
+        ],
+        [{ text: '🚫 ปฏิเสธสลิป', callback_data: `tx:reject:${txId}` }],
+      ],
+    };
+  }
+
+  if (st === 'REVIEW' || st === 'OCR') {
+    return {
+      inline_keyboard: [
+        [
+          { text: '✅ ยืนยันสลิป (READY)', callback_data: `tx:confirm:${txId}` },
+          { text: '🚫 ปฏิเสธสลิป', callback_data: `tx:reject:${txId}` },
+        ],
+        [{ text: '📊 สรุปยอดรอบนี้', callback_data: 'summary:show' }],
+      ],
+    };
+  }
+
+  if (st === 'READY' || st === 'PENDING') {
+    return {
+      inline_keyboard: [
+        [
+          { text: '✅ โอนครบแล้ว (SETTLED)', callback_data: `tx:settle:${txId}` },
+          { text: '⚠️ แจ้งโอนขาด (SHORT)', callback_data: `tx:short:${txId}` },
+        ],
+        [{ text: '🚫 ปฏิเสธรายการ', callback_data: `tx:reject:${txId}` }],
+      ],
+    };
+  }
+
+  if (st === 'SHORT') {
+    return {
+      inline_keyboard: [
+        [{ text: '💎 โอนชดเชยครบแล้ว (Recover)', callback_data: `tx:recover:${txId}` }],
+        [{ text: '📊 สรุปยอดรอบนี้', callback_data: 'summary:show' }],
+      ],
+    };
+  }
+
+  return {
+    inline_keyboard: [
+      [
+        { text: '📊 สรุปยอดรอบนี้', callback_data: 'summary:show' },
+        { text: '📌 ดูบัญชี PIN', callback_data: 'pin:show' },
+      ],
+    ],
+  };
+}
+
+function resolveMediaMp4(mediaKey) {
+  const clean = String(mediaKey || '')
+    .trim()
+    .replace(/^media\//i, '')
+    .replace(/\.mp4$/i, '');
+  const fileName = `${clean}.mp4`;
+  const p1 = path.join(ROOT_MEDIA_DIR, fileName);
+  if (fs.existsSync(p1)) return { fileName, fullPath: p1 };
+  const p2 = path.join(FALLBACK_ANIM_DIR, fileName);
+  if (fs.existsSync(p2)) return { fileName, fullPath: p2 };
+  return { fileName, fullPath: null };
+}
+
+export async function sendMessage({ token, chatId, text, replyMarkup, effectId }) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  const t0 = Date.now();
+  if (!cleanToken || !cleanChatId) {
+    return { ok: false, latencyMs: 0, description: 'Missing BOT_TOKEN or chat_id' };
+  }
+  try {
+    const body = {
+      chat_id: cleanChatId,
+      text: String(text || ''),
+      parse_mode: 'HTML',
+    };
+    if (replyMarkup) body.reply_markup = replyMarkup;
+    if (effectId && /^\d+$/.test(cleanChatId)) body.message_effect_id = effectId;
+
+    let r = await fetch(`https://api.telegram.org/bot${cleanToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    let j = await r.json().catch(() => ({}));
+    if (!r.ok && /can't parse entities/i.test(String(j?.description || ''))) {
+      const fallbackBody = {
+        chat_id: cleanChatId,
+        text: String(text || '').replace(/<[^>]+>/g, ''),
+      };
+      if (replyMarkup) fallbackBody.reply_markup = replyMarkup;
+      r = await fetch(`https://api.telegram.org/bot${cleanToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(fallbackBody),
+        signal: AbortSignal.timeout(10000),
+      });
+      j = await r.json().catch(() => ({}));
+    }
+    const latencyMs = Date.now() - t0;
+    if (!r.ok || !j.ok) {
+      return { ok: false, status: r.status, latencyMs, description: j.description || `HTTP ${r.status}` };
+    }
+    return {
+      ok: true,
+      method: 'sendMessage',
+      messageId: j.result?.message_id ?? null,
+      chatTitle: j.result?.chat?.title || j.result?.chat?.first_name || cleanChatId,
+      status: r.status,
+      latencyMs,
+    };
+  } catch (err) {
+    return { ok: false, latencyMs: Date.now() - t0, description: String(err?.message || err) };
+  }
+}
+
+export async function sendAnimation({ token, chatId, media, caption, replyMarkup, effectId, width, height }) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  const t0 = Date.now();
+  if (!cleanToken || !cleanChatId) {
+    return { ok: false, latencyMs: 0, description: 'Missing BOT_TOKEN or chat_id' };
+  }
+
+  const { fileName, fullPath } = resolveMediaMp4(media);
+  if (!fullPath) {
+    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+  }
+
+  const statSize = fs.statSync(fullPath).size;
+  const cacheKey = `${cleanToken.slice(-8)}:${fileName}:${statSize}`;
+  const cachedId = ANIMATION_FILE_ID_CACHE.get(cacheKey);
+
+  const uploadOnce = async () => {
+    const form = new FormData();
+    form.append('chat_id', cleanChatId);
+    form.append('caption', String(caption || '').slice(0, 1024));
+    form.append('parse_mode', 'HTML');
+    form.append('width', String(width || 960));
+    form.append('height', String(height || 540));
+    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+    if (effectId && /^\d+$/.test(cleanChatId)) form.append('message_effect_id', effectId);
+    form.append('animation', new Blob([fs.readFileSync(fullPath)], { type: 'video/mp4' }), fileName);
+    return fetch(`https://api.telegram.org/bot${cleanToken}/sendAnimation`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(15000),
+    });
+  };
+
+  try {
+    let r;
+    let usedCache = false;
+    if (cachedId) {
+      const payload = {
+        chat_id: cleanChatId,
+        animation: cachedId,
+        caption: String(caption || '').slice(0, 1024),
+        parse_mode: 'HTML',
+        width: Number(width || 960),
+        height: Number(height || 540),
+      };
+      if (replyMarkup) payload.reply_markup = replyMarkup;
+      if (effectId && /^\d+$/.test(cleanChatId)) payload.message_effect_id = effectId;
+      r = await fetch(`https://api.telegram.org/bot${cleanToken}/sendAnimation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000),
+      });
+      usedCache = true;
+    } else {
+      r = await uploadOnce();
+    }
+
+    let j = await r.json().catch(() => ({}));
+    if ((!r.ok || !j.ok) && usedCache) {
+      ANIMATION_FILE_ID_CACHE.delete(cacheKey);
+      usedCache = false;
+      r = await uploadOnce();
+      j = await r.json().catch(() => ({}));
+    }
+
+    if (!r.ok || !j.ok) {
+      ANIMATION_FILE_ID_CACHE.delete(cacheKey);
+      return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+    }
+
+    const fileId = j.result?.animation?.file_id || j.result?.document?.file_id;
+    if (fileId) ANIMATION_FILE_ID_CACHE.set(cacheKey, fileId);
+
+    return {
+      ok: true,
+      method: 'sendAnimation',
+      messageId: j.result?.message_id ?? null,
+      chatTitle: j.result?.chat?.title || j.result?.chat?.first_name || cleanChatId,
+      status: r.status,
+      latencyMs: Date.now() - t0,
+      media: fileName,
+      animation: fileName,
+      cached: usedCache,
+    };
+  } catch {
+    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+  }
+}
+
+export async function sendPhoto({ token, chatId, photo, filename, caption, replyMarkup, effectId }) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  const t0 = Date.now();
+  if (!cleanToken || !cleanChatId) {
+    return { ok: false, latencyMs: 0, description: 'Missing BOT_TOKEN or chat_id' };
+  }
+
+  const isBuf = Buffer.isBuffer(photo);
+  const filePath = !isBuf ? String(photo || '') : '';
+  if (!isBuf && (!filePath || !fs.existsSync(filePath))) {
+    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+  }
+
+  const baseName = isBuf ? filename || 'pin-card.png' : path.basename(filePath);
+  const statSize = isBuf ? 0 : fs.statSync(filePath).size;
+  const cacheKey = !isBuf ? `${cleanToken.slice(-8)}:${baseName}:${statSize}` : '';
+  const cachedId = cacheKey ? PHOTO_FILE_ID_CACHE.get(cacheKey) : null;
+
+  const uploadOnce = async () => {
+    const raw = isBuf ? photo : fs.readFileSync(filePath);
+    const mime = /\.jpe?g$/i.test(baseName) ? 'image/jpeg' : 'image/png';
+    const form = new FormData();
+    form.append('chat_id', cleanChatId);
+    form.append('caption', String(caption || '').slice(0, 1024));
+    form.append('parse_mode', 'HTML');
+    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+    if (effectId && /^\d+$/.test(cleanChatId)) form.append('message_effect_id', effectId);
+    form.append('photo', new Blob([raw], { type: mime }), baseName);
+    return fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(15000),
+    });
+  };
+
+  try {
+    let r;
+    let usedCache = false;
+    if (cachedId) {
+      const payload = {
+        chat_id: cleanChatId,
+        photo: cachedId,
+        caption: String(caption || '').slice(0, 1024),
+        parse_mode: 'HTML',
+      };
+      if (replyMarkup) payload.reply_markup = replyMarkup;
+      if (effectId && /^\d+$/.test(cleanChatId)) payload.message_effect_id = effectId;
+      r = await fetch(`https://api.telegram.org/bot${cleanToken}/sendPhoto`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000),
+      });
+      usedCache = true;
+    } else {
+      r = await uploadOnce();
+    }
+
+    let j = await r.json().catch(() => ({}));
+    if ((!r.ok || !j.ok) && usedCache) {
+      if (cacheKey) PHOTO_FILE_ID_CACHE.delete(cacheKey);
+      usedCache = false;
+      r = await uploadOnce();
+      j = await r.json().catch(() => ({}));
+    }
+
+    if (!r.ok || !j.ok) {
+      if (cacheKey) PHOTO_FILE_ID_CACHE.delete(cacheKey);
+      return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+    }
+
+    const photos = Array.isArray(j.result?.photo) ? j.result.photo : [];
+    const fileId = photos.length > 0 ? photos[photos.length - 1]?.file_id : null;
+    if (cacheKey && fileId) PHOTO_FILE_ID_CACHE.set(cacheKey, fileId);
+
+    return {
+      ok: true,
+      method: 'sendPhoto',
+      messageId: j.result?.message_id ?? null,
+      chatTitle: j.result?.chat?.title || j.result?.chat?.first_name || cleanChatId,
+      status: r.status,
+      latencyMs: Date.now() - t0,
+      media: baseName,
+      photo: baseName,
+      cached: usedCache,
+    };
+  } catch {
+    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+  }
+}
+
+export async function sendTelegramCard({ token, chatId, payload, photo, filename, replyMarkup, effectId }) {
+  const card = typeof payload === 'string' ? { text: payload, parse_mode: 'HTML' } : payload;
+  if (photo) {
+    return sendPhoto({
+      token,
+      chatId,
+      photo,
+      filename,
+      caption: card.text,
+      replyMarkup,
+      effectId,
+    });
+  }
+  if (card.media) {
+    return sendAnimation({
+      token,
+      chatId,
+      media: card.media,
+      caption: card.text,
+      replyMarkup,
+      effectId,
+    });
+  }
+  return sendMessage({
+    token,
+    chatId,
+    text: card.text,
+    replyMarkup,
+    effectId,
+  });
+}
+
+export async function editMessageCaption({ token, chatId, messageId, caption, replyMarkup }) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  if (!cleanToken || !cleanChatId || !messageId) return { ok: false, description: 'missing_params' };
+  try {
+    const body = {
+      chat_id: cleanChatId,
+      message_id: Number(messageId),
+      caption: String(caption || '').slice(0, 1024),
+      parse_mode: 'HTML',
+    };
+    if (replyMarkup) body.reply_markup = replyMarkup;
+
+    const r = await fetch(`https://api.telegram.org/bot${cleanToken}/editMessageCaption`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    const j = await r.json().catch(() => ({}));
+    const desc = String(j.description || '');
+    if ((r.ok && j.ok) || /message is not modified/i.test(desc)) return { ok: true };
+
+    if (/there is no caption/i.test(desc)) {
+      const textBody = {
+        chat_id: cleanChatId,
+        message_id: Number(messageId),
+        text: String(caption || ''),
+        parse_mode: 'HTML',
+      };
+      if (replyMarkup) textBody.reply_markup = replyMarkup;
+      const r2 = await fetch(`https://api.telegram.org/bot${cleanToken}/editMessageText`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(textBody),
+        signal: AbortSignal.timeout(10000),
+      });
+      const j2 = await r2.json().catch(() => ({}));
+      if ((r2.ok && j2.ok) || /message is not modified/i.test(String(j2.description || ''))) {
+        return { ok: true };
+      }
+      return { ok: false, description: j2.description || `HTTP ${r2.status}` };
+    }
+    return { ok: false, description: desc || `HTTP ${r.status}` };
+  } catch (err) {
+    return { ok: false, description: String(err?.message || err) };
+  }
+}
+
+export async function editMessageReplyMarkup({ token, chatId, messageId, replyMarkup }) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  if (!cleanToken || !cleanChatId || !messageId) return { ok: false, description: 'missing_params' };
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${cleanToken}/editMessageReplyMarkup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: cleanChatId,
+        message_id: Number(messageId),
+        reply_markup: replyMarkup,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const j = await r.json().catch(() => ({}));
+    if ((r.ok && j.ok) || /message is not modified/i.test(String(j.description || ''))) {
+      return { ok: true };
+    }
+    return { ok: false, description: j.description || `HTTP ${r.status}` };
+  } catch (err) {
+    return { ok: false, description: String(err?.message || err) };
+  }
+}
+
+export async function answerCallbackQuery({ token, callbackQueryId, text = '✅ ดำเนินการแล้ว', showAlert = false }) {
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken || !callbackQueryId) return { ok: false };
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${cleanToken}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        callback_query_id: callbackQueryId,
+        text,
+        show_alert: Boolean(showAlert),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const j = await r.json().catch(() => ({}));
+    return { ok: Boolean(r.ok && j.ok) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function pinChatMessage({ token, chatId, messageId, disableNotification = false }) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  if (!cleanToken || !cleanChatId || !messageId) return { ok: false, description: 'missing_params' };
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${cleanToken}/pinChatMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: cleanChatId,
+        message_id: Number(messageId),
+        disable_notification: Boolean(disableNotification),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) return { ok: false, description: j.description || `HTTP ${r.status}` };
+    return { ok: true, messageId: Number(messageId) };
+  } catch (err) {
+    return { ok: false, description: String(err?.message || err) };
+  }
+}
