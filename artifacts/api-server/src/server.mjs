@@ -1584,6 +1584,20 @@ const server = http.createServer(async (req, res) => {
             await answerCallbackQuery(CFG, cb.id, `❌ ไม่พบรายการ ${txId}`, true);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-missing' });
           }
+          const CB_ALLOWED_FROM = {
+            confirm: ['REVIEW', 'OCR', 'MISMATCH'],
+            queue: ['READY', 'REVIEW', 'OCR'],
+            override: ['MISMATCH', 'REVIEW', 'OCR'],
+            reject: ['READY', 'PENDING', 'REVIEW', 'OCR', 'MISMATCH', 'DUPLICATE'],
+            settle: ['READY', 'PENDING'],
+            short: ['READY', 'PENDING'],
+            recover: ['SHORT'],
+          };
+          const cbAllowed = CB_ALLOWED_FROM[act];
+          if (cbAllowed && !cbAllowed.includes(tx.status)) {
+            await answerCallbackQuery(CFG, cb.id, `ℹ️ ${tx.id} อยู่สถานะ ${tx.status} แล้ว — ดำเนินการซ้ำไม่ได้`, true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-stale', status: tx.status });
+          }
           if (cbActor) tx.operator = cbActor;
 
           if (act === 'confirm') {
@@ -1603,8 +1617,7 @@ const server = http.createServer(async (req, res) => {
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `✅ ยืนยัน ${tx.id} พร้อมโอนแล้ว`);
             const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
-            const banner = await sendRoomBanner(state, cbChatId, 'banner-cb-confirm', cbActor);
-            return sendJson(res, 200, { ok: true, handled: 'cb-tx-confirm', edited, banner });
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-confirm', edited });
           }
 
           if (act === 'override') {
@@ -1623,8 +1636,7 @@ const server = http.createServer(async (req, res) => {
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `⚡ อนุมัติพิเศษ ${tx.id} สำเร็จ`);
             const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
-            const banner = await sendRoomBanner(state, cbChatId, 'banner-cb-override', cbActor);
-            return sendJson(res, 200, { ok: true, handled: 'cb-tx-override', edited, banner });
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-override', edited });
           }
 
           if (act === 'queue') {
@@ -1672,8 +1684,7 @@ const server = http.createServer(async (req, res) => {
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `🎉 ปิดยอด ${tx.id} ครบสมบูรณ์!`);
             const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
-            const banner = await sendRoomBanner(state, cbChatId, 'banner-cb-settle', cbActor);
-            return sendJson(res, 200, { ok: true, handled: 'cb-tx-settle', edited, banner });
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-settle', edited });
           }
 
           if (act === 'short') {
@@ -1721,8 +1732,7 @@ const server = http.createServer(async (req, res) => {
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `💎 โอนชดเชย ${tx.id} ครบแล้ว!`);
             const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
-            const banner = await sendRoomBanner(state, cbChatId, 'banner-cb-recover', cbActor);
-            return sendJson(res, 200, { ok: true, handled: 'cb-tx-recover', edited, banner });
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-recover', edited });
           }
 
           if (act === 'reject') {
@@ -2107,8 +2117,7 @@ const server = http.createServer(async (req, res) => {
             const sent = await sendCard(slipCardPayload, 'webhook-slip-ocr', {
               replyMarkup: keyboardForStatus(newTx.status, newTx.id),
             });
-            const banner = await sendRoomBanner(state, chatId, 'banner-after-photo-in', newTx.operator);
-            return sendJson(res, 200, { ok: true, handled: 'slip-ocr', tx: newTx, parsed, sent, banner });
+            return sendJson(res, 200, { ok: true, handled: 'slip-ocr', tx: newTx, parsed, sent });
           }
         } catch {
           const sent = await sendCard(CE_TEMPLATES.OCR_FAIL(), 'webhook-slip-err');
@@ -2118,11 +2127,14 @@ const server = http.createServer(async (req, res) => {
 
       // 2. Parse slash commands (supports /cmd, /cmd@BotName, and multiline arguments)
       const rawText = String(msg?.text || '').trim();
-      const cmdMatch = rawText.match(/^\/([a-zA-Z0-9_]+)(?:@[a-zA-Z0-9_]+)?(?:\s+([\s\S]*))?$/);
+      const cmdMatch = rawText.match(/^\/([a-zA-Z0-9_]+)(?:@([a-zA-Z0-9_]+))?(?:\s+([\s\S]*))?$/);
+      if (cmdMatch && cmdMatch[2] && cmdMatch[2].toLowerCase() !== String(CFG.botInfo?.username || 'Razen_7xbot').toLowerCase()) {
+        return sendJson(res, 200, { ok: true, handled: 'ignored-other-bot' });
+      }
       if (!cmdMatch) return sendJson(res, 200, { ok: true, handled: 'ignored' });
 
       const cmd = cmdMatch[1].toLowerCase();
-      const arg = (cmdMatch[2] || '').trim();
+      const arg = (cmdMatch[3] || '').trim();
 
       if (cmd === 'pin') {
         const activePin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
