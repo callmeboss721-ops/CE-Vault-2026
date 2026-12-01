@@ -19,6 +19,14 @@ import {
   sendLiveBanner as tgSendLiveBanner,
   editLiveBannerMedia as tgEditLiveBanner,
 } from './telegram-sender.mjs';
+import {
+  TG_EFFECTS,
+  resolveSmoothEffectId,
+  sendSmoothChatAction,
+  enqueueSmoothChatTask,
+} from './ce-vault-message-effects.mjs';
+
+export { TG_EFFECTS, sendSmoothChatAction, enqueueSmoothChatTask };
 
 export { rateAndSummaryKeyboard, keyboardForStatus };
 
@@ -319,16 +327,10 @@ function recordDelivery(cfg, event, chatId, res) {
   return entry;
 }
 
-export const TG_EFFECTS = {
-  fire: '5104841245755180586',
-  party: '5046509860389126442',
-  thumbsup: '5107584321108051014',
-};
-
 export async function sendTelegramDetailed(
   cfg,
   text,
-  { event = 'notification', overrideToken, overrideChatId, replyMarkup, effectId } = {}
+  { event = 'notification', overrideToken, overrideChatId, replyMarkup, effectId, semantic } = {}
 ) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
@@ -338,7 +340,10 @@ export async function sendTelegramDetailed(
       description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID (Missing Bot Token or Chat ID)',
     };
   }
-  const res = await tgSendMessage({ token, chatId, text, replyMarkup, effectId });
+  const smoothEffect = resolveSmoothEffectId({ chatId, semantic, explicitEffectId: effectId });
+  const res = await enqueueSmoothChatTask(chatId, () =>
+    tgSendMessage({ token, chatId, text, replyMarkup, effectId: smoothEffect })
+  );
   const entry = recordDelivery(cfg, event, chatId, res);
   if (!res.ok) return { ...res, description: entry.detail, entry };
   return { ...res, entry };
@@ -354,23 +359,26 @@ export async function sendTelegramAnimation(
   cfg,
   animNameOrFile,
   caption,
-  { event = 'animation', overrideToken, overrideChatId, replyMarkup, effectId, width, height } = {}
+  { event = 'animation', overrideToken, overrideChatId, replyMarkup, effectId, semantic, width, height } = {}
 ) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
   if (!token || !chatId) {
     return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
   }
-  const res = await tgSendAnimation({
-    token,
-    chatId,
-    media: animNameOrFile,
-    caption,
-    replyMarkup,
-    effectId,
-    width,
-    height,
-  });
+  const smoothEffect = resolveSmoothEffectId({ chatId, semantic, media: animNameOrFile, explicitEffectId: effectId });
+  const res = await enqueueSmoothChatTask(chatId, () =>
+    tgSendAnimation({
+      token,
+      chatId,
+      media: animNameOrFile,
+      caption,
+      replyMarkup,
+      effectId: smoothEffect,
+      width,
+      height,
+    })
+  );
   const entry = recordDelivery(cfg, event, chatId, res);
   if (!res.ok) return { ...res, description: entry.detail, entry };
   return { ...res, entry };
@@ -388,6 +396,7 @@ export async function sendTelegramPhoto(
     overrideChatId,
     replyMarkup,
     effectId,
+    semantic,
   } = {}
 ) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
@@ -395,15 +404,18 @@ export async function sendTelegramPhoto(
   if (!token || !chatId) {
     return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
   }
-  const res = await tgSendPhoto({
-    token,
-    chatId,
-    photo: photoBuffer || photoPath,
-    filename,
-    caption,
-    replyMarkup,
-    effectId,
-  });
+  const smoothEffect = resolveSmoothEffectId({ chatId, semantic, media: filename, explicitEffectId: effectId });
+  const res = await enqueueSmoothChatTask(chatId, () =>
+    tgSendPhoto({
+      token,
+      chatId,
+      photo: photoBuffer || photoPath,
+      filename,
+      caption,
+      replyMarkup,
+      effectId: smoothEffect,
+    })
+  );
   const entry = recordDelivery(cfg, event, chatId, res);
   if (!res.ok) return { ...res, description: entry.detail, entry };
   return { ...res, entry };
@@ -412,7 +424,7 @@ export async function sendTelegramPhoto(
 export async function sendTelegramPayload(
   cfg,
   payload,
-  { event = 'card', overrideToken, overrideChatId, photo, filename, replyMarkup, effectId } = {}
+  { event = 'card', overrideToken, overrideChatId, photo, filename, replyMarkup, effectId, semantic } = {}
 ) {
   if (!payload) return { ok: false, description: 'empty_payload' };
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
@@ -421,15 +433,18 @@ export async function sendTelegramPayload(
     return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
   }
   const card = typeof payload === 'string' ? { text: payload, parse_mode: 'HTML' } : payload;
-  const res = await tgSendCard({
-    token,
-    chatId,
-    payload: card,
-    photo,
-    filename,
-    replyMarkup,
-    effectId,
-  });
+  const smoothEffect = resolveSmoothEffectId({ chatId, semantic, media: card.media || filename, explicitEffectId: effectId });
+  const res = await enqueueSmoothChatTask(chatId, () =>
+    tgSendCard({
+      token,
+      chatId,
+      payload: card,
+      photo,
+      filename,
+      replyMarkup,
+      effectId: smoothEffect,
+    })
+  );
   const entry = recordDelivery(cfg, event, chatId, res);
   if (!res.ok) return { ...res, description: entry.detail, entry };
   return { ...res, entry };
@@ -467,14 +482,17 @@ export async function pinTelegramMessage(cfg, messageId, { overrideToken, overri
 // Live Data Banner (mp4 → sendAnimation, png → sendPhoto) — คืน fileId สำหรับ liveBannerCache
 export async function sendTelegramLiveBanner(
   cfg,
-  { buffer, fileId, format, caption = '', event = 'live-banner', overrideToken, overrideChatId, replyMarkup, effectId } = {}
+  { buffer, fileId, format, caption = '', event = 'live-banner', overrideToken, overrideChatId, replyMarkup, effectId, semantic } = {}
 ) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
   if (!token || !chatId) {
     return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
   }
-  const res = await tgSendLiveBanner({ token, chatId, buffer, fileId, format, caption, replyMarkup, effectId });
+  const smoothEffect = resolveSmoothEffectId({ chatId, semantic, explicitEffectId: effectId });
+  const res = await enqueueSmoothChatTask(chatId, () =>
+    tgSendLiveBanner({ token, chatId, buffer, fileId, format, caption, replyMarkup, effectId: smoothEffect })
+  );
   const entry = recordDelivery(cfg, event, chatId, res);
   if (!res.ok) return { ...res, description: entry.detail, entry };
   return { ...res, entry };

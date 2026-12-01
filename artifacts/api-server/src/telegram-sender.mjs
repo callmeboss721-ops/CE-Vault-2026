@@ -106,7 +106,7 @@ export async function sendAnimation({ token, chatId, media, caption, replyMarkup
 
   const { fileName, fullPath } = resolveMediaMp4(media);
   if (!fullPath) {
-    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup });
   }
 
   const statSize = fs.statSync(fullPath).size;
@@ -165,7 +165,7 @@ export async function sendAnimation({ token, chatId, media, caption, replyMarkup
 
     if (!r.ok || !j.ok) {
       ANIMATION_FILE_ID_CACHE.delete(cacheKey);
-      return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+      return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup });
     }
 
     const fileId = j.result?.animation?.file_id || j.result?.document?.file_id;
@@ -183,7 +183,7 @@ export async function sendAnimation({ token, chatId, media, caption, replyMarkup
       cached: usedCache,
     };
   } catch {
-    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup });
   }
 }
 
@@ -198,7 +198,7 @@ export async function sendPhoto({ token, chatId, photo, filename, caption, reply
   const isBuf = Buffer.isBuffer(photo);
   const filePath = !isBuf ? String(photo || '') : '';
   if (!isBuf && (!filePath || !fs.existsSync(filePath))) {
-    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup });
   }
 
   const baseName = isBuf ? filename || 'pin-card.png' : path.basename(filePath);
@@ -256,7 +256,7 @@ export async function sendPhoto({ token, chatId, photo, filename, caption, reply
 
     if (!r.ok || !j.ok) {
       if (cacheKey) PHOTO_FILE_ID_CACHE.delete(cacheKey);
-      return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+      return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup });
     }
 
     const photos = Array.isArray(j.result?.photo) ? j.result.photo : [];
@@ -275,7 +275,7 @@ export async function sendPhoto({ token, chatId, photo, filename, caption, reply
       cached: usedCache,
     };
   } catch {
-    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+    return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup });
   }
 }
 
@@ -595,7 +595,7 @@ export async function sendLiveBanner({ token, chatId, buffer, fileId, format = '
   } catch {
     /* fall through to text */
   }
-  return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+  return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup });
 }
 
 /**

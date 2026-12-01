@@ -23,6 +23,7 @@ import {
   keyboardForStatus,
   answerCallbackQuery,
   TG_EFFECTS,
+  sendSmoothChatAction,
   pinTelegramMessage,
   sendTelegramLiveBanner,
   editTelegramLiveBanner,
@@ -546,7 +547,22 @@ function rememberLiveBanner(prepared, res) {
 }
 
 // ส่งการ์ดใหม่พร้อม Live Data Banner (mp4 → sendAnimation, png → sendPhoto) + แคปชัน Secure Ledger
-async function sendLiveBannerCard(data, payload, { chatId, replyMarkup, event = 'live-banner', effectId, fast = false } = {}) {
+async function sendLiveBannerCard(data, payload, { chatId, replyMarkup, event = 'live-banner', effectId, semantic, fast = false } = {}) {
+  const targetChat = chatId || CFG.integrations.telegram.chatId;
+  if (CFG.integrations.telegram.token && targetChat) {
+    void sendSmoothChatAction({
+      token: CFG.integrations.telegram.token,
+      chatId: targetChat,
+      action: !fast && LIVE_BANNER_MODE !== 'png' ? 'upload_video' : 'upload_photo',
+    });
+  }
+  const autoSemantic =
+    semantic ||
+    (data?.kind === 'TX_SETTLED'
+      ? 'settled'
+      : data?.kind === 'OCR_RESULT'
+      ? 'ocr_ready'
+      : 'none');
   let prepared = null;
   try {
     prepared = await prepareLiveBanner(data, { fast });
@@ -554,7 +570,7 @@ async function sendLiveBannerCard(data, payload, { chatId, replyMarkup, event = 
     console.warn('[live-banner] render failed:', err?.message || err);
   }
   if (!prepared) {
-    return sendTelegramPayload(CFG, payload, { event, overrideChatId: chatId, replyMarkup, effectId });
+    return sendTelegramPayload(CFG, payload, { event, overrideChatId: chatId, replyMarkup, effectId, semantic: autoSemantic });
   }
   const res = await sendTelegramLiveBanner(CFG, {
     buffer: prepared.buffer,
@@ -565,6 +581,7 @@ async function sendLiveBannerCard(data, payload, { chatId, replyMarkup, event = 
     overrideChatId: chatId,
     replyMarkup,
     effectId,
+    semantic: autoSemantic,
   });
   rememberLiveBanner(prepared, res);
   return { ...res, liveBanner: { kind: data.kind, format: prepared.format, cacheKey: prepared.cacheKey, renderMs: prepared.renderMs } };
@@ -1254,12 +1271,19 @@ function pruneBatches() {
 }
 
 async function flushSlipBatch(chatId, slips) {
-  const send = (payload, event, replyMarkup) =>
+  if (CFG.integrations.telegram.token && chatId) {
+    void sendSmoothChatAction({
+      token: CFG.integrations.telegram.token,
+      chatId,
+      action: LIVE_BANNER_MODE === 'png' ? 'upload_photo' : 'upload_video',
+    });
+  }
+  const send = (payload, event, replyMarkup, semantic = 'none') =>
     sendTelegramPayload(CFG, payload, {
       event,
       overrideChatId: chatId,
       replyMarkup,
-      effectId: payload.media === 'settled.mp4' ? TG_EFFECTS.party : TG_EFFECTS.thumbsup,
+      semantic: payload.media === 'settled.mp4' ? 'settled' : semantic,
     });
 
   // 1 ใบ → การ์ดเดี่ยวเหมือนเดิม
@@ -1289,7 +1313,7 @@ async function flushSlipBatch(chatId, slips) {
           event: 'usdt-slip-ocr',
           overrideChatId: chatId,
           replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
-          effectId: TG_EFFECTS.thumbsup,
+          semantic: 'ocr_ready',
         });
         return;
       } catch (err) {
@@ -1302,7 +1326,7 @@ async function flushSlipBatch(chatId, slips) {
         chatId,
         replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
         event: o.event,
-        effectId: TG_EFFECTS.thumbsup,
+        semantic: 'ocr_ready',
       });
       return;
     }
@@ -3175,13 +3199,14 @@ const server = http.createServer(async (req, res) => {
           event,
           overrideChatId: chatId,
           replyMarkup: extra.replyMarkup ?? QUICK_KB,
-          effectId:
-            extra.effectId ??
+          effectId: extra.effectId,
+          semantic:
+            extra.semantic ??
             (payload.media === 'settled.mp4'
-              ? TG_EFFECTS.party
-              : payload.media === 'pin.mp4'
-              ? TG_EFFECTS.fire
-              : TG_EFFECTS.thumbsup),
+              ? 'settled'
+              : String(payload.media || '').startsWith('pin')
+              ? 'pin'
+              : 'none'),
         });
 
       // 1. Auto-format & re-pin when someone pins a raw bank message in Telegram
@@ -3531,7 +3556,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
                   marketRate: Number(market.rate ?? state.marketRate) || undefined,
                 },
                 payload,
-                { chatId, replyMarkup: QUICK_KB, event, effectId: TG_EFFECTS.thumbsup }
+                { chatId, replyMarkup: QUICK_KB, event, semantic: 'rate' }
               )
             : sendCard(payload, event);
         if (arg.toLowerCase() === 'auto') {

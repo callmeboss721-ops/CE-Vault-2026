@@ -743,7 +743,7 @@ export async function sendLiveBanner(
   } catch {
     /* fall through to text */
   }
-  return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+  return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup });
 }
 
 /**
