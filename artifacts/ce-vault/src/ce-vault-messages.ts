@@ -217,7 +217,7 @@ export function formatPinCard(s: PinCardInput): TelegramCardPayload {
     ...headerBlock("บัญชีรับเงินวันนี้", s.room),
     ...(s.timestamp ? [`🕐 ${escapeHtml(s.timestamp)}`, SUB_DIV] : []),
     `🏦 ธนาคาร (Bank)  <b>${bankLabel}</b>`,
-    `🔢 เลขบัญชี (Account)  <code>${escapeHtml(s.account)}</code>`,
+    `<blockquote>🔢 <b>เลขบัญชี (แตะคัดลอก)</b>\n<b><code>${escapeHtml(s.account)}</code></b></blockquote>`,
     `👤 ชื่อบัญชี (Name)  <b>${escapeHtml(s.holder)}</b>`,
     SUB_DIV,
     `📊 วงเงินรับ (Limit)  <b>${fmtClean(s.limitThb ?? 0, 0)} THB</b>`,
