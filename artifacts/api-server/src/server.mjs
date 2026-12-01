@@ -266,6 +266,133 @@ function stepRail(active) {
   }).join(' ▸ ') + '</code>';
 }
 
+
+// Room Summary Banner sent automatically after every IN (slip received/confirmed) and OUT (USDT settled)!
+function formatRoomSummaryBanner(state, chatId, operatorHint = '') {
+  const key = String(chatId || '').trim();
+  const isMainOps = !key || key === String(CFG.integrations.telegram.chatId || '');
+  const room = key ? getRoom(state, key) : { rate: state.rate, title: state.cycle };
+
+  const roomTxs = state.transactions.filter((t) => {
+    if (t.status === 'REJECTED' || t.status === 'REVERSED') return false;
+    if (!key) return true;
+    if (t.chatId) return String(t.chatId) === key;
+    return isMainOps;
+  });
+
+  const activeInStatuses = new Set(['READY', 'PENDING', 'SETTLED', 'SHORT']);
+  let totalInThb = 0;
+  let totalOutUsdt = 0;
+  let sentUsdt = 0;
+
+  for (const t of roomTxs) {
+    if (activeInStatuses.has(t.status)) {
+      totalInThb += Number(t.thb || 0);
+      totalOutUsdt += Number(t.usdtExpected || 0);
+    }
+    sentUsdt += Number(t.usdtSent || 0);
+  }
+
+  const diffUsdt = Number((totalOutUsdt - sentUsdt).toFixed(2));
+  const diffText =
+    Math.abs(diffUsdt) < 0.005
+      ? '+-/'
+      : diffUsdt > 0
+      ? `-${diffUsdt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`
+      : `+${Math.abs(diffUsdt).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
+
+  const balUsdt = Number(Math.max(0, diffUsdt).toFixed(2));
+  const balBadge =
+    roomTxs.length === 0 || balUsdt < 0.005
+      ? '🟢 Settled'
+      : roomTxs.some((t) => t.status === 'SHORT')
+      ? '🔴 Short'
+      : '⏳ Pending';
+
+  const fmtNum = (n, maxDec = 2) =>
+    Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: Number(n) % 1 === 0 ? 0 : 2, maximumFractionDigits: maxDec });
+
+  const sellRate = Number(room?.rate || state.rate || 34);
+  const rateFmt = sellRate % 1 === 0 ? String(sellRate) : sellRate.toFixed(2);
+  const roomLabel = isMainOps ? state.cycle : (room?.title ? `${state.cycle} · ${room.title}` : state.cycle);
+
+  const byActor = new Map();
+  for (const t of roomTxs) {
+    if (!activeInStatuses.has(t.status)) continue;
+    const actor = String(t.operator || operatorHint || t.roomTitle || t.sender || 'OPERATOR').replace(/^💎|💙|❤️/g, '').trim() || 'OPERATOR';
+    const cur = byActor.get(actor) || { count: 0, thb: 0 };
+    cur.count += 1;
+    cur.thb += Number(t.thb || 0);
+    byActor.set(actor, cur);
+  }
+  const medals = ['🥇', '🥈', '🥉'];
+  const ranked = [...byActor.entries()].sort((a, b) => b[1].thb - a[1].thb).slice(0, 3);
+  const leaderLines = ranked.length
+    ? ranked.map(([name, info], idx) => `${medals[idx] || '🏅'} ${name}\n${info.count} รายการ · +${Number(info.thb).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} THB`)
+    : ['🥇 —\n0 รายการ · +0.00 THB'];
+
+  const totalCount = roomTxs.length;
+  const recentLines = roomTxs.slice(0, 5).map((t, i) => {
+    const seqNo = totalCount - i;
+    const stIcon =
+      t.status === 'SETTLED'
+        ? '🟢 Settled'
+        : t.status === 'SHORT'
+        ? '🔴 Short'
+        : t.status === 'PENDING'
+        ? '⏳ Wait'
+        : t.status === 'READY'
+        ? '🟡 Ready'
+        : `🟠 ${t.status}`;
+    return `${t.time || nowHHMM()}\n${fmtNum(t.thb)} THB → ${Number(t.usdtExpected || 0).toFixed(2)} USDT · ${stIcon} · ${seqNo}`;
+  });
+
+  return [
+    '━━━━━━━━━━━━━━━━━━',
+    '🟢 รับทั้งหมด (Total IN)',
+    `${fmtNum(totalInThb)} THB`,
+    '',
+    '🔴 ต้องส่งทั้งหมด (Total OUT)',
+    `${fmtNum(totalOutUsdt)} USDT`,
+    '',
+    '💹 ส่งแล้ว',
+    `${fmtNum(sentUsdt)} usd`,
+    '',
+    '📈  ค้างส่ง/ส่งเกิน',
+    diffText,
+    '',
+    '📈 เรทขาย (Sell Rate)',
+    `${rateFmt} THB / USDT`,
+    '',
+    '📦 ยอดคงเหลือ (Balance)',
+    `${fmtNum(balUsdt)} USDT (${balBadge})`,
+    '━━━━━━━━━━━━━━━━━━',
+    '🔄 จำนวนรายการ (Transactions)',
+    `${totalCount}`,
+    '',
+    'อัปเดตล่าสุด (Last Updated)',
+    nowHHMM(),
+    '',
+    '🏠 ห้อง (Room)',
+    roomLabel,
+    '━━━━━━━━━━━━━━━━━━',
+    ...leaderLines,
+    '━━━━━━━━━━━━━━━━━━',
+    ...(recentLines.length ? recentLines : [`${nowHHMM()}\n0 THB → 0.00 USDT · 🟢 Settled · 0`]),
+  ].join('\n');
+}
+
+async function sendRoomBanner(state, chatId, event = 'room-banner', operatorHint = '') {
+  const targetChat = String(chatId || CFG.integrations.telegram.chatId || '').trim();
+  if (!targetChat || !CFG.integrations.telegram.token) return null;
+  const text = formatRoomSummaryBanner(state, targetChat, operatorHint);
+  return sendTelegramAnimation(CFG, 'rate', text, {
+    event,
+    overrideChatId: targetChat,
+    parseMode: '',
+  });
+}
+
 // Per-room (Telegram chatId) rate & PIN isolation so each room uses its own rate and PIN!
 function getRoom(state, chatId) {
   if (!state.rooms || typeof state.rooms !== 'object') state.rooms = {};
@@ -911,6 +1038,7 @@ const server = http.createServer(async (req, res) => {
             }
           );
           if (dynMp4) { try { fs.unlinkSync(dynMp4); } catch {} }
+          await sendRoomBanner(state, CFG.integrations.telegram.chatId, 'banner-after-scan');
         })();
       }
 
@@ -973,6 +1101,7 @@ const server = http.createServer(async (req, res) => {
         tx.notes = body.toPending
           ? 'เข้าคิวรอโอน USDT (Queued · PENDING)'
           : 'ยืนยันสลิปแล้ว พร้อมโอน USDT (Confirmed · READY)';
+        if (CFG.notifyEvents.onScan) { void sendRoomBanner(state, tx.chatId || CFG.integrations.telegram.chatId, 'banner-after-confirm'); }
       } else if (action === 'queue') {
         tx.status = 'PENDING';
         tx.notes = 'เข้าคิวรอโอน USDT (Queued · PENDING)';
@@ -1076,7 +1205,7 @@ const server = http.createServer(async (req, res) => {
               alertLine: tx.status === 'SHORT' ? `ยอดส่งขาด ${diff.toFixed(2)} USDT · รอส่งเพิ่ม` : '',
             }),
             { event: tx.status === 'SETTLED' ? 'settled' : 'short-settle', parseMode: '', effectId: tx.status === 'SETTLED' ? TG_EFFECTS.party : undefined }
-          );
+          ).then(() => sendRoomBanner(state, tx.chatId || CFG.integrations.telegram.chatId, 'banner-after-settle'));
         }
       } else if (action === 'recover-short') {
         const remaining = Number((tx.usdtExpected - tx.usdtSent).toFixed(2));
@@ -1122,7 +1251,7 @@ const server = http.createServer(async (req, res) => {
               slipTime: tx.slipDate || formatThaiSlipDateTime(),
             }),
             'short-recovery'
-          );
+          ).then(() => sendRoomBanner(state, tx.chatId || CFG.integrations.telegram.chatId, 'banner-after-recover'));
         }
       } else {
         return sendJson(res, 400, { ok: false, error: 'unknown_action' });
@@ -1215,6 +1344,8 @@ const server = http.createServer(async (req, res) => {
             await answerCallbackQuery(CFG, cb.id, `❌ ไม่พบรายการ ${txId}`);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-missing' });
           }
+          const cbActor = cb?.from?.first_name || cb?.from?.username || '';
+          if (cbActor) tx.operator = cbActor;
           if (act === 'confirm') {
             tx.status = 'READY';
             tx.dateMismatch = false;
@@ -1239,7 +1370,8 @@ const server = http.createServer(async (req, res) => {
                 },
               }
             );
-            return sendJson(res, 200, { ok: true, handled: 'cb-tx-confirm', sent });
+            const banner = await sendRoomBanner(state, cbChatId, 'banner-cb-in', cbActor);
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-confirm', sent, banner });
           }
           if (act === 'queue') {
             tx.status = 'PENDING';
@@ -1273,7 +1405,8 @@ const server = http.createServer(async (req, res) => {
               `<b>◈ CE VISION · ⑤ DONE (สำเร็จแล้ว · SETTLED)</b>\n${stepRail(5)}\n🆔 <code>${tx.id}</code>\n✅ ส่งแล้ว: <code>${tx.usdtSent.toFixed(2)} USDT</code>\n💵 ยอดรับ: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> (เรท <code>${tx.rate.toFixed(2)}</code>)\n🏦 <code>${tx.bank}</code> · <code>${tx.account}</code>`,
               { event: 'cb-tx-done', overrideChatId: cbChatId, effectId: TG_EFFECTS.party }
             );
-            return sendJson(res, 200, { ok: true, handled: 'cb-tx-settle', sent });
+            const banner = await sendRoomBanner(state, cbChatId, 'banner-cb-done', cbActor);
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-settle', sent, banner });
           }
           if (act === 'reject') {
             tx.status = 'REJECTED';
@@ -1483,6 +1616,7 @@ const server = http.createServer(async (req, res) => {
               rate: roomRate,
               chatId,
               roomTitle: room.title,
+              operator: msg?.from?.first_name || msg?.from?.username || room.title || '',
               bank: parsed.bank,
               account: parsed.account || pinAcct || '-',
               sender: parsed.sender,
@@ -1550,7 +1684,8 @@ const server = http.createServer(async (req, res) => {
               },
             });
             if (dynMp4) { try { fs.unlinkSync(dynMp4); } catch {} }
-            return sendJson(res, 200, { ok: true, handled: 'slip-ocr', tx: newTx, parsed, sent });
+            const banner = await sendRoomBanner(state, chatId, 'banner-after-photo-in', newTx.operator);
+            return sendJson(res, 200, { ok: true, handled: 'slip-ocr', tx: newTx, parsed, sent, banner });
           }
         } catch (err) {
           const sent = await sendAnim('alert', `<b>◈ CE EMPIRE · อ่านรูปไม่สำเร็จ</b>\n<code>${String(err?.message || err).slice(0, 120)}</code>`, 'webhook-slip-err');
@@ -1655,20 +1790,8 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (cmd === 'status' || cmd === 'summary' || cmd === 'vault') {
-        const s = computeSummary(state);
-        const rPin = room.pinnedBank?.account ? room.pinnedBank : s.pinnedBank;
-        const pinLine = rPin?.account ? `<code>${rPin.code}</code> · <code>${rPin.account}</code> (${rPin.holder})` : 'ยังไม่ได้ตั้ง (No PIN)';
-        const text = [
-          `<b>◈ CE VISION · STATUS (${s.cycle})</b>`,
-          `📌 PIN ห้องนี้: ${pinLine}`,
-          `💱 เรทห้องนี้: <code>${room.rate.toFixed(2)}</code> THB/USDT (${room.rateMode === 'auto' ? 'AUTO' : 'MANUAL'} · MKT <code>${(market.rate ?? s.marketRate).toFixed(2)}</code>)`,
-          `💵 รับเงินรวม: <code>฿${s.receivedThb.toLocaleString()}</code> / <code>฿${(room.limitThb || s.limitThb).toLocaleString()}</code>`,
-          `💎 โอนแล้ว: <code>${s.sentUsdt.toFixed(2)} USDT</code>`,
-          `⏳ ค้างโอน: <code>${s.pendingUsdt.toFixed(2)} USDT</code> · ขาด: <code>${s.shortUsdt.toFixed(2)} USDT</code>`,
-          `📋 รายการในคิว: <code>${state.transactions.length}</code> (รอตรวจ <code>${(s.counts.REVIEW || 0) + (s.counts.MISMATCH || 0) + (s.counts.OCR || 0)}</code>)`,
-        ].join('\n');
-        const sent = await sendAnim('settled', text, 'webhook-status');
-        return sendJson(res, 200, { ok: true, handled: 'status', sent });
+        const banner = await sendRoomBanner(state, chatId, 'webhook-status', msg?.from?.first_name || '');
+        return sendJson(res, 200, { ok: true, handled: 'status', sent: banner });
       }
 
       if (cmd === 'bots') {
