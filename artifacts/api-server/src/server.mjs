@@ -853,13 +853,15 @@ const server = http.createServer(async (req, res) => {
       if (!ocr.ok) {
         return sendJson(res, 503, { ok: false, error: ocr.error || 'ocr_unavailable', message: 'ระบบสแกนสลิป CE VISION ไม่พร้อมใช้งานชั่วคราว' });
       }
-      const roomPin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
-            const roomRate = Number(room.rate || state.rate);
-            const parsed = parseThaiSlipText(ocr.text, ocr.confidence, roomPin?.code || '');
+      const reqRoom = body.chatId ? getRoom(state, body.chatId) : null;
+      const roomPin = reqRoom?.pinnedBank?.account ? reqRoom.pinnedBank : state.pinnedBank;
+      const roomRate = Number(reqRoom?.rate || state.rate);
+      const parsed = parseThaiSlipText(ocr.text, ocr.confidence, roomPin?.code || '');
       return sendJson(res, 200, {
         ok: true,
         ocr: { engine: 'ce-vision', text: ocr.text, confidence: ocr.confidence, lineCount: ocr.lineCount },
         parsed,
+        roomRate,
       });
     }
 
