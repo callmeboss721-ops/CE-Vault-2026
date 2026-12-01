@@ -61,6 +61,11 @@ import {
   applyEditedThbReply,
 } from './ce-vault-ops-modules.mjs';
 import {
+  parseQuickCommand,
+  buildQuickAdjustConfirmCard,
+  buildQuickAdjustCommittedText,
+} from './ce-vault-quick-commands.mjs';
+import {
   loadBotFleet,
   saveBotFleet,
   sanitizeBot,
@@ -798,6 +803,20 @@ let state = loadState();
 const stalledMonitor = new StalledBillMonitor(Number(process.env.CE_STALLED_MINUTES || 5));
 const crossRoomGuard = new CrossRoomSlipGuard(Array.isArray(state.slipGuardRecords) ? state.slipGuardRecords : []);
 const pendingThbEdits = new Map();
+const pendingQuickCommands = new Map();
+
+function getRoomRemainingUsdt(chatId) {
+  const key = String(chatId || '').trim();
+  const isMainOps = !key || key === String(CFG.integrations.telegram.chatId || '');
+  let rem = 0;
+  for (const t of state.transactions) {
+    if (!['READY', 'PENDING', 'SHORT'].includes(t.status)) continue;
+    const matchRoom = t.chatId ? String(t.chatId) === key : isMainOps;
+    if (!matchRoom) continue;
+    rem += Math.max(0, Number(t.usdtExpected || 0) - Number(t.usdtSent || 0));
+  }
+  return Number(rem.toFixed(2));
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Slip analysis + Batch Card collector (รวมสลิปที่ส่งติดกันในห้องเดียวกันเป็นการ์ดเดียว)
@@ -2160,6 +2179,99 @@ const server = http.createServer(async (req, res) => {
         const room = getRoom(state, cbChatId);
         const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
 
+        // 0-qcmd. Quick +/- THB & USDT & =rate confirmation: qcmd:(ok|cancel):<actionId>
+        const qcmdMatch = data.match(/^qcmd:(ok|cancel):(.+)$/);
+        if (qcmdMatch) {
+          const [, qAct, actionId] = qcmdMatch;
+          const entry = pendingQuickCommands.get(actionId);
+          if (!entry) {
+            await answerCallbackQuery(CFG, cb.id, '⚠️ คำสั่งนี้หมดอายุหรือดำเนินการไปแล้ว', true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-qcmd-missing' });
+          }
+          pendingQuickCommands.delete(actionId);
+          if (qAct === 'cancel') {
+            await answerCallbackQuery(CFG, cb.id, '❌ ยกเลิกคำสั่งแล้ว');
+            await updateCardInPlace(cbChatId, cbMsgId, '❌ <b>ยกเลิกคำสั่งแล้ว</b>', { inline_keyboard: [] });
+            return sendJson(res, 200, { ok: true, handled: 'cb-qcmd-cancel' });
+          }
+
+          const { preview } = entry;
+          const { parsed } = preview;
+          const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
+          if (parsed.type === 'SET_RATE') {
+            room.rate = Number(parsed.amount.toFixed(4));
+            room.rateMode = 'manual';
+            if (isMainOpsCb) {
+              state.rate = room.rate;
+              state.rateMode = 'manual';
+            }
+          } else if (parsed.type === 'ADJUST_USDT' && parsed.sign < 0) {
+            // FIFO ตัดยอด / settle บิลค้างในห้องนี้
+            let left = parsed.amount;
+            const roomActive = state.transactions
+              .filter((t) => ['READY', 'PENDING', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === String(cbChatId) : isMainOpsCb))
+              .reverse();
+            for (const tx of roomActive) {
+              if (left <= 0.005) break;
+              const need = Math.max(0, Number((tx.usdtExpected - tx.usdtSent).toFixed(2)));
+              if (need <= 0) continue;
+              const take = Number(Math.min(left, need).toFixed(2));
+              tx.usdtSent = Number((tx.usdtSent + take).toFixed(2));
+              tx.settlements = [...(tx.settlements || []), { id: `SE-Q${Date.now().toString(36).slice(-4)}`, usdt: take, time: nowHHMM() }];
+              left = Number((left - take).toFixed(2));
+              if (tx.usdtExpected - tx.usdtSent <= 0.005) {
+                tx.usdtSent = tx.usdtExpected;
+                tx.status = 'SETTLED';
+                tx.settledAtMs = Date.now();
+                tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
+                stalledMonitor.clearAlert(tx.id);
+                tx.notes = `ตัดยอดด่วน (-${parsed.amount} USDT) · SETTLED`;
+              } else {
+                tx.status = 'PENDING';
+                tx.notes = `ตัดยอดด่วนบางส่วน (${take} USDT)`;
+              }
+            }
+          } else {
+            const maxExisting = state.transactions.reduce((m, t) => {
+              const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
+              return n > m ? n : m;
+            }, state.live ? 0 : 45);
+            const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
+            state.txSeq = nextNum;
+            const isThb = parsed.type === 'ADJUST_THB';
+            const thbAmt = isThb ? parsed.amount : preview.equivalentAmount;
+            const usdtAmt = isThb ? preview.equivalentAmount : parsed.amount;
+            state.transactions.unshift({
+              id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
+              thb: parsed.sign * thbAmt,
+              usdtExpected: parsed.sign > 0 ? usdtAmt : 0,
+              usdtSent: parsed.sign < 0 ? usdtAmt : 0,
+              rate: preview.rate,
+              chatId: cbChatId,
+              roomTitle: room.title,
+              operator: cbActor,
+              bank: 'MANUAL',
+              account: '-',
+              sender: cbActor,
+              time: nowHHMM(),
+              createdAtMs: Date.now(),
+              slipDate: formatThaiSlipDateTime(),
+              dateMismatch: false,
+              status: parsed.sign > 0 ? 'READY' : 'SETTLED',
+              confidence: 100,
+              fingerprint: `QCMD-${actionId}`,
+              settlements: [],
+              notes: `คำสั่งด่วน ${parsed.raw}${parsed.note ? ' · ' + parsed.note : ''}`,
+            });
+          }
+          saveState(state);
+          const newRemaining = getRoomRemainingUsdt(cbChatId);
+          const committedText = buildQuickAdjustCommittedText(preview, newRemaining);
+          await answerCallbackQuery(CFG, cb.id, '✅ บันทึกสำเร็จ');
+          const edited = await updateCardInPlace(cbChatId, cbMsgId, committedText, { inline_keyboard: [] });
+          return sendJson(res, 200, { ok: true, handled: 'cb-qcmd-ok', newRemaining, edited });
+        }
+
         // 0-batch. Batch card actions: batch:settle|confirm|recheck:<batchId>
         const batchMatch = data.match(/^batch:(settle|confirm|recheck):(.+)$/);
         if (batchMatch) {
@@ -2831,6 +2943,48 @@ const server = http.createServer(async (req, res) => {
           newUsdt: applied.newUsdt,
           edited: Boolean(edited?.ok),
         });
+      }
+
+      // 1c. Quick +/- THB & USDT & =rate commands (เฉพาะข้อความจากผู้ใช้ที่ไม่ใช่บอท)
+      if (!msg?.from?.is_bot && rawText) {
+        const quickParsed = parseQuickCommand(rawText);
+        if (quickParsed) {
+          const roomRate = Number(room.rate || state.rate || 34);
+          const curRemaining = getRoomRemainingUsdt(chatId);
+          const equivalentAmount =
+            quickParsed.currency === 'USDT'
+              ? Number((quickParsed.amount * roomRate).toFixed(0))
+              : quickParsed.currency === 'THB'
+              ? Number((quickParsed.amount / roomRate).toFixed(2))
+              : quickParsed.amount;
+          const projectedRemainingUsdt =
+            quickParsed.type === 'SET_RATE'
+              ? undefined
+              : quickParsed.type === 'ADJUST_USDT'
+              ? Math.max(0, Number((curRemaining + quickParsed.sign * quickParsed.amount).toFixed(2)))
+              : Math.max(0, Number((curRemaining + quickParsed.sign * equivalentAmount).toFixed(2)));
+          const actionId = `Q${Date.now().toString(36).toUpperCase().slice(-5)}${Math.floor(Math.random() * 36).toString(36).toUpperCase()}`;
+          const preview = {
+            actionId,
+            room: liveRoomLabelFor(chatId),
+            rate: roomRate,
+            operatorName: msg?.from?.first_name || msg?.from?.username || 'Operator',
+            parsed: quickParsed,
+            equivalentAmount,
+            projectedRemainingUsdt,
+          };
+          for (const [k, v] of pendingQuickCommands.entries()) {
+            if (Date.now() - v.createdAt > 15 * 60 * 1000) pendingQuickCommands.delete(k);
+          }
+          pendingQuickCommands.set(actionId, { preview, chatId, createdAt: Date.now() });
+          const card = buildQuickAdjustConfirmCard(preview);
+          const sent = await sendTelegramPayload(
+            CFG,
+            { text: card.text, parse_mode: 'HTML' },
+            { event: 'quick-cmd-preview', overrideChatId: chatId, replyMarkup: card.reply_markup }
+          );
+          return sendJson(res, 200, { ok: true, handled: 'quick-cmd-preview', actionId, type: quickParsed.type, sent });
+        }
       }
 
       // 2. Parse slash commands (supports /cmd, /cmd@BotName, and multiline arguments)
