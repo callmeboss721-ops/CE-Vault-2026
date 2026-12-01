@@ -424,6 +424,78 @@ export async function editMessageCaption({ token, chatId, messageId, caption, re
   }
 }
 
+/**
+ * อัปเดตมีเดีย (MP4 animation) + แคปชัน + ปุ่ม บน message_id เดิม ด้วย editMessageMedia
+ * - ใช้ file_id จาก cache ถ้ามี, ไม่งั้นอัปโหลดไฟล์ผ่าน attach://
+ * - ถ้าไม่สำเร็จ fallback เป็น editMessageCaption เพื่อให้การ์ดเดิมยังอัปเดตข้อความได้เสมอ
+ */
+export async function editMessageMedia({ token, chatId, messageId, media, caption, replyMarkup, width, height }) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  if (!cleanToken || !cleanChatId || !messageId) return { ok: false, description: 'missing_params' };
+
+  const { fileName, fullPath } = resolveMediaMp4(media);
+  if (!fullPath) return editMessageCaption({ token: cleanToken, chatId: cleanChatId, messageId, caption, replyMarkup });
+
+  const statSize = fs.statSync(fullPath).size;
+  const cacheKey = `${cleanToken.slice(-8)}:${fileName}:${statSize}`;
+  const cachedId = ANIMATION_FILE_ID_CACHE.get(cacheKey);
+  const mediaObj = (ref) => ({
+    type: 'animation',
+    media: ref,
+    caption: String(caption || '').slice(0, 1024),
+    parse_mode: 'HTML',
+    width: Number(width || 960),
+    height: Number(height || 540),
+  });
+
+  const viaFileId = () =>
+    fetch(`https://api.telegram.org/bot${cleanToken}/editMessageMedia`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: cleanChatId,
+        message_id: Number(messageId),
+        media: mediaObj(cachedId),
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+  const viaUpload = () => {
+    const form = new FormData();
+    form.append('chat_id', cleanChatId);
+    form.append('message_id', String(Number(messageId)));
+    form.append('media', JSON.stringify(mediaObj('attach://anim')));
+    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+    form.append('anim', new Blob([fs.readFileSync(fullPath)], { type: 'video/mp4' }), fileName);
+    return fetch(`https://api.telegram.org/bot${cleanToken}/editMessageMedia`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(20000),
+    });
+  };
+
+  try {
+    let usedCache = Boolean(cachedId);
+    let r = usedCache ? await viaFileId() : await viaUpload();
+    let j = await r.json().catch(() => ({}));
+    if ((!r.ok || !j.ok) && usedCache && !/not modified/i.test(String(j.description || ''))) {
+      ANIMATION_FILE_ID_CACHE.delete(cacheKey);
+      usedCache = false;
+      r = await viaUpload();
+      j = await r.json().catch(() => ({}));
+    }
+    if ((r.ok && j.ok) || /message is not modified/i.test(String(j.description || ''))) {
+      const fileId = j.result?.animation?.file_id || j.result?.document?.file_id;
+      if (fileId) ANIMATION_FILE_ID_CACHE.set(cacheKey, fileId);
+      return { ok: true, method: 'editMessageMedia', media: fileName, cached: usedCache };
+    }
+  } catch {
+    /* fall through to caption edit */
+  }
+  return editMessageCaption({ token: cleanToken, chatId: cleanChatId, messageId, caption, replyMarkup });
+}
+
 export async function editMessageReplyMarkup({ token, chatId, messageId, replyMarkup }) {
   const cleanToken = String(token || '').trim();
   const cleanChatId = String(chatId || '').trim();

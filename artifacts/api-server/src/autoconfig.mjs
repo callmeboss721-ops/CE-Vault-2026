@@ -12,6 +12,7 @@ import {
   sendPhoto as tgSendPhoto,
   sendTelegramCard as tgSendCard,
   editMessageCaption as tgEditCaption,
+  editMessageMedia as tgEditMedia,
   editMessageReplyMarkup as tgEditReplyMarkup,
   answerCallbackQuery as tgAnswerCallback,
   pinChatMessage as tgPinMessage,
@@ -436,6 +437,12 @@ export async function editTelegramCaption(cfg, { chatId, messageId, caption, rep
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const targetChat = String(chatId || cfg.integrations.telegram.chatId || '').trim();
   return tgEditCaption({ token, chatId: targetChat, messageId, caption, replyMarkup });
+}
+
+export async function editTelegramMedia(cfg, { chatId, messageId, media, caption, replyMarkup, overrideToken } = {}) {
+  const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
+  const targetChat = String(chatId || cfg.integrations.telegram.chatId || '').trim();
+  return tgEditMedia({ token, chatId: targetChat, messageId, media, caption, replyMarkup });
 }
 
 export async function editTelegramReplyMarkup(cfg, { chatId, messageId, replyMarkup, overrideToken } = {}) {

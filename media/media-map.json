@@ -1,0 +1,24 @@
+{
+  "brand": "CE EMPIRE / CE VAULT",
+  "style": "Unified CE Robot v3.0",
+  "total_clips": 16,
+  "telegram_method": "sendAnimation",
+  "clips": {
+    "OCR_TO_IN": "media/ocr.mp4",
+    "OCR_TO_MATCH": "media/ocr-match.mp4",
+    "MATCH_REVIEW": "media/match.mp4",
+    "IN_SUCCESS": "media/in.mp4",
+    "ALERT_MISMATCH": "media/alert.mp4",
+    "WAIT_TRANSFER": "media/wait.mp4",
+    "DONE_SETTLED": "media/settled.mp4",
+    "SUMMARY_REPORT": "media/summary.mp4",
+    "RATE_BANNER": "media/rate.mp4",
+    "PIN_WELCOME": "media/pin.mp4",
+    "PIN_SUCCESS_ALL": "media/pin-pinned.mp4",
+    "PIN_KBANK": "media/pin-kbank.mp4",
+    "PIN_SCB": "media/pin-scb.mp4",
+    "PIN_BBL": "media/pin-bbl.mp4",
+    "PIN_KTB": "media/pin-ktb.mp4",
+    "PIN_BAY": "media/pin-bay.mp4"
+  }
+}

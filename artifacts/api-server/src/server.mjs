@@ -16,6 +16,7 @@ import {
   sendTelegramPayload,
   sendTelegramPhoto,
   editTelegramCaption,
+  editTelegramMedia,
   editTelegramReplyMarkup,
   rateAndSummaryKeyboard,
   keyboardForStatus,
@@ -41,6 +42,7 @@ import {
   formatTxCard,
   CE_TEMPLATES,
 } from './ce-vault-messages.mjs';
+import { formatBatchCard, SlipBatchCollector } from './ce-vault-batch-cards.mjs';
 import {
   loadBotFleet,
   saveBotFleet,
@@ -540,6 +542,274 @@ function sendJson(res, status, payload) {
 }
 
 let state = loadState();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Slip analysis + Batch Card collector (รวมสลิปที่ส่งติดกันในห้องเดียวกันเป็นการ์ดเดียว)
+// ─────────────────────────────────────────────────────────────────────────────
+const SLIP_BATCH_WINDOW_MS = Number(process.env.CE_BATCH_WINDOW_MS || 3000);
+
+// Read + OCR + classify one slip photo. Pure analysis: persists the tx but never sends to Telegram.
+async function analyzeSlip({ fileId, chatId, operator }) {
+  const tgToken = CFG.integrations.telegram.token;
+  const room = getRoom(state, chatId);
+  try {
+    const gf = await fetch(`https://api.telegram.org/bot${tgToken}/getFile?file_id=${encodeURIComponent(fileId)}`);
+    const gfj = await gf.json();
+    const filePath = gfj?.result?.file_path;
+    if (!filePath) return { kind: 'err', card: CE_TEMPLATES.OCR_FAIL(), event: 'webhook-slip-err', note: 'ดึงไฟล์รูปไม่สำเร็จ' };
+    const imgRes = await fetch(`https://api.telegram.org/file/bot${tgToken}/${filePath}`);
+    const imgBuf = Buffer.from(await imgRes.arrayBuffer());
+    const ocr = await runOpenThaiOcrBuffer(imgBuf, path.extname(filePath) || '.jpg');
+    if (!ocr.ok) {
+      return { kind: 'fail', handled: 'slip-ocr-fail', card: CE_TEMPLATES.OCR_FAIL(), event: 'webhook-slip-fail', note: 'อ่านสลิปไม่สำเร็จ' };
+    }
+    const roomPin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
+    const roomRate = Number(room.rate || state.rate || 34.0);
+    const parsed = parseThaiSlipText(ocr.text, ocr.confidence, roomPin?.code || '');
+    if (!parsed.thb || parsed.thb <= 0) {
+      return { kind: 'fail', handled: 'slip-no-amount', parsed, card: CE_TEMPLATES.OCR_FAIL(), event: 'webhook-slip-no-amount', note: 'ไม่พบยอดเงินในสลิป' };
+    }
+
+    const pinCode = String(roomPin?.code || '').toUpperCase();
+    const pinAcct = String(roomPin?.account || '');
+    const todayDate = formatThaiSlipDateTime().split(' ')[0];
+    const dateMismatch = Boolean(parsed.slipDate) && parsed.slipDate.split(' ')[0] !== todayDate;
+    const bankMatch = !pinAcct || parsed.bank.toUpperCase() === pinCode;
+    const confOk = parsed.confidence >= 90;
+    const roomLimit = Number(room.limitThb || state.limitThb || 500000);
+    const roomUsedThb = state.transactions
+      .filter((t) => ['READY', 'PENDING', 'SETTLED', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === String(chatId) : String(chatId) === String(CFG.integrations.telegram.chatId)))
+      .reduce((sum, t) => sum + Number(t.thb || 0), 0);
+    const currentSummary = { ...computeSummary(state), usedThb: roomUsedThb };
+    const limitExceeded = currentSummary.usedThb + parsed.thb > roomLimit;
+
+    let status = 'READY';
+    let alertNote = '';
+
+    if (!pinAcct) {
+      status = 'REVIEW';
+      alertNote = 'กรุณาตั้ง /pin ก่อนยืนยัน หรือกดยืนยันสลิปด้านล่าง';
+    } else if (dateMismatch) {
+      status = 'REVIEW';
+      alertNote = `วันที่ในสลิป ${parsed.slipDate} ≠ วันนี้ (${todayDate})`;
+    } else if (!bankMatch) {
+      status = 'MISMATCH';
+      alertNote = `สลิปเป็น ${parsed.bank} (${parsed.account || '-'}) ≠ PIN วันนี้ (${pinCode} · ${pinAcct})`;
+    } else if (limitExceeded) {
+      status = 'REVIEW';
+      alertNote = `ยอดรับเกินวงเงินรอบนี้ (+฿${fmtNum(parsed.thb, 0)})`;
+    } else if (!confOk) {
+      status = 'REVIEW';
+      alertNote = 'กรุณาตรวจสอบยอดและผู้โอนก่อนกดยืนยัน';
+    }
+
+    const usdtExpected = Number((parsed.thb / roomRate).toFixed(2));
+    const fp = `FP-${parsed.thb}-${parsed.bank}-${parsed.sender}-${parsed.slipDate}`;
+    const dupTx = state.transactions.find((t) => t.fingerprint === fp && t.status !== 'REJECTED');
+    if (dupTx) {
+      return {
+        kind: 'dup',
+        handled: 'slip-duplicate',
+        duplicateOf: dupTx.id,
+        card: CE_TEMPLATES.DUPLICATE({ id: dupTx.id, thb: parsed.thb, usdt: usdtExpected, slip_time: parsed.slipDate }),
+        event: 'webhook-slip-dup',
+        replyMarkup: keyboardForStatus(dupTx.status, dupTx.id),
+        item: { id: dupTx.id, thb: parsed.thb, usdt: usdtExpected, bank: parsed.bank, status: 'DUPLICATE' },
+      };
+    }
+    const maxExisting = state.transactions.reduce((m, t) => {
+      const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
+      return n > m ? n : m;
+    }, state.live ? 0 : 45);
+    const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
+    state.txSeq = nextNum;
+    const newTx = {
+      id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
+      thb: parsed.thb,
+      usdtExpected,
+      usdtSent: 0,
+      rate: roomRate,
+      chatId,
+      roomTitle: room.title,
+      operator: operator || room.title || '',
+      bank: parsed.bank,
+      account: parsed.account || pinAcct || '-',
+      sender: parsed.sender,
+      time: nowHHMM(),
+      slipDate: parsed.slipDate,
+      dateMismatch,
+      status,
+      confidence: parsed.confidence,
+      fingerprint: fp,
+      settlements: [],
+      notes: alertNote || '◈ CE VISION ✓ · รับสลิปผ่าน Telegram',
+    };
+    state.transactions.unshift(newTx);
+    saveState(state);
+
+    const slipCardPayload = dateMismatch
+      ? CE_TEMPLATES.SLIP_DATE_MISMATCH({
+          thb: parsed.thb,
+          rate: roomRate,
+          usdt: usdtExpected,
+          bank: parsed.bank,
+          account: newTx.account,
+          slip_time: parsed.slipDate,
+        })
+      : !bankMatch
+      ? CE_TEMPLATES.BANK_MISMATCH({
+          thb: parsed.thb,
+          rate: roomRate,
+          usdt: usdtExpected,
+          bank: parsed.bank,
+          account: newTx.account,
+          pin_bank: pinCode,
+          pin_account: pinAcct,
+          slip_time: parsed.slipDate,
+        })
+      : limitExceeded
+      ? CE_TEMPLATES.LIMIT_EXCEEDED({
+          thb: parsed.thb,
+          used: currentSummary.usedThb,
+          limit: roomLimit,
+        })
+      : !pinAcct || !confOk
+      ? CE_TEMPLATES.OCR_LOW_CONFIDENCE({
+          thb: parsed.thb,
+          rate: roomRate,
+          usdt: usdtExpected,
+          bank: parsed.bank,
+          account: newTx.account,
+          slip_time: parsed.slipDate,
+        })
+      : CE_TEMPLATES.OCR_READY({
+          thb: parsed.thb,
+          rate: roomRate,
+          usdt: usdtExpected,
+          usdt_sent: 0,
+          usdt_outstanding: usdtExpected,
+          bank: parsed.bank,
+          account: newTx.account,
+          slip_time: parsed.slipDate,
+        });
+
+    return {
+      kind: 'ok',
+      handled: 'slip-ocr',
+      tx: newTx,
+      parsed,
+      card: slipCardPayload,
+      event: 'webhook-slip-ocr',
+      replyMarkup: keyboardForStatus(newTx.status, newTx.id),
+    };
+  } catch {
+    return { kind: 'err', handled: 'slip-ocr-err', card: CE_TEMPLATES.OCR_FAIL(), event: 'webhook-slip-err', note: 'เกิดข้อผิดพลาดระหว่างอ่านสลิป' };
+  }
+}
+
+// Map a stored tx to the BatchSlipItem shape used by formatBatchCard.
+function batchItemFromTx(tx) {
+  let status = tx.status;
+  if (status === 'REVIEW' && tx.dateMismatch) status = 'DATE_HOLD';
+  else if (status === 'SHORT') status = 'PENDING';
+  else if (status === 'REJECTED') status = 'FAILED';
+  return {
+    id: tx.id,
+    thb: Number(tx.thb || 0),
+    usdt: Number(tx.usdtExpected || 0),
+    bank: tx.bank,
+    status,
+    note: tx.status === 'REJECTED' ? 'ปฏิเสธแล้ว' : undefined,
+  };
+}
+
+// Rebuild batch items from the live ledger so the card always reflects current statuses.
+function buildBatchItems(batch) {
+  return batch.items.map((it) => {
+    if (it.txId) {
+      const tx = state.transactions.find((t) => t.id === it.txId);
+      if (tx) return batchItemFromTx(tx);
+      return { id: it.txId, thb: 0, usdt: 0, bank: '', status: 'FAILED', note: 'ไม่พบรายการ' };
+    }
+    return it.item;
+  });
+}
+
+function batchCardFor(batch, phaseOverride) {
+  const items = buildBatchItems(batch);
+  const real = items.filter((x) => x.status !== 'DUPLICATE' && x.status !== 'FAILED');
+  const allSettled = real.length > 0 && real.every((x) => x.status === 'SETTLED');
+  const phase = phaseOverride || (allSettled ? 'SETTLED' : 'RESULT');
+  return formatBatchCard({ batchId: batch.id, rate: batch.rate, items, phase });
+}
+
+function pruneBatches() {
+  const ids = Object.keys(state.batches || {});
+  if (ids.length <= 50) return;
+  ids
+    .sort((a, b) => (state.batches[a].createdAt || 0) - (state.batches[b].createdAt || 0))
+    .slice(0, ids.length - 50)
+    .forEach((id) => delete state.batches[id]);
+}
+
+async function flushSlipBatch(chatId, slips) {
+  const send = (payload, event, replyMarkup) =>
+    sendTelegramPayload(CFG, payload, {
+      event,
+      overrideChatId: chatId,
+      replyMarkup,
+      effectId: payload.media === 'settled.mp4' ? TG_EFFECTS.party : TG_EFFECTS.thumbsup,
+    });
+
+  // 1 ใบ → การ์ดเดี่ยวเหมือนเดิม
+  if (slips.length === 1) {
+    const o = await analyzeSlip({ fileId: slips[0].fileId, chatId, operator: slips[0].operator });
+    await send(o.card, o.event, o.replyMarkup ?? rateAndSummaryKeyboard());
+    return;
+  }
+
+  // ≥2 ใบ → ส่งการ์ดสแกนครั้งเดียว แล้วอัปเดตบน message_id เดิม
+  const room = getRoom(state, chatId);
+  const batchId = `B${Date.now().toString(36).toUpperCase().slice(-5)}${Math.floor(Math.random() * 36).toString(36).toUpperCase()}`;
+  const rate = Number(room.rate || state.rate || 34.0);
+  const placeholders = slips.map((_, i) => ({ id: `#${i + 1}`, thb: 0, usdt: 0, bank: '', status: 'REVIEW' }));
+  const scanning = formatBatchCard({ batchId, rate, items: placeholders, phase: 'SCANNING' });
+  const scanSent = await send({ media: scanning.media, text: scanning.text, parse_mode: 'HTML' }, 'webhook-batch-scan', scanning.reply_markup);
+  const messageId = scanSent?.messageId || null;
+
+  const entries = [];
+  for (let i = 0; i < slips.length; i++) {
+    const o = await analyzeSlip({ fileId: slips[i].fileId, chatId, operator: slips[i].operator });
+    if (o.tx) entries.push({ txId: o.tx.id });
+    else if (o.item) entries.push({ item: o.item });
+    else entries.push({ item: { id: `#${i + 1}`, thb: 0, usdt: 0, bank: '', status: 'FAILED', note: o.note || 'อ่านสลิปไม่สำเร็จ' } });
+  }
+
+  if (!state.batches || typeof state.batches !== 'object') state.batches = {};
+  const batch = { id: batchId, chatId, messageId, rate, items: entries, createdAt: Date.now() };
+  state.batches[batchId] = batch;
+  pruneBatches();
+  saveState(state);
+
+  const result = batchCardFor(batch);
+  if (messageId) {
+    // editMessageMedia (คลิป+แคปชัน+ปุ่ม) บนการ์ดเดิม; ถ้าไม่สำเร็จ sender จะ fallback เป็น editMessageCaption
+    await editTelegramMedia(CFG, {
+      chatId,
+      messageId,
+      media: result.media,
+      caption: result.text,
+      replyMarkup: result.reply_markup,
+    });
+  } else {
+    await send({ media: result.media, text: result.text, parse_mode: 'HTML' }, 'webhook-batch-result', result.reply_markup);
+  }
+}
+
+const slipCollector = new SlipBatchCollector((chatKey, slips) => {
+  flushSlipBatch(chatKey, slips).catch((err) => console.error('[batch] flush failed', err?.message || err));
+}, SLIP_BATCH_WINDOW_MS);
+
 
 // Rebase demo seed to the live market rate once, so numbers are realistic out of the box.
 function rebaseSeed(rate) {
@@ -1521,6 +1791,85 @@ const server = http.createServer(async (req, res) => {
         const room = getRoom(state, cbChatId);
         const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
 
+        // 0-batch. Batch card actions: batch:settle|confirm|recheck:<batchId>
+        const batchMatch = data.match(/^batch:(settle|confirm|recheck):(.+)$/);
+        if (batchMatch) {
+          const bAct = batchMatch[1];
+          const batch = state.batches?.[batchMatch[2]];
+          if (!batch) {
+            await answerCallbackQuery(CFG, cb.id, `❌ ไม่พบชุดสลิป ${batchMatch[2]} (อาจถูกปิดรอบไปแล้ว)`, true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-batch-missing' });
+          }
+          const batchTxs = batch.items
+            .filter((it) => it.txId)
+            .map((it) => state.transactions.find((t) => t.id === it.txId))
+            .filter(Boolean);
+          const activePin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
+          const pinCode = String(activePin?.code || '').toUpperCase();
+          let changed = 0;
+          let stillBad = 0;
+          for (const tx of batchTxs) {
+            if (bAct === 'settle' && ['READY', 'PENDING'].includes(tx.status)) {
+              const remain = Math.max(0, Number((tx.usdtExpected - tx.usdtSent).toFixed(2)));
+              tx.usdtSent = tx.usdtExpected;
+              tx.status = 'SETTLED';
+              if (remain > 0 || !(tx.settlements && tx.settlements.length)) {
+                tx.settlements = [
+                  ...(tx.settlements || []),
+                  { id: `SE-00${(tx.settlements?.length || 0) + 1}`, usdt: remain || tx.usdtExpected, time: nowHHMM() },
+                ];
+              }
+              tx.notes = 'โอนเหรียญครบสมบูรณ์ (SETTLED) · ปิดทั้งชุด';
+              tx.operator = cbActor;
+              changed++;
+            } else if (bAct === 'confirm' && ['REVIEW', 'OCR'].includes(tx.status)) {
+              tx.status = 'READY';
+              tx.dateMismatch = false;
+              tx.notes = 'ยืนยันสลิปทั้งชุดผ่าน Telegram (READY)';
+              tx.operator = cbActor;
+              changed++;
+            } else if (bAct === 'recheck' && tx.status === 'MISMATCH') {
+              if (pinCode && String(tx.bank || '').toUpperCase() === pinCode) {
+                tx.status = 'READY';
+                tx.notes = `ตรวจสอบซ้ำผ่าน: ตรงกับบัญชี PIN (${pinCode})`;
+                tx.operator = cbActor;
+                changed++;
+              } else {
+                tx.notes = `ตรวจสอบซ้ำ: สลิป ${tx.bank} ≠ PIN วันนี้ (${pinCode || '-'})`;
+                stillBad++;
+              }
+            }
+          }
+          if (!changed) {
+            await answerCallbackQuery(
+              CFG,
+              cb.id,
+              stillBad
+                ? `🟠 ยังไม่ตรง PIN (${pinCode || 'No PIN'}) ${stillBad} ใบ`
+                : 'ℹ️ ไม่มีรายการที่ดำเนินการได้ในชุดนี้แล้ว',
+              true
+            );
+            return sendJson(res, 200, { ok: true, handled: 'cb-batch-stale', stillBad });
+          }
+          saveState(state);
+          const result = batchCardFor(batch);
+          const popup =
+            bAct === 'settle'
+              ? `💎 ปิดยอดแล้ว ${changed} ใบ`
+              : bAct === 'confirm'
+              ? `✅ ยืนยันแล้ว ${changed} ใบ`
+              : `🟢 ตรวจซ้ำผ่าน ${changed} ใบ${stillBad ? ` · ยังไม่ตรง ${stillBad}` : ''}`;
+          await answerCallbackQuery(CFG, cb.id, popup);
+          const edited = await editTelegramMedia(CFG, {
+            chatId: cbChatId,
+            messageId: cbMsgId,
+            media: result.media,
+            caption: result.text,
+            replyMarkup: result.reply_markup,
+          });
+          return sendJson(res, 200, { ok: true, handled: `cb-batch-${bAct}`, changed, stillBad, edited: Boolean(edited?.ok) });
+        }
+
         // 0a. Mismatch Recheck: mismatch:recheck:<txId>
         const recheckMatch = data.match(/^mismatch:recheck:(.+)$/);
         if (recheckMatch) {
@@ -1976,160 +2325,12 @@ const server = http.createServer(async (req, res) => {
           ? msg.photo[msg.photo.length - 1].file_id
           : docImgFileId;
       if (photoFileId && tgToken) {
-        try {
-          const gf = await fetch(`https://api.telegram.org/bot${tgToken}/getFile?file_id=${encodeURIComponent(photoFileId)}`);
-          const gfj = await gf.json();
-          const filePath = gfj?.result?.file_path;
-          if (filePath) {
-            const imgRes = await fetch(`https://api.telegram.org/file/bot${tgToken}/${filePath}`);
-            const imgBuf = Buffer.from(await imgRes.arrayBuffer());
-            const ocr = await runOpenThaiOcrBuffer(imgBuf, path.extname(filePath) || '.jpg');
-            if (!ocr.ok) {
-              const sent = await sendCard(CE_TEMPLATES.OCR_FAIL(), 'webhook-slip-fail');
-              return sendJson(res, 200, { ok: true, handled: 'slip-ocr-fail', sent });
-            }
-            const roomPin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
-            const roomRate = Number(room.rate || state.rate || 34.0);
-            const parsed = parseThaiSlipText(ocr.text, ocr.confidence, roomPin?.code || '');
-            if (!parsed.thb || parsed.thb <= 0) {
-              const sent = await sendCard(CE_TEMPLATES.OCR_FAIL(), 'webhook-slip-no-amount');
-              return sendJson(res, 200, { ok: true, handled: 'slip-no-amount', parsed, sent });
-            }
-
-            const pinCode = String(roomPin?.code || '').toUpperCase();
-            const pinAcct = String(roomPin?.account || '');
-            const todayDate = formatThaiSlipDateTime().split(' ')[0];
-            const dateMismatch = Boolean(parsed.slipDate) && parsed.slipDate.split(' ')[0] !== todayDate;
-            const bankMatch = !pinAcct || parsed.bank.toUpperCase() === pinCode;
-            const confOk = parsed.confidence >= 90;
-            const roomLimit = Number(room.limitThb || state.limitThb || 500000);
-            const roomUsedThb = state.transactions
-              .filter((t) => ['READY', 'PENDING', 'SETTLED', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === String(chatId) : String(chatId) === String(CFG.integrations.telegram.chatId)))
-              .reduce((sum, t) => sum + Number(t.thb || 0), 0);
-            const currentSummary = { ...computeSummary(state), usedThb: roomUsedThb };
-            const limitExceeded = currentSummary.usedThb + parsed.thb > roomLimit;
-
-            let status = 'READY';
-            let alertNote = '';
-
-            if (!pinAcct) {
-              status = 'REVIEW';
-              alertNote = 'กรุณาตั้ง /pin ก่อนยืนยัน หรือกดยืนยันสลิปด้านล่าง';
-            } else if (dateMismatch) {
-              status = 'REVIEW';
-              alertNote = `วันที่ในสลิป ${parsed.slipDate} ≠ วันนี้ (${todayDate})`;
-            } else if (!bankMatch) {
-              status = 'MISMATCH';
-              alertNote = `สลิปเป็น ${parsed.bank} (${parsed.account || '-'}) ≠ PIN วันนี้ (${pinCode} · ${pinAcct})`;
-            } else if (limitExceeded) {
-              status = 'REVIEW';
-              alertNote = `ยอดรับเกินวงเงินรอบนี้ (+฿${fmtNum(parsed.thb, 0)})`;
-            } else if (!confOk) {
-              status = 'REVIEW';
-              alertNote = 'กรุณาตรวจสอบยอดและผู้โอนก่อนกดยืนยัน';
-            }
-
-            const usdtExpected = Number((parsed.thb / roomRate).toFixed(2));
-            const fp = `FP-${parsed.thb}-${parsed.bank}-${parsed.sender}-${parsed.slipDate}`;
-            const dupTx = state.transactions.find((t) => t.fingerprint === fp && t.status !== 'REJECTED');
-            if (dupTx) {
-              const sent = await sendCard(
-                CE_TEMPLATES.DUPLICATE({
-                  id: dupTx.id,
-                  thb: parsed.thb,
-                  usdt: usdtExpected,
-                  slip_time: parsed.slipDate,
-                }),
-                'webhook-slip-dup',
-                { replyMarkup: keyboardForStatus(dupTx.status, dupTx.id) }
-              );
-              return sendJson(res, 200, { ok: true, handled: 'slip-duplicate', duplicateOf: dupTx.id, sent });
-            }
-            const maxExisting = state.transactions.reduce((m, t) => {
-              const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
-              return n > m ? n : m;
-            }, state.live ? 0 : 45);
-            const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
-            state.txSeq = nextNum;
-            const newTx = {
-              id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
-              thb: parsed.thb,
-              usdtExpected,
-              usdtSent: 0,
-              rate: roomRate,
-              chatId,
-              roomTitle: room.title,
-              operator: msg?.from?.first_name || msg?.from?.username || room.title || '',
-              bank: parsed.bank,
-              account: parsed.account || pinAcct || '-',
-              sender: parsed.sender,
-              time: nowHHMM(),
-              slipDate: parsed.slipDate,
-              dateMismatch,
-              status,
-              confidence: parsed.confidence,
-              fingerprint: fp,
-              settlements: [],
-              notes: alertNote || '◈ CE VISION ✓ · รับสลิปผ่าน Telegram',
-            };
-            state.transactions.unshift(newTx);
-            saveState(state);
-
-            const slipCardPayload = dateMismatch
-              ? CE_TEMPLATES.SLIP_DATE_MISMATCH({
-                  thb: parsed.thb,
-                  rate: roomRate,
-                  usdt: usdtExpected,
-                  bank: parsed.bank,
-                  account: newTx.account,
-                  slip_time: parsed.slipDate,
-                })
-              : !bankMatch
-              ? CE_TEMPLATES.BANK_MISMATCH({
-                  thb: parsed.thb,
-                  rate: roomRate,
-                  usdt: usdtExpected,
-                  bank: parsed.bank,
-                  account: newTx.account,
-                  pin_bank: pinCode,
-                  pin_account: pinAcct,
-                  slip_time: parsed.slipDate,
-                })
-              : limitExceeded
-              ? CE_TEMPLATES.LIMIT_EXCEEDED({
-                  thb: parsed.thb,
-                  used: currentSummary.usedThb,
-                  limit: roomLimit,
-                })
-              : !pinAcct || !confOk
-              ? CE_TEMPLATES.OCR_LOW_CONFIDENCE({
-                  thb: parsed.thb,
-                  rate: roomRate,
-                  usdt: usdtExpected,
-                  bank: parsed.bank,
-                  account: newTx.account,
-                  slip_time: parsed.slipDate,
-                })
-              : CE_TEMPLATES.OCR_READY({
-                  thb: parsed.thb,
-                  rate: roomRate,
-                  usdt: usdtExpected,
-                  usdt_sent: 0,
-                  usdt_outstanding: usdtExpected,
-                  bank: parsed.bank,
-                  account: newTx.account,
-                  slip_time: parsed.slipDate,
-                });
-
-            const sent = await sendCard(slipCardPayload, 'webhook-slip-ocr', {
-              replyMarkup: keyboardForStatus(newTx.status, newTx.id),
-            });
-            return sendJson(res, 200, { ok: true, handled: 'slip-ocr', tx: newTx, parsed, sent });
-          }
-        } catch {
-          const sent = await sendCard(CE_TEMPLATES.OCR_FAIL(), 'webhook-slip-err');
-          return sendJson(res, 200, { ok: true, handled: 'slip-ocr-err', sent });
-        }
+        // Collect slips sent back-to-back in the same room (window ≈ 3s) → 1 card (single) or 1 batch card (2+)
+        slipCollector.push(chatId, {
+          fileId: photoFileId,
+          operator: msg?.from?.first_name || msg?.from?.username || room.title || '',
+        });
+        return sendJson(res, 200, { ok: true, handled: 'slip-batched' });
       }
 
       // 2. Parse slash commands (supports /cmd, /cmd@BotName, and multiline arguments)
