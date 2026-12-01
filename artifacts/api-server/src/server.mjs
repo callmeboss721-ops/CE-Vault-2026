@@ -254,6 +254,18 @@ function saveState(state) {
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
 }
 
+
+// Visual 5-step progress rail embedded inside every Telegram step caption!
+function stepRail(active) {
+  const steps = ['①OCR', '②MATCH', '③IN', '④WAIT', '⑤DONE'];
+  return '<code>' + steps.map((label, idx) => {
+    const n = idx + 1;
+    if (n < active) return '✓' + label.slice(1);
+    if (n === active) return '【' + label + '】';
+    return label;
+  }).join(' ▸ ') + '</code>';
+}
+
 // Per-room (Telegram chatId) rate & PIN isolation so each room uses its own rate and PIN!
 function getRoom(state, chatId) {
   if (!state.rooms || typeof state.rooms !== 'object') state.rooms = {};
@@ -1212,7 +1224,7 @@ const server = http.createServer(async (req, res) => {
             const sent = await sendTelegramAnimation(
               CFG,
               'in',
-              `<b>◈ CE EMPIRE · ③ IN (รับเข้าคลังแล้ว)</b>\n🆔 <code>${tx.id}</code>\n💵 รับเงิน: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> · เรท <code>${tx.rate.toFixed(2)}</code>\n💎 ต้องโอน: <code>${tx.usdtExpected.toFixed(2)} USDT</code>\n🏦 <code>${tx.bank}</code> · <code>${tx.account}</code>`,
+              `<b>◈ CE VISION · ③ IN (รับเข้าคลังแล้ว)</b>\n${stepRail(3)}\n🆔 <code>${tx.id}</code>\n💵 รับเงิน: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> · เรท <code>${tx.rate.toFixed(2)}</code>\n💎 ต้องโอน: <code>${tx.usdtExpected.toFixed(2)} USDT</code>\n🏦 <code>${tx.bank}</code> · <code>${tx.account}</code>`,
               {
                 event: 'cb-tx-in',
                 overrideChatId: cbChatId,
@@ -1237,7 +1249,7 @@ const server = http.createServer(async (req, res) => {
             const sent = await sendTelegramAnimation(
               CFG,
               'wait',
-              `<b>◈ CE EMPIRE · ④ WAIT (รอโอน USDT)</b>\n🆔 <code>${tx.id}</code>\n⏳ ค้างโอน: <code>${(tx.usdtExpected - tx.usdtSent).toFixed(2)} USDT</code>\n💵 ยอดสลิป: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
+              `<b>◈ CE VISION · ④ WAIT (รอโอน USDT)</b>\n${stepRail(4)}\n🆔 <code>${tx.id}</code>\n⏳ ค้างโอน: <code>${(tx.usdtExpected - tx.usdtSent).toFixed(2)} USDT</code>\n💵 ยอดสลิป: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
               {
                 event: 'cb-tx-wait',
                 overrideChatId: cbChatId,
@@ -1258,7 +1270,7 @@ const server = http.createServer(async (req, res) => {
             const sent = await sendTelegramAnimation(
               CFG,
               'settled',
-              `<b>◈ CE EMPIRE · ⑤ DONE (โอน USDT เสร็จสมบูรณ์)</b>\n🆔 <code>${tx.id}</code>\n✅ ส่งแล้ว: <code>${tx.usdtSent.toFixed(2)} USDT</code>\n💵 ยอดรับ: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> (เรท <code>${tx.rate.toFixed(2)}</code>)\n🏦 <code>${tx.bank}</code> · <code>${tx.account}</code>`,
+              `<b>◈ CE VISION · ⑤ DONE (สำเร็จแล้ว · SETTLED)</b>\n${stepRail(5)}\n🆔 <code>${tx.id}</code>\n✅ ส่งแล้ว: <code>${tx.usdtSent.toFixed(2)} USDT</code>\n💵 ยอดรับ: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> (เรท <code>${tx.rate.toFixed(2)}</code>)\n🏦 <code>${tx.bank}</code> · <code>${tx.account}</code>`,
               { event: 'cb-tx-done', overrideChatId: cbChatId, effectId: TG_EFFECTS.party }
             );
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-settle', sent });
@@ -1473,8 +1485,10 @@ const server = http.createServer(async (req, res) => {
             state.transactions.unshift(newTx);
             saveState(state);
 
+            const activeStepNum = status === 'READY' ? 3 : 2;
             const lines = [
               '<b>◈ CE VISION · ระบบสแกนอัจฉริยะ CE</b>',
+              stepRail(activeStepNum),
               `<b>${stepHeader}</b>`,
               `🆔 รายการ: <code>${newTx.id}</code>`,
               `💵 ยอดรับ (THB): <code>฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
