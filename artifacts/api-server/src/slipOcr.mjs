@@ -140,18 +140,27 @@ export function parseThaiSlipText(rawText, confidence = 0, fallbackBank = '') {
     bank = fallbackBank || 'KBANK';
   }
 
-  // Account: exclude 08x/09x/06x masked mobile wallet numbers when a real bank account exists
+  // Account: exclude 08x/09x/06x masked mobile wallet numbers AND ref/transaction ID lines
+  const REF_LINE_RE = /เลขที่รายการ|เลขที่อ้างอิง|รหัสอ้างอิง|หมายเลขอ้างอิง|ref\.?|transaction\s*id|biller/i;
   const acctCandidates = [];
-  for (const line of lines) {
-    const m = line.match(/(?:[xX•*]{2,}[-\s]?[xX•*\d-]{3,14}\d|\b\d{3}-\d-\d{5}-\d\b|\b\d{10,12}\b)/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (REF_LINE_RE.test(line)) continue;
+    if (i > 0 && /^(?:เลขที่รายการ|เลขที่อ้างอิง|รหัสอ้างอิง|หมายเลขอ้างอิง)$/i.test(lines[i - 1])) continue;
+    // Prefer masked/dashed bank accounts (xxx-x-xx123-x, 123-4-56789-0) or clean 10-digit account numbers
+    const m = line.match(/(?:[xX•*]{2,}[-\s]?[xX•*\d-]{3,14}[xX•*\d]|\b\d{3}-\d-\d{5}-\d\b|\b\d{10}\b)/);
     if (m) {
       const raw = m[0].trim();
       const isPhoneMask = /^0[689]\d[-xX•*]/.test(raw);
-      acctCandidates.push({ raw, isPhoneMask });
+      const isMaskedOrDashed = /[xX•*-]/.test(raw);
+      acctCandidates.push({ raw, isPhoneMask, isMaskedOrDashed });
     }
   }
   const nonPhoneAccts = acctCandidates.filter((a) => !a.isPhoneMask);
-  const chosenAcct = nonPhoneAccts.length
+  const maskedAccts = nonPhoneAccts.filter((a) => a.isMaskedOrDashed);
+  const chosenAcct = maskedAccts.length
+    ? maskedAccts[maskedAccts.length - 1].raw
+    : nonPhoneAccts.length
     ? nonPhoneAccts[nonPhoneAccts.length - 1].raw
     : acctCandidates.length
     ? acctCandidates[acctCandidates.length - 1].raw
@@ -169,12 +178,14 @@ export function parseThaiSlipText(rawText, confidence = 0, fallbackBank = '') {
   if (!sender) sender = 'ลูกค้า';
 
   // 4. Slip Date/Time -> normalize to DD/MM/YYYY HH:mm (Buddhist Era)
+  // Guard against OCR missing space between 2-digit year and HH:mm (e.g. "28 พ.ย. 6902:17" -> "28 พ.ย. 69 02:17")
+  const dateReadyText = cleanedText.replace(/(\b(?:25\d{2}|20\d{2}|6[5-9]|7[0-5]))([012]\d:[0-5]\d)/g, '$1 $2');
   let slipDate = '';
-  const timeMatch = cleanedText.match(/\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\b/);
+  const timeMatch = dateReadyText.match(/\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\b/);
   const hhmm = timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : formatThaiSlipDateTime().split(' ')[1];
 
-  const thaiDateMatch = cleanedText.match(/(\d{1,2})\s*(ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[.,]?\s*(\d{2,4})/i);
-  const slashDateMatch = cleanedText.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
+  const thaiDateMatch = dateReadyText.match(/(\d{1,2})\s*(ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[.,]?\s*(25\d{2}|20\d{2}|\d{2})\b/i);
+  const slashDateMatch = dateReadyText.match(/\b(\d{1,2})[/-](\d{1,2})[/-](25\d{2}|20\d{2}|\d{2})\b/);
 
   const normalizeYearBE = (yRaw) => {
     let y = Number(yRaw);

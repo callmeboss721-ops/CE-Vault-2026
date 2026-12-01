@@ -1456,6 +1456,19 @@ const server = http.createServer(async (req, res) => {
             }
 
             const usdtExpected = Number((parsed.thb / roomRate).toFixed(2));
+            const fp = `FP-${parsed.thb}-${parsed.bank}-${parsed.sender}-${parsed.slipDate}`;
+            const dupTx = state.transactions.find((t) => t.fingerprint === fp && t.status !== 'REJECTED');
+            if (dupTx) {
+              const dupMsg = [
+                '<b>◈ CE VISION · 🔴 ตรวจพบสลิปซ้ำในระบบ!</b>',
+                `🆔 ซ้ำกับรายการ: <code>${dupTx.id}</code> (${dupTx.status})`,
+                `💵 ยอดเงิน: <code>฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
+                `🏦 ธนาคาร: <code>${parsed.bank}</code> · สลิป <code>${parsed.slipDate}</code>`,
+                '\n💢 <b>ระบบบล็อกสลิปซ้ำให้อัตโนมัติ ไม่บันทึกซ้ำ</b>',
+              ].join('\n');
+              const sent = await sendAnim('alert', dupMsg, 'webhook-slip-dup');
+              return sendJson(res, 200, { ok: true, handled: 'slip-duplicate', duplicateOf: dupTx.id, sent });
+            }
             const maxExisting = state.transactions.reduce((m, t) => {
               const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
               return n > m ? n : m;
@@ -1478,7 +1491,7 @@ const server = http.createServer(async (req, res) => {
               dateMismatch,
               status,
               confidence: parsed.confidence,
-              fingerprint: `FP-${parsed.thb}-${parsed.bank}-${parsed.sender}-${parsed.slipDate}`,
+              fingerprint: fp,
               settlements: [],
               notes: alertNote || '◈ CE VISION ✓ · รับสลิปผ่าน Telegram',
             };
@@ -1494,7 +1507,7 @@ const server = http.createServer(async (req, res) => {
               `💵 ยอดรับ (THB): <code>฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
               `📈 เรทห้องนี้: <code>${roomRate.toFixed(2)}</code> → 💎 <code>${usdtExpected.toFixed(2)} USDT</code>`,
               `🏦 ปลายทาง: <code>${parsed.bank}</code>${parsed.account ? ` · <code>${parsed.account}</code>` : ''}`,
-              `👤 ผู้โอน: ${parsed.sender}`,
+              `👤 ผู้โอน: ${String(parsed.sender || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}`,
               `🗓 สลิป: <code>${parsed.slipDate}</code>`,
               alertNote ? `\n💢 <b>${alertNote}</b>` : '',
             ].filter(Boolean);
@@ -1643,18 +1656,18 @@ const server = http.createServer(async (req, res) => {
 
       if (cmd === 'status' || cmd === 'summary' || cmd === 'vault') {
         const s = computeSummary(state);
-        const pinLine = s.pinnedBank?.account ? `${s.pinnedBank.code} · ${s.pinnedBank.account} (${s.pinnedBank.holder})` : 'ยังไม่ได้ตั้ง (No PIN)';
+        const rPin = room.pinnedBank?.account ? room.pinnedBank : s.pinnedBank;
+        const pinLine = rPin?.account ? `<code>${rPin.code}</code> · <code>${rPin.account}</code> (${rPin.holder})` : 'ยังไม่ได้ตั้ง (No PIN)';
         const text = [
-          `◈ CE VAULT · STATUS (${s.cycle})`,
-          `📌 PIN: ${pinLine}`,
-          `💱 RATE: ${s.rate.toFixed(2)} THB/USDT (MKT ${(market.rate ?? s.marketRate).toFixed(2)})`,
-          `💵 รับเงิน: ฿${s.receivedThb.toLocaleString()} / ฿${s.limitThb.toLocaleString()} (${s.usedPercent}%)`,
-          `💎 โอนแล้ว: ${s.sentUsdt.toFixed(2)} USDT`,
-          `⏳ ค้างโอน: ${s.pendingUsdt.toFixed(2)} USDT · ขาด: ${s.shortUsdt.toFixed(2)} USDT`,
-          `💰 กำไรรอบนี้: ฿${s.profitThb.toLocaleString()}`,
-          `📋 รายการทั้งหมด: ${state.transactions.length} (รอจัดการ ${(s.counts.REVIEW || 0) + (s.counts.MISMATCH || 0) + (s.counts.OCR || 0)})`,
+          `<b>◈ CE VISION · STATUS (${s.cycle})</b>`,
+          `📌 PIN ห้องนี้: ${pinLine}`,
+          `💱 เรทห้องนี้: <code>${room.rate.toFixed(2)}</code> THB/USDT (${room.rateMode === 'auto' ? 'AUTO' : 'MANUAL'} · MKT <code>${(market.rate ?? s.marketRate).toFixed(2)}</code>)`,
+          `💵 รับเงินรวม: <code>฿${s.receivedThb.toLocaleString()}</code> / <code>฿${(room.limitThb || s.limitThb).toLocaleString()}</code>`,
+          `💎 โอนแล้ว: <code>${s.sentUsdt.toFixed(2)} USDT</code>`,
+          `⏳ ค้างโอน: <code>${s.pendingUsdt.toFixed(2)} USDT</code> · ขาด: <code>${s.shortUsdt.toFixed(2)} USDT</code>`,
+          `📋 รายการในคิว: <code>${state.transactions.length}</code> (รอตรวจ <code>${(s.counts.REVIEW || 0) + (s.counts.MISMATCH || 0) + (s.counts.OCR || 0)}</code>)`,
         ].join('\n');
-        const sent = await sendReply(text, 'webhook-status');
+        const sent = await sendAnim('settled', text, 'webhook-status');
         return sendJson(res, 200, { ok: true, handled: 'status', sent });
       }
 
