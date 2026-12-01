@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import {
   loadAutoConfig,
   saveRuntimeSettings,
@@ -23,6 +24,8 @@ import {
   answerCallbackQuery,
   TG_EFFECTS,
   pinTelegramMessage,
+  sendTelegramLiveBanner,
+  editTelegramLiveBanner,
 } from './autoconfig.mjs';
 import {
   renderPinnedAccountCard,
@@ -43,6 +46,12 @@ import {
   CE_TEMPLATES,
 } from './ce-vault-messages.mjs';
 import { formatBatchCard, SlipBatchCollector } from './ce-vault-batch-cards.mjs';
+import {
+  renderLiveBannerMp4,
+  renderLiveBannerPng,
+  liveBannerCache,
+  makeBannerCacheKey,
+} from './ce-vault-live-banner.mjs';
 import {
   loadBotFleet,
   saveBotFleet,
@@ -326,6 +335,18 @@ function buildRoomSummaryPayload(state, chatId, mode = 'summary') {
   const spreadPerUsdt = Math.max(0.15, sellRate - mktRate);
   const profitThb = Number((sentUsdt * spreadPerUsdt).toFixed(2));
   const cycleLabel = isMainOps ? state.cycle : (room?.title ? `${state.cycle} · ${room.title}` : state.cycle);
+  // Live Data Banner (TODAY_LEDGER) — ตัวเลขจริงชุดเดียวกับแคปชัน
+  const ledgerActive = roomTxs.filter((t) => activeInStatuses.has(t.status));
+  const ledgerShould = ledgerActive.reduce((sum, t) => sum + Number(t.usdtExpected || 0), 0);
+  const liveBanner = {
+    kind: 'TODAY_LEDGER',
+    room: liveRoomTag(isMainOps ? state.cycle : room?.title || state.cycle),
+    totalInThb: Math.round(usedThb),
+    totalOutUsdt: Number(sentUsdt.toFixed(2)),
+    netProfitThb: Math.round(profitThb),
+    remainingUsdt: Math.max(0, Number((ledgerShould - sentUsdt).toFixed(2))),
+    txCount: ledgerActive.length,
+  };
 
   if (mode === 'summary') {
     const activeTxs = roomTxs.filter((t) => activeInStatuses.has(t.status));
@@ -360,7 +381,7 @@ function buildRoomSummaryPayload(state, chatId, mode = 'summary') {
       opMap.set(name, cur);
     }
     const operators = [...opMap.values()].sort((a, b) => b.count - a.count || b.netThb - a.netThb).slice(0, 3);
-    return CE_TEMPLATES.TODAY_SUMMARY({
+    return withLiveBanner(liveBanner, CE_TEMPLATES.TODAY_SUMMARY({
       room: cycleLabel,
       timestamp: formatThaiSlipDateTime(),
       incomingCount: activeTxs.length,
@@ -375,11 +396,11 @@ function buildRoomSummaryPayload(state, chatId, mode = 'summary') {
       remainingThb: remainingUsdtThb,
       netProfitThb: profitThb,
       operators,
-    });
+    }));
   }
 
   if (mode === 'cycle' || roomTxs.length > 0) {
-    return CE_TEMPLATES.CYCLE_SUMMARY({
+    return withLiveBanner(liveBanner, CE_TEMPLATES.CYCLE_SUMMARY({
       cycle_current: cycleLabel,
       thb: usedThb,
       used: usedThb,
@@ -389,22 +410,190 @@ function buildRoomSummaryPayload(state, chatId, mode = 'summary') {
       usdt_short: Number(shortUsdt.toFixed(2)),
       profit: profitThb,
       rate: sellRate,
-    });
+    }));
   }
 
-  return CE_TEMPLATES.SUMMARY({
+  return withLiveBanner(liveBanner, CE_TEMPLATES.SUMMARY({
     cycle_current: cycleLabel,
     limit: limitThb,
     used: usedThb,
     remaining: remainingThb,
     rate: sellRate,
+  }));
+}
+
+// ── Live Data Banner (ce-vault-live-banner) ───────────────────────────────────
+// OCR_RESULT · TODAY_LEDGER · LIVE_RATE · BATCH_RESULT · TX_SETTLED → เรนเดอร์ตัวเลขจริงลงแบนเนอร์
+// CE_LIVE_BANNER_MODE = mp4 (ค่าเริ่มต้น, ffmpeg → fallback PNG อัตโนมัติ) | png (โหมดตอบไว) | off
+const LIVE_BANNER_MODE = String(process.env.CE_LIVE_BANNER_MODE || 'mp4').trim().toLowerCase();
+const LIVE_MEDIA_DIR = path.join(__dirname, '..', '..', '..', 'media');
+const LIVE_POSTER_DIR = path.join(__dirname, '..', 'assets', 'live-posters');
+const LIVE_POSTER_FOR = {
+  OCR_RESULT: 'ocr.jpg',
+  TODAY_LEDGER: 'ledger.jpg',
+  LIVE_RATE: 'rate.jpg',
+  BATCH_RESULT: 'batch.jpg',
+  TX_SETTLED: 'settled.jpg',
+  TX_WAIT: 'wait.jpg',
+};
+
+// หา ffmpeg: PATH → imageio-ffmpeg ใน .venv (ติดตั้งโดย scripts/install-ocr.sh) → ไม่มี = ใช้ PNG
+(function resolveLiveFfmpeg() {
+  if (process.env.FFMPEG_PATH || LIVE_BANNER_MODE !== 'mp4') return;
+  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  if (dirs.some((d) => fs.existsSync(path.join(d, 'ffmpeg')))) return;
+  const venvPy = path.resolve(__dirname, '..', '..', '..', '.venv', 'bin', 'python3');
+  if (!fs.existsSync(venvPy)) return;
+  try {
+    const exe = execFileSync(venvPy, ['-c', 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())'], {
+      timeout: 8000,
+      encoding: 'utf8',
+    }).trim();
+    if (exe && fs.existsSync(exe)) process.env.FFMPEG_PATH = exe;
+  } catch {
+    /* no ffmpeg → PNG fallback */
+  }
+})();
+
+function liveRoomTag(label) {
+  const s = String(label || 'CE VAULT').replace(/\s+/g, ' ').trim();
+  return s.length > 22 ? `${s.slice(0, 21)}…` : s;
+}
+
+function withLiveBanner(liveBanner, payload) {
+  // ไม่ส่งออกไป Telegram — ใช้ภายในเพื่อเรนเดอร์แบนเนอร์จากตัวเลขชุดเดียวกับแคปชัน
+  Object.defineProperty(payload, 'liveBanner', { value: liveBanner, enumerable: false });
+  return payload;
+}
+
+function livePosterPath(kind) {
+  const p = path.join(LIVE_POSTER_DIR, LIVE_POSTER_FOR[kind] || '');
+  return LIVE_POSTER_FOR[kind] && fs.existsSync(p) ? p : getSummaryBannerPath();
+}
+
+function liveTxData(kind, tx, roomLabel) {
+  return {
+    kind,
+    room: liveRoomTag(roomLabel),
+    txId: tx.id,
+    bankCode: String(tx.bank || '').toUpperCase() || undefined,
+    thb: Number(tx.thb || 0),
+    usdt: Number((kind === 'TX_SETTLED' ? tx.usdtSent || tx.usdtExpected : tx.usdtExpected) || 0),
+    rate: Number(tx.rate || 0),
+  };
+}
+
+function liveRoomLabelFor(chatId) {
+  const key = String(chatId || '').trim();
+  if (!key || key === String(CFG.integrations.telegram.chatId || '')) return state.cycle;
+  const room = state.rooms?.[key];
+  return room?.title || state.cycle;
+}
+
+// คืนค่า { buffer, fileId, format, cacheKey, renderMs } — cache hit (file_id) ไม่ต้องเรนเดอร์ซ้ำ
+async function prepareLiveBanner(data, { fast = false } = {}) {
+  if (!data || LIVE_BANNER_MODE === 'off') return null;
+  const wantMp4 = !fast && LIVE_BANNER_MODE !== 'png';
+  for (const mode of wantMp4 ? ['mp4', 'png'] : ['png']) {
+    const key = makeBannerCacheKey(data, mode);
+    const hit = liveBannerCache.get(key);
+    if (hit?.fileId) return { buffer: hit.buffer, fileId: hit.fileId, format: mode, cacheKey: key, renderMs: 0 };
+  }
+  const poster = livePosterPath(data.kind);
+  const rendered = wantMp4
+    ? await renderLiveBannerMp4(data, LIVE_MEDIA_DIR, poster)
+    : await renderLiveBannerPng(data, poster);
+  return { ...rendered, fileId: liveBannerCache.get(rendered.cacheKey)?.fileId || null };
+}
+
+function rememberLiveBanner(prepared, res) {
+  if (!prepared || !res?.fileId) return;
+  liveBannerCache.set(prepared.cacheKey, { buffer: prepared.buffer, fileId: res.fileId });
+}
+
+// ส่งการ์ดใหม่พร้อม Live Data Banner (mp4 → sendAnimation, png → sendPhoto) + แคปชัน Secure Ledger
+async function sendLiveBannerCard(data, payload, { chatId, replyMarkup, event = 'live-banner', effectId, fast = false } = {}) {
+  let prepared = null;
+  try {
+    prepared = await prepareLiveBanner(data, { fast });
+  } catch (err) {
+    console.warn('[live-banner] render failed:', err?.message || err);
+  }
+  if (!prepared) {
+    return sendTelegramPayload(CFG, payload, { event, overrideChatId: chatId, replyMarkup, effectId });
+  }
+  const res = await sendTelegramLiveBanner(CFG, {
+    buffer: prepared.buffer,
+    fileId: prepared.fileId,
+    format: prepared.format,
+    caption: payload.text,
+    event: `${event}:${data.kind}`,
+    overrideChatId: chatId,
+    replyMarkup,
+    effectId,
   });
+  rememberLiveBanner(prepared, res);
+  return { ...res, liveBanner: { kind: data.kind, format: prepared.format, cacheKey: prepared.cacheKey, renderMs: prepared.renderMs } };
+}
+
+// อัปเดตการ์ดเดิม (message_id เดิม) ด้วย Live Data Banner — ไม่สร้างข้อความใหม่
+async function editLiveBannerCard(data, caption, { chatId, messageId, replyMarkup, fast = false } = {}) {
+  let prepared = null;
+  try {
+    prepared = await prepareLiveBanner(data, { fast });
+  } catch (err) {
+    console.warn('[live-banner] render failed:', err?.message || err);
+  }
+  if (!prepared) {
+    return editTelegramCaption(CFG, { chatId, messageId, caption, replyMarkup });
+  }
+  const res = await editTelegramLiveBanner(CFG, {
+    chatId,
+    messageId,
+    buffer: prepared.buffer,
+    fileId: prepared.fileId,
+    format: prepared.format,
+    caption,
+    replyMarkup,
+  });
+  rememberLiveBanner(prepared, res);
+  return { ...res, liveBanner: { kind: data.kind, format: prepared.format, cacheKey: prepared.cacheKey } };
+}
+
+function liveBatchData(batch, items) {
+  const real = items.filter((x) => x.status !== 'DUPLICATE' && x.status !== 'FAILED');
+  const totalInThb = Math.round(real.reduce((sum, x) => sum + Number(x.thb || 0), 0));
+  const totalOutUsdt = Number(real.reduce((sum, x) => sum + Number(x.usdt || 0), 0).toFixed(2));
+  const allSettled = real.length > 0 && real.every((x) => x.status === 'SETTLED');
+  const roomTag = liveRoomTag(liveRoomLabelFor(batch.chatId));
+  if (allSettled) {
+    return { kind: 'TX_SETTLED', room: roomTag, txId: batch.id, thb: totalInThb, usdt: totalOutUsdt, rate: Number(batch.rate || 0) };
+  }
+  return {
+    kind: 'BATCH_RESULT',
+    room: roomTag,
+    txId: batch.id,
+    rate: Number(batch.rate || 0),
+    batchCount: items.length,
+    totalInThb,
+    totalOutUsdt,
+    readyCount: items.filter((x) => x.status === 'READY').length,
+    alertCount: items.filter((x) => !['READY', 'PENDING', 'SETTLED'].includes(x.status)).length,
+  };
 }
 
 async function sendRoomBanner(state, chatId, event = 'room-banner', _operatorHint = '', mode = 'summary') {
   const targetChat = String(chatId || CFG.integrations.telegram.chatId || '').trim();
   if (!targetChat || !CFG.integrations.telegram.token) return null;
   const summaryPayload = buildRoomSummaryPayload(state, targetChat, mode);
+  if (summaryPayload.liveBanner && LIVE_BANNER_MODE !== 'off') {
+    // TODAY_LEDGER Live Data Banner (ledger.mp4/ledger poster — ไม่ใช้ settled.mp4 กับการ์ดสรุป)
+    return sendLiveBannerCard(summaryPayload.liveBanner, summaryPayload, {
+      chatId: targetChat,
+      replyMarkup: rateAndSummaryKeyboard(),
+      event,
+    });
+  }
   return sendTelegramPhoto(CFG, {
     photoPath: getSummaryBannerPath(),
     caption: summaryPayload.text,
@@ -818,6 +1007,16 @@ async function flushSlipBatch(chatId, slips) {
   // 1 ใบ → การ์ดเดี่ยวเหมือนเดิม
   if (slips.length === 1) {
     const o = await analyzeSlip({ fileId: slips[0].fileId, chatId, operator: slips[0].operator });
+    if (o.kind === 'ok' && o.tx && o.tx.status === 'READY') {
+      // อ่านสลิปสำเร็จ → OCR_RESULT Live Data Banner (ตัวเลขจริงจากรายการ)
+      await sendLiveBannerCard(liveTxData('OCR_RESULT', o.tx, liveRoomLabelFor(chatId)), o.card, {
+        chatId,
+        replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
+        event: o.event,
+        effectId: TG_EFFECTS.thumbsup,
+      });
+      return;
+    }
     await send(o.card, o.event, o.replyMarkup ?? rateAndSummaryKeyboard());
     return;
   }
@@ -847,14 +1046,26 @@ async function flushSlipBatch(chatId, slips) {
   saveState(state);
 
   const result = batchCardFor(batch);
+  const liveData = LIVE_BANNER_MODE !== 'off' ? liveBatchData(batch, buildBatchItems(batch)) : null;
   if (messageId) {
-    // editMessageMedia (คลิป+แคปชัน+ปุ่ม) บนการ์ดเดิม; ถ้าไม่สำเร็จ sender จะ fallback เป็น editMessageCaption
-    await editTelegramMedia(CFG, {
+    if (liveData) {
+      // BATCH_RESULT Live Data Banner บน message_id เดิม (editMessageMedia → fallback editMessageCaption)
+      await editLiveBannerCard(liveData, result.text, { chatId, messageId, replyMarkup: result.reply_markup });
+    } else {
+      // editMessageMedia (คลิป+แคปชัน+ปุ่ม) บนการ์ดเดิม; ถ้าไม่สำเร็จ sender จะ fallback เป็น editMessageCaption
+      await editTelegramMedia(CFG, {
+        chatId,
+        messageId,
+        media: result.media,
+        caption: result.text,
+        replyMarkup: result.reply_markup,
+      });
+    }
+  } else if (liveData) {
+    await sendLiveBannerCard(liveData, { text: result.text, parse_mode: 'HTML' }, {
       chatId,
-      messageId,
-      media: result.media,
-      caption: result.text,
       replyMarkup: result.reply_markup,
+      event: 'webhook-batch-result',
     });
   } else {
     await send({ media: result.media, text: result.text, parse_mode: 'HTML' }, 'webhook-batch-result', result.reply_markup);
@@ -1386,10 +1597,18 @@ const server = http.createServer(async (req, res) => {
               slip_time: slipDate,
             });
         void (async () => {
-          await sendTelegramPayload(CFG, cardPayload, {
-            event: dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan',
-            replyMarkup: keyboardForStatus(newTx.status, newTx.id),
-          });
+          if (newTx.status === 'READY' && LIVE_BANNER_MODE !== 'off') {
+            // อ่านสลิปสำเร็จ → OCR_RESULT Live Data Banner
+            await sendLiveBannerCard(liveTxData('OCR_RESULT', newTx, liveRoomLabelFor(CFG.integrations.telegram.chatId)), cardPayload, {
+              replyMarkup: keyboardForStatus(newTx.status, newTx.id),
+              event: 'slip-scan',
+            });
+          } else {
+            await sendTelegramPayload(CFG, cardPayload, {
+              event: dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan',
+              replyMarkup: keyboardForStatus(newTx.status, newTx.id),
+            });
+          }
           await sendRoomBanner(state, CFG.integrations.telegram.chatId, 'banner-after-scan');
         })();
       }
@@ -1664,12 +1883,21 @@ const server = http.createServer(async (req, res) => {
                   account: tx.account,
                   slip_time: tx.slipDate || formatThaiSlipDateTime(),
                 });
-          void sendTelegramPayload(CFG, settlePayload, {
+          const settleOpts = {
             event: tx.status === 'SETTLED' ? 'settled' : 'short-settle',
             overrideChatId: tx.chatId || undefined,
             replyMarkup: keyboardForStatus(tx.status, tx.id),
             effectId: tx.status === 'SETTLED' ? TG_EFFECTS.party : undefined,
-          }).then(() => sendRoomBanner(state, tx.chatId || CFG.integrations.telegram.chatId, 'banner-after-settle'));
+          };
+          void (tx.status === 'SETTLED' && LIVE_BANNER_MODE !== 'off'
+            ? sendLiveBannerCard(liveTxData('TX_SETTLED', tx, liveRoomLabelFor(tx.chatId)), settlePayload, {
+                chatId: tx.chatId || undefined,
+                replyMarkup: settleOpts.replyMarkup,
+                event: settleOpts.event,
+                effectId: settleOpts.effectId,
+              })
+            : sendTelegramPayload(CFG, settlePayload, settleOpts)
+          ).then(() => sendRoomBanner(state, tx.chatId || CFG.integrations.telegram.chatId, 'banner-after-settle'));
         }
       } else if (action === 'recover-short') {
         const remaining = Number((tx.usdtExpected - tx.usdtSent).toFixed(2));
@@ -1915,13 +2143,19 @@ const server = http.createServer(async (req, res) => {
               ? `✅ ยืนยันแล้ว ${changed} ใบ`
               : `🟢 ตรวจซ้ำผ่าน ${changed} ใบ${stillBad ? ` · ยังไม่ตรง ${stillBad}` : ''}`;
           await answerCallbackQuery(CFG, cb.id, popup);
-          const edited = await editTelegramMedia(CFG, {
-            chatId: cbChatId,
-            messageId: cbMsgId,
-            media: result.media,
-            caption: result.text,
-            replyMarkup: result.reply_markup,
-          });
+          const edited = LIVE_BANNER_MODE !== 'off'
+            ? await editLiveBannerCard(liveBatchData(batch, buildBatchItems(batch)), result.text, {
+                chatId: cbChatId,
+                messageId: cbMsgId,
+                replyMarkup: result.reply_markup,
+              })
+            : await editTelegramMedia(CFG, {
+                chatId: cbChatId,
+                messageId: cbMsgId,
+                media: result.media,
+                caption: result.text,
+                replyMarkup: result.reply_markup,
+              });
           return sendJson(res, 200, { ok: true, handled: `cb-batch-${bAct}`, changed, stillBad, edited: Boolean(edited?.ok) });
         }
 
@@ -2091,7 +2325,13 @@ const server = http.createServer(async (req, res) => {
             });
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `🎉 ปิดยอด ${tx.id} ครบสมบูรณ์!`);
-            const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
+            const edited = LIVE_BANNER_MODE !== 'off'
+              ? await editLiveBannerCard(liveTxData('TX_SETTLED', tx, liveRoomLabelFor(cbChatId)), card.text, {
+                  chatId: cbChatId,
+                  messageId: cbMsgId,
+                  replyMarkup: kb,
+                })
+              : await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-settle', edited });
           }
 
@@ -2139,7 +2379,13 @@ const server = http.createServer(async (req, res) => {
             });
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `💎 โอนชดเชย ${tx.id} ครบแล้ว!`);
-            const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
+            const edited = LIVE_BANNER_MODE !== 'off'
+              ? await editLiveBannerCard(liveTxData('TX_SETTLED', tx, liveRoomLabelFor(cbChatId)), card.text, {
+                  chatId: cbChatId,
+                  messageId: cbMsgId,
+                  replyMarkup: kb,
+                })
+              : await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-recover', edited });
           }
 
@@ -2188,6 +2434,7 @@ const server = http.createServer(async (req, res) => {
           const mkt = market.rate ?? state.marketRate;
           const kb = rateAndSummaryKeyboard();
           let updatedCaption;
+          let liveData = null;
 
           if (origCaption.includes('บัญชีรับเงินวันนี้')) {
             const activePin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
@@ -2201,8 +2448,16 @@ const server = http.createServer(async (req, res) => {
               rate: room.rate,
             }).text;
           } else if (origCaption.includes('สรุปรอบงาน') || origCaption.includes('CE VAULT · รอบ')) {
-            updatedCaption = buildRoomSummaryPayload(state, cbChatId, 'summary').text;
+            const summaryPayload = buildRoomSummaryPayload(state, cbChatId, 'summary');
+            updatedCaption = summaryPayload.text;
+            liveData = summaryPayload.liveBanner || null;
           } else {
+            liveData = {
+              kind: 'LIVE_RATE',
+              room: liveRoomTag(liveRoomLabelFor(cbChatId)),
+              rate: Number(room.rate || 0),
+              marketRate: Number(mkt) || undefined,
+            };
             updatedCaption = [
               data === 'rate:auto'
                 ? `💱 <b>CE VAULT · ตั้งเรทห้องนี้อัตโนมัติ</b>`
@@ -2220,7 +2475,12 @@ const server = http.createServer(async (req, res) => {
               ? `🤖 ตั้งเรทออโต้ ${fmtNum(room.rate)} THB/USDT`
               : `🔄 เรทปัจจุบัน ${fmtNum(room.rate)} THB/USDT`
           );
-          const edited = await updateCardInPlace(cbChatId, cbMsgId, updatedCaption, kb);
+          // การ์ดที่เป็นมีเดีย (ไม่ใช่ข้อความล้วน) → อัปเดตแบนเนอร์ตัวเลขจริงบน message_id เดิม
+          const isMediaCard = Boolean(cb.message?.animation || cb.message?.photo || cb.message?.video || cb.message?.document);
+          const edited =
+            liveData && isMediaCard && LIVE_BANNER_MODE !== 'off'
+              ? await editLiveBannerCard(liveData, updatedCaption, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
+              : await updateCardInPlace(cbChatId, cbMsgId, updatedCaption, kb);
           return sendJson(res, 200, { ok: true, handled: `cb-${data}`, rate: room.rate, edited });
         }
 
@@ -2233,7 +2493,15 @@ const server = http.createServer(async (req, res) => {
           if (isAlreadySummaryCard) {
             const summaryPayload = buildRoomSummaryPayload(state, cbChatId, 'summary');
             const kb = rateAndSummaryKeyboard();
-            const edited = await updateCardInPlace(cbChatId, cbMsgId, summaryPayload.text, kb);
+            const isMediaCard = Boolean(cb.message?.animation || cb.message?.photo || cb.message?.video || cb.message?.document);
+            const edited =
+              summaryPayload.liveBanner && isMediaCard && LIVE_BANNER_MODE !== 'off'
+                ? await editLiveBannerCard(summaryPayload.liveBanner, summaryPayload.text, {
+                    chatId: cbChatId,
+                    messageId: cbMsgId,
+                    replyMarkup: kb,
+                  })
+                : await updateCardInPlace(cbChatId, cbMsgId, summaryPayload.text, kb);
             return sendJson(res, 200, { ok: true, handled: 'cb-summary-edited', edited });
           }
           const sent = await sendRoomBanner(state, cbChatId, 'cb-summary-show', cbActor, 'summary');
@@ -2484,6 +2752,20 @@ const server = http.createServer(async (req, res) => {
 
       if (cmd === 'rate' || cmd === 'price') {
         await refreshMarket();
+        // LIVE_RATE Live Data Banner — เรทห้องจริง + ราคาตลาด (fallback: rate.mp4 เดิม)
+        const sendRateCard = (payload, event) =>
+          LIVE_BANNER_MODE !== 'off'
+            ? sendLiveBannerCard(
+                {
+                  kind: 'LIVE_RATE',
+                  room: liveRoomTag(liveRoomLabelFor(chatId)),
+                  rate: Number(room.rate || 0),
+                  marketRate: Number(market.rate ?? state.marketRate) || undefined,
+                },
+                payload,
+                { chatId, replyMarkup: QUICK_KB, event, effectId: TG_EFFECTS.thumbsup }
+              )
+            : sendCard(payload, event);
         if (arg.toLowerCase() === 'auto') {
           room.rateMode = 'auto';
           if (market.rate) room.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
@@ -2492,7 +2774,7 @@ const server = http.createServer(async (req, res) => {
             state.rate = room.rate;
           }
           saveState(state);
-          const sent = await sendCard(
+          const sent = await sendRateCard(
             {
               media: 'rate.mp4',
               parse_mode: 'HTML',
@@ -2526,7 +2808,7 @@ const server = http.createServer(async (req, res) => {
             state.rateMode = 'manual';
           }
           saveState(state);
-          const sent = await sendCard(
+          const sent = await sendRateCard(
             {
               media: 'rate.mp4',
               parse_mode: 'HTML',
@@ -2541,7 +2823,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ok: true, handled: 'rate-set', sent, roomRate: room.rate });
         }
         const mkt = market.rate ?? state.marketRate;
-        const sent = await sendCard(
+        const sent = await sendRateCard(
           {
             media: 'rate.mp4',
             parse_mode: 'HTML',

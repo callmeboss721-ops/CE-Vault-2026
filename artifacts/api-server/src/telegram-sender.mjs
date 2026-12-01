@@ -564,3 +564,174 @@ export async function pinChatMessage({ token, chatId, messageId, disableNotifica
     return { ok: false, description: String(err?.message || err) };
   }
 }
+
+/**
+ * Live Data Banner (ce-vault-live-banner) — ส่งภาพ/คลิปที่เรนเดอร์ตัวเลขจริง
+ * - format "mp4" → sendAnimation, format "png" → sendPhoto
+ * - ถ้ามี fileId (จาก liveBannerCache) ส่งด้วย file_id ทันที; ถ้าใช้ไม่ได้ อัปโหลด buffer ใหม่
+ * - คืนค่า fileId ให้ผู้เรียกเก็บลง liveBannerCache คู่กับ cacheKey
+ * - ล้มเหลวทั้งหมด → fallback sendMessage (parse_mode: "HTML")
+ */
+function liveFileIdFromResult(result, format) {
+  if (!result) return null;
+  if (format === 'mp4') return result.animation?.file_id || result.document?.file_id || result.video?.file_id || null;
+  const photos = Array.isArray(result.photo) ? result.photo : [];
+  return photos.length > 0 ? photos[photos.length - 1]?.file_id || null : null;
+}
+
+export async function sendLiveBanner({ token, chatId, buffer, fileId, format = 'png', caption, replyMarkup, effectId, width, height }) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  const t0 = Date.now();
+  if (!cleanToken || !cleanChatId) {
+    return { ok: false, latencyMs: 0, description: 'Missing BOT_TOKEN or chat_id' };
+  }
+  const isMp4 = format === 'mp4';
+  const method = isMp4 ? 'sendAnimation' : 'sendPhoto';
+  const field = isMp4 ? 'animation' : 'photo';
+  const cap = String(caption || '').slice(0, 1024);
+  const withEffect = effectId && /^\d+$/.test(cleanChatId);
+
+  const viaFileId = () => {
+    const body = { chat_id: cleanChatId, [field]: fileId, caption: cap, parse_mode: 'HTML' };
+    if (isMp4) {
+      body.width = Number(width || 960);
+      body.height = Number(height || 540);
+    }
+    if (replyMarkup) body.reply_markup = replyMarkup;
+    if (withEffect) body.message_effect_id = effectId;
+    return fetch(`https://api.telegram.org/bot${cleanToken}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+  };
+  const viaUpload = () => {
+    const form = new FormData();
+    form.append('chat_id', cleanChatId);
+    form.append('caption', cap);
+    form.append('parse_mode', 'HTML');
+    if (isMp4) {
+      form.append('width', String(Number(width || 960)));
+      form.append('height', String(Number(height || 540)));
+    }
+    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+    if (withEffect) form.append('message_effect_id', String(effectId));
+    form.append(
+      field,
+      new Blob([buffer], { type: isMp4 ? 'video/mp4' : 'image/png' }),
+      isMp4 ? 'ce-live-banner.mp4' : 'ce-live-banner.png'
+    );
+    return fetch(`https://api.telegram.org/bot${cleanToken}/${method}`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(25000),
+    });
+  };
+
+  try {
+    let usedCache = Boolean(fileId);
+    let r = null;
+    let j = {};
+    if (usedCache) {
+      r = await viaFileId();
+      j = await r.json().catch(() => ({}));
+    }
+    if ((!r || !r.ok || !j.ok) && buffer) {
+      usedCache = false;
+      r = await viaUpload();
+      j = await r.json().catch(() => ({}));
+    }
+    if (r && r.ok && j.ok) {
+      return {
+        ok: true,
+        method,
+        messageId: j.result?.message_id ?? null,
+        chatTitle: j.result?.chat?.title || j.result?.chat?.first_name || cleanChatId,
+        status: r.status,
+        latencyMs: Date.now() - t0,
+        media: `live-banner.${isMp4 ? 'mp4' : 'png'}`,
+        cached: usedCache,
+        fileId: liveFileIdFromResult(j.result, format) || (usedCache ? fileId : null),
+      };
+    }
+  } catch {
+    /* fall through to text */
+  }
+  return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup, effectId });
+}
+
+/**
+ * อัปเดต Live Data Banner บน message_id เดิม (editMessageMedia: animation หรือ photo)
+ * ไม่สร้างข้อความใหม่ — ถ้าไม่สำเร็จ fallback เป็น editMessageCaption
+ */
+export async function editLiveBannerMedia({ token, chatId, messageId, buffer, fileId, format = 'png', caption, replyMarkup, width, height }) {
+  const cleanToken = String(token || '').trim();
+  const cleanChatId = String(chatId || '').trim();
+  if (!cleanToken || !cleanChatId || !messageId) return { ok: false, description: 'missing_params' };
+  const isMp4 = format === 'mp4';
+  const mediaObj = (ref) => ({
+    type: isMp4 ? 'animation' : 'photo',
+    media: ref,
+    caption: String(caption || '').slice(0, 1024),
+    parse_mode: 'HTML',
+    ...(isMp4 ? { width: Number(width || 960), height: Number(height || 540) } : {}),
+  });
+  const viaFileId = () =>
+    fetch(`https://api.telegram.org/bot${cleanToken}/editMessageMedia`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: cleanChatId,
+        message_id: Number(messageId),
+        media: mediaObj(fileId),
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+  const viaUpload = () => {
+    const form = new FormData();
+    form.append('chat_id', cleanChatId);
+    form.append('message_id', String(Number(messageId)));
+    form.append('media', JSON.stringify(mediaObj('attach://live')));
+    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+    form.append(
+      'live',
+      new Blob([buffer], { type: isMp4 ? 'video/mp4' : 'image/png' }),
+      isMp4 ? 'ce-live-banner.mp4' : 'ce-live-banner.png'
+    );
+    return fetch(`https://api.telegram.org/bot${cleanToken}/editMessageMedia`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(25000),
+    });
+  };
+  try {
+    let usedCache = Boolean(fileId);
+    let r = null;
+    let j = {};
+    if (usedCache) {
+      r = await viaFileId();
+      j = await r.json().catch(() => ({}));
+    }
+    const notModified = () => /message is not modified/i.test(String(j.description || ''));
+    if ((!r || !r.ok || !j.ok) && !notModified() && buffer) {
+      usedCache = false;
+      r = await viaUpload();
+      j = await r.json().catch(() => ({}));
+    }
+    if ((r && r.ok && j.ok) || notModified()) {
+      return {
+        ok: true,
+        method: 'editMessageMedia',
+        media: `live-banner.${isMp4 ? 'mp4' : 'png'}`,
+        cached: usedCache,
+        fileId: liveFileIdFromResult(j.result, format) || (usedCache ? fileId : null),
+      };
+    }
+  } catch {
+    /* fall through to caption edit */
+  }
+  return editMessageCaption({ token: cleanToken, chatId: cleanChatId, messageId, caption, replyMarkup });
+}

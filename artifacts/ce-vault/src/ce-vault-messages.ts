@@ -24,7 +24,10 @@ export type VaultMediaKey =
   | "pin-scb.mp4"
   | "pin-bbl.mp4"
   | "pin-ktb.mp4"
-  | "pin-bay.mp4";
+  | "pin-bay.mp4"
+  | "ledger.mp4"
+  | "batch.mp4"
+  | "outgoing.mp4";
 
 export interface TelegramCardPayload {
   text: string;

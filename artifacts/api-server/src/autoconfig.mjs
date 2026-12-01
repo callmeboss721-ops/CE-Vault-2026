@@ -16,6 +16,8 @@ import {
   editMessageReplyMarkup as tgEditReplyMarkup,
   answerCallbackQuery as tgAnswerCallback,
   pinChatMessage as tgPinMessage,
+  sendLiveBanner as tgSendLiveBanner,
+  editLiveBannerMedia as tgEditLiveBanner,
 } from './telegram-sender.mjs';
 
 export { rateAndSummaryKeyboard, keyboardForStatus };
@@ -462,3 +464,24 @@ export async function pinTelegramMessage(cfg, messageId, { overrideToken, overri
   return tgPinMessage({ token, chatId, messageId, disableNotification });
 }
 
+// Live Data Banner (mp4 → sendAnimation, png → sendPhoto) — คืน fileId สำหรับ liveBannerCache
+export async function sendTelegramLiveBanner(
+  cfg,
+  { buffer, fileId, format, caption = '', event = 'live-banner', overrideToken, overrideChatId, replyMarkup, effectId } = {}
+) {
+  const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
+  const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
+  if (!token || !chatId) {
+    return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
+  }
+  const res = await tgSendLiveBanner({ token, chatId, buffer, fileId, format, caption, replyMarkup, effectId });
+  const entry = recordDelivery(cfg, event, chatId, res);
+  if (!res.ok) return { ...res, description: entry.detail, entry };
+  return { ...res, entry };
+}
+
+export async function editTelegramLiveBanner(cfg, { chatId, messageId, buffer, fileId, format, caption, replyMarkup, overrideToken } = {}) {
+  const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
+  const targetChat = String(chatId || cfg.integrations.telegram.chatId || '').trim();
+  return tgEditLiveBanner({ token, chatId: targetChat, messageId, buffer, fileId, format, caption, replyMarkup });
+}
