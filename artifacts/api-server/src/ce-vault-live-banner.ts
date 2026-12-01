@@ -17,7 +17,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import sharp from "sharp";
+import sharp, { type OverlayOptions } from "sharp";
 import { fmtClean } from "../../ce-vault/src/ce-vault-messages";
 import type { VaultMediaKey } from "../../ce-vault/src/ce-vault-messages";
 
@@ -335,6 +335,255 @@ export async function renderLiveBannerMp4(
     throw err;
   } finally {
     fs.promises.unlink(tmpHud).catch(() => {});
+    fs.promises.unlink(tmpOut).catch(() => {});
+  }
+}
+export type SlipStepKind = "REVIEW" | "IN" | "WAIT" | "OUTGOING" | "SETTLED";
+
+export interface StepWithSlipInput {
+  step: SlipStepKind;
+  txId: string;
+  room: string;
+  thb: number;
+  usdt: number;
+  rate: number;
+  bankCode: string;
+  /** Buffer รูปสลิปจริงที่ลูกค้าส่งเข้ามาในแชท */
+  slipImageBuffer?: Buffer;
+}
+
+const STEP_STYLE: Record<
+  SlipStepKind,
+  { pill: string; titleEn: string; titleTh: string; color: string; media: VaultMediaKey }
+> = {
+  REVIEW: {
+    pill: "STEP 2 · REVIEW",
+    titleEn: "REVIEW SLIP",
+    titleTh: "ตรวจสลิปจริงก่อนบันทึก",
+    color: "#f0d77b",
+    media: "match.mp4",
+  },
+  IN: {
+    pill: "STEP 3 · MONEY IN",
+    titleEn: "MONEY IN",
+    titleTh: "เติมยอดเข้าห้อง · พร้อมโอน",
+    color: "#44d895",
+    media: "in.mp4",
+  },
+  WAIT: {
+    pill: "STEP 4 · WAIT",
+    titleEn: "WAIT TRANSFER",
+    titleTh: "รอคิวโอนเหรียญ USDT",
+    color: "#d4af37",
+    media: "wait.mp4",
+  },
+  OUTGOING: {
+    pill: "STEP 4 · OUTGOING",
+    titleEn: "OUTGOING",
+    titleTh: "กำลังส่งออก USDT",
+    color: "#3fe0ff",
+    media: "outgoing.mp4",
+  },
+  SETTLED: {
+    pill: "STEP 5 · SETTLED",
+    titleEn: "SETTLED",
+    titleTh: "ปิดรายการสำเร็จแล้ว",
+    color: "#44d895",
+    media: "settled.mp4",
+  },
+};
+
+/**
+ * สร้าง SVG HUD + เอฟเฟกต์เฉพาะของแต่ละขั้นตอน (3-Zone Layout V3):
+ * - โซนซ้าย (52%): กล่องตัวเลขและสถานะขนาดใหญ่บนพื้นเข้มสะอาด
+ * - โซนกลาง (22%): กรอบโชว์ภาพสลิปรายการจริงขนาดใหญ่ (190×386 px)
+ * - โซนขวา (26%): หุ่น CE ยืนเด่นไม่โดนบัง
+ */
+function buildStepFxSvg(input: StepWithSlipInput, hasSlip: boolean): Buffer {
+  const st = STEP_STYLE[input.step];
+  const sign = input.step === "IN" ? "+" : "";
+  const thbStr = `${sign}${fmtClean(input.thb, 2)} THB`;
+  const usdtStr = `${sign}${fmtClean(input.usdt, 2)} USDT`;
+  const bank = escXml(input.bankCode.toUpperCase());
+  const metaStr = `ธนาคาร ${bank} · เรท ${fmtClean(input.rate, 2)} · ห้อง ${escXml(input.room)}`;
+  const kpiWidth = hasSlip ? 392 : 470;
+
+  let fxDecor = "";
+  let kpiRadius = 16;
+  if (input.step === "REVIEW") {
+    kpiRadius = 10;
+    fxDecor = `
+      <circle cx="375" cy="240" r="44" fill="none" stroke="#f0d77b" stroke-opacity="0.22" stroke-width="2"/>
+      <circle cx="375" cy="240" r="24" fill="none" stroke="#f0d77b" stroke-opacity="0.35" stroke-width="2"/>
+    `;
+  } else if (input.step === "IN") {
+    kpiRadius = 20;
+    fxDecor = `
+      <rect x="42" y="202" width="8" height="190" rx="4" fill="#44d895"/>
+      <circle cx="445" cy="295" r="42" fill="#44d895" fill-opacity="0.18"/>
+    `;
+  } else {
+    fxDecor = `
+      <path d="M370 222 L378 232 L370 242 M388 222 L396 232 L388 242 M406 222 L414 232 L406 242"
+            fill="none" stroke="#3fe0ff" stroke-opacity="0.7" stroke-width="3" stroke-linecap="round"/>
+    `;
+  }
+
+  const slipLaser =
+    hasSlip && input.step === "REVIEW"
+      ? `<rect x="462" y="253" width="198" height="4" rx="2" fill="#f0d77b" fill-opacity="0.92"/>`
+      : "";
+
+  return Buffer.from(`
+    <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="leftFade" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#061020" stop-opacity="0.95"/>
+          <stop offset="78%" stop-color="#061020" stop-opacity="0.93"/>
+          <stop offset="100%" stop-color="#061020" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <style>
+        .pill  { font: 700 13px 'DejaVu Sans', sans-serif; fill: ${st.color}; }
+        .ten   { font: 800 34px 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
+        .tth   { font: 700 22px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: ${st.color}; }
+        .lbl   { font: 700 13px 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
+        .vlg   { font: 800 35px 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
+        .vgold { font: 800 35px 'DejaVu Sans', sans-serif; fill: #f0d77b; }
+        .meta  { font: 600 15px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: ${st.color}; }
+        .foot  { font: 700 13px 'DejaVu Sans', sans-serif; fill: #cbd5e1; }
+      </style>
+
+      <rect x="22" y="22" width="625" height="496" rx="12" fill="url(#leftFade)"/>
+
+      <rect x="42" y="46" width="218" height="30" rx="${input.step === "REVIEW" ? 6 : 15}" fill="${st.color}" fill-opacity="0.16" stroke="${st.color}" stroke-width="1.8"/>
+      <text x="151" y="66" text-anchor="middle" class="pill">${st.pill}</text>
+
+      <text x="42" y="122" class="ten">${st.titleEn}</text>
+      <text x="42" y="156" class="tth">${st.titleTh}</text>
+
+      <rect x="42" y="182" width="${kpiWidth}" height="230" rx="${kpiRadius}" fill="#0a162a" fill-opacity="0.92" stroke="${st.color}" stroke-width="2"/>
+      ${fxDecor}
+      <text x="68" y="212" class="lbl">AMOUNT IN (THB)</text>
+      <text x="68" y="256" class="vlg">${thbStr}</text>
+      <line x1="68" y1="282" x2="${42 + kpiWidth - 22}" y2="282" stroke="${st.color}" stroke-opacity="0.32"/>
+      <text x="68" y="308" class="lbl">USDT SETTLEMENT</text>
+      <text x="68" y="352" class="vgold">${usdtStr}</text>
+      <text x="68" y="390" class="meta">${metaStr}</text>
+
+      <rect x="42" y="432" width="${kpiWidth}" height="56" rx="12" fill="#0a162a" fill-opacity="0.80" stroke="${st.color}" stroke-opacity="0.40" stroke-width="1"/>
+      <text x="64" y="465" class="foot">CE VAULT · SECURE LEDGER  |  ${escXml(input.txId)}</text>
+
+      ${
+        hasSlip
+          ? `<rect x="456" y="46" width="210" height="442" rx="16" fill="#081224" fill-opacity="0.96" stroke="${st.color}" stroke-width="2"/>
+             <text x="561" y="69" text-anchor="middle" class="pill">REAL SLIP</text>
+             ${slipLaser}`
+          : ""
+      }
+    </svg>
+  `);
+}
+
+/**
+ * เรนเดอร์แบบ Fast Live PNG (3-Zone V3 พร้อมเอฟเฟกต์แยกตามขั้นตอน)
+ */
+export async function renderStepWithSlipBanner(
+  input: StepWithSlipInput,
+  baseImagePath: string
+): Promise<Buffer> {
+  const hasSlip = !!input.slipImageBuffer;
+  const layers: OverlayOptions[] = [{ input: buildStepFxSvg(input, hasSlip), left: 0, top: 0 }];
+
+  if (input.slipImageBuffer) {
+    const slipThumb = await sharp(input.slipImageBuffer)
+      .resize(190, 386, { fit: "contain", background: { r: 8, g: 18, b: 36, alpha: 1 } })
+      .png()
+      .toBuffer();
+    layers.push({ input: slipThumb, left: 466, top: 84 });
+  }
+
+  return sharp(baseImagePath)
+    .resize(W, H, { fit: "cover" })
+    .composite(layers)
+    .png({ compressionLevel: 7 })
+    .toBuffer();
+}
+
+/**
+ * เรนเดอร์แบบ Live Animated MP4 (ซ้อน 3-Zone HUD + สลิปจริง ลงบนคลิปแอนิเมชันเฉพาะขั้นตอน)
+ */
+export async function renderStepWithSlipMp4(
+  input: StepWithSlipInput,
+  mediaDir: string,
+  fallbackBasePng?: string
+): Promise<RenderedBanner> {
+  const t0 = Date.now();
+  const st = STEP_STYLE[input.step];
+  const srcVideo = path.join(mediaDir, st.media);
+  const cacheKey = crypto
+    .createHash("sha1")
+    .update(JSON.stringify({ v: 3, step: input.step, txId: input.txId, thb: input.thb, usdt: input.usdt, rate: input.rate }))
+    .digest("hex")
+    .slice(0, 16);
+
+  const hit = liveBannerCache.get(cacheKey);
+  if (hit?.buffer) {
+    return { buffer: hit.buffer, format: "mp4", cacheKey, renderMs: 0 };
+  }
+
+  const tmpId = `${cacheKey}_${Date.now()}`;
+  const tmpOverlay = path.join(os.tmpdir(), `step_ov_${tmpId}.png`);
+  const tmpOut = path.join(os.tmpdir(), `step_live_${tmpId}.mp4`);
+
+  try {
+    const hasSlip = !!input.slipImageBuffer;
+    const layers: OverlayOptions[] = [{ input: buildStepFxSvg(input, hasSlip), left: 0, top: 0 }];
+    if (input.slipImageBuffer) {
+      const slipThumb = await sharp(input.slipImageBuffer)
+        .resize(190, 386, { fit: "contain", background: { r: 8, g: 18, b: 36, alpha: 1 } })
+        .png()
+        .toBuffer();
+      layers.push({ input: slipThumb, left: 466, top: 84 });
+    }
+
+    const overlayBuf = await sharp({
+      create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+    })
+      .composite(layers)
+      .png()
+      .toBuffer();
+    await fs.promises.writeFile(tmpOverlay, overlayBuf);
+
+    await execFileAsync(
+      ffmpegBin(),
+      [
+        "-y",
+        "-i", srcVideo,
+        "-i", tmpOverlay,
+        "-filter_complex", "[0:v][1:v]overlay=0:0",
+        "-an",
+        "-c:v", "libx264",
+        "-preset", "ultrafast",
+        "-crf", "22",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        tmpOut,
+      ],
+      { timeout: 12000 }
+    );
+
+    const buffer = await fs.promises.readFile(tmpOut);
+    liveBannerCache.set(cacheKey, { buffer });
+    return { buffer, format: "mp4", cacheKey, renderMs: Date.now() - t0 };
+  } catch (err) {
+    if (fallbackBasePng && fs.existsSync(fallbackBasePng)) {
+      const buffer = await renderStepWithSlipBanner(input, fallbackBasePng);
+      return { buffer, format: "png", cacheKey, renderMs: Date.now() - t0 };
+    }
+    throw err;
+  } finally {
+    fs.promises.unlink(tmpOverlay).catch(() => {});
     fs.promises.unlink(tmpOut).catch(() => {});
   }
 }
