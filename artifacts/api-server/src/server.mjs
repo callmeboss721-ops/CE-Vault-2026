@@ -13,6 +13,8 @@ import {
   sendTelegramDetailed,
   sendTelegram,
   sendTelegramAnimation,
+  answerCallbackQuery,
+  TG_EFFECTS,
   pinTelegramMessage,
 } from './autoconfig.mjs';
 import {
