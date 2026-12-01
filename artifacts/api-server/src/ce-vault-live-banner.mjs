@@ -474,3 +474,132 @@ export async function renderStepWithSlipMp4(input, mediaDir, fallbackBasePng) {
         fs.promises.unlink(tmpOut).catch(() => { });
     }
 }
+function buildUsdtSlipOcrSvg(input, hasSlip) {
+    const usdtStr = `${fmtClean(input.usdt, 2)} USDT`;
+    const thbStr = `฿${fmtClean(input.thb, 0)} THB`;
+    const net = escXml((input.network || "TRC20").toUpperCase());
+    const hashShort = input.txHash ? `${escXml(input.txHash.slice(0, 14))}…` : "VERIFIED";
+    const metaStr = `Network ${net} · เรท ${fmtClean(input.rate, 2)} · ห้อง ${escXml(input.room)}`;
+    const kpiWidth = hasSlip ? 392 : 470;
+    return Buffer.from(`
+    <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="usdtFade" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#061020" stop-opacity="0.95"/>
+          <stop offset="78%" stop-color="#061020" stop-opacity="0.93"/>
+          <stop offset="100%" stop-color="#061020" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <style>
+        .pill  { font: 700 13px 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
+        .ten   { font: 800 34px 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
+        .tth   { font: 700 22px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
+        .lbl   { font: 700 13px 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
+        .vlg   { font: 800 35px 'DejaVu Sans', sans-serif; fill: #44d895; }
+        .vgold { font: 800 32px 'DejaVu Sans', sans-serif; fill: #f0d77b; }
+        .meta  { font: 600 15px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
+        .foot  { font: 700 13px 'DejaVu Sans', sans-serif; fill: #cbd5e1; }
+      </style>
+
+      <rect x="22" y="22" width="625" height="496" rx="12" fill="url(#usdtFade)"/>
+      <rect x="42" y="46" width="240" height="30" rx="15" fill="#3fe0ff" fill-opacity="0.16" stroke="#3fe0ff" stroke-width="1.8"/>
+      <text x="162" y="66" text-anchor="middle" class="pill">USDT SLIP OCR · ${net}</text>
+
+      <text x="42" y="122" class="ten">CRYPTO TRANSFER</text>
+      <text x="42" y="156" class="tth">สแกนสลิปโอนเหรียญ USDT</text>
+
+      <rect x="42" y="182" width="${kpiWidth}" height="230" rx="16" fill="#0a162a" fill-opacity="0.92" stroke="#3fe0ff" stroke-width="2"/>
+      <text x="68" y="212" class="lbl">USDT AMOUNT (${net})</text>
+      <text x="68" y="256" class="vlg">${usdtStr}</text>
+      <line x1="68" y1="282" x2="${42 + kpiWidth - 22}" y2="282" stroke="#3fe0ff" stroke-opacity="0.32"/>
+      <text x="68" y="308" class="lbl">THB EQUIVALENT</text>
+      <text x="68" y="352" class="vgold">${thbStr}</text>
+      <text x="68" y="390" class="meta">${metaStr}</text>
+
+      <rect x="42" y="432" width="${kpiWidth}" height="56" rx="12" fill="#0a162a" fill-opacity="0.80" stroke="#3fe0ff" stroke-opacity="0.40" stroke-width="1"/>
+      <text x="64" y="465" class="foot">${escXml(input.txId)}  |  Tx: ${hashShort}</text>
+
+      ${hasSlip
+        ? `<rect x="456" y="46" width="210" height="442" rx="16" fill="#081224" fill-opacity="0.96" stroke="#3fe0ff" stroke-width="2"/>
+             <text x="561" y="69" text-anchor="middle" class="pill">USDT SLIP</text>`
+        : ""}
+    </svg>
+  `);
+}
+export async function renderUsdtSlipOcrBanner(input, baseImagePath) {
+    const hasSlip = !!input.slipImageBuffer;
+    const layers = [{ input: buildUsdtSlipOcrSvg(input, hasSlip), left: 0, top: 0 }];
+    if (input.slipImageBuffer) {
+        const slipThumb = await sharp(input.slipImageBuffer)
+            .resize(190, 386, { fit: "contain", background: { r: 8, g: 18, b: 36, alpha: 1 } })
+            .png()
+            .toBuffer();
+        layers.push({ input: slipThumb, left: 466, top: 84 });
+    }
+    return sharp(baseImagePath)
+        .resize(W, H, { fit: "cover" })
+        .composite(layers)
+        .png({ compressionLevel: 7 })
+        .toBuffer();
+}
+export async function renderUsdtSlipOcrMp4(input, mediaDir, fallbackBasePng) {
+    const t0 = Date.now();
+    const srcVideo = path.join(mediaDir, "outgoing.mp4");
+    const cacheKey = crypto
+        .createHash("sha1")
+        .update(JSON.stringify({ v: "usdt", txId: input.txId, usdt: input.usdt, thb: input.thb, net: input.network }))
+        .digest("hex")
+        .slice(0, 16);
+    const hit = liveBannerCache.get(cacheKey);
+    if (hit?.buffer) {
+        return { buffer: hit.buffer, format: "mp4", cacheKey, renderMs: 0 };
+    }
+    const tmpId = `${cacheKey}_${Date.now()}`;
+    const tmpOverlay = path.join(os.tmpdir(), `usdt_ov_${tmpId}.png`);
+    const tmpOut = path.join(os.tmpdir(), `usdt_live_${tmpId}.mp4`);
+    try {
+        const hasSlip = !!input.slipImageBuffer;
+        const layers = [{ input: buildUsdtSlipOcrSvg(input, hasSlip), left: 0, top: 0 }];
+        if (input.slipImageBuffer) {
+            const slipThumb = await sharp(input.slipImageBuffer)
+                .resize(190, 386, { fit: "contain", background: { r: 8, g: 18, b: 36, alpha: 1 } })
+                .png()
+                .toBuffer();
+            layers.push({ input: slipThumb, left: 466, top: 84 });
+        }
+        const overlayBuf = await sharp({
+            create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+        })
+            .composite(layers)
+            .png()
+            .toBuffer();
+        await fs.promises.writeFile(tmpOverlay, overlayBuf);
+        await execFileAsync(ffmpegBin(), [
+            "-y",
+            "-i", srcVideo,
+            "-i", tmpOverlay,
+            "-filter_complex", "[0:v][1:v]overlay=0:0",
+            "-an",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "22",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            tmpOut,
+        ], { timeout: 12000 });
+        const buffer = await fs.promises.readFile(tmpOut);
+        liveBannerCache.set(cacheKey, { buffer });
+        return { buffer, format: "mp4", cacheKey, renderMs: Date.now() - t0 };
+    }
+    catch (err) {
+        if (fallbackBasePng && fs.existsSync(fallbackBasePng)) {
+            const buffer = await renderUsdtSlipOcrBanner(input, fallbackBasePng);
+            return { buffer, format: "png", cacheKey, renderMs: Date.now() - t0 };
+        }
+        throw err;
+    }
+    finally {
+        fs.promises.unlink(tmpOverlay).catch(() => { });
+        fs.promises.unlink(tmpOut).catch(() => { });
+    }
+}

@@ -49,6 +49,8 @@ import { formatBatchCard, SlipBatchCollector } from './ce-vault-batch-cards.mjs'
 import {
   renderLiveBannerMp4,
   renderLiveBannerPng,
+  renderUsdtSlipOcrMp4,
+  renderUsdtSlipOcrBanner,
   liveBannerCache,
   makeBannerCacheKey,
 } from './ce-vault-live-banner.mjs';
@@ -903,6 +905,75 @@ async function analyzeSlip({ fileId, chatId, operator }) {
     }
     const roomPin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
     const roomRate = Number(room.rate || state.rate || 34.0);
+    const ocrRaw = String(ocr.text || '');
+    const isUsdtCryptoSlip =
+      /\b(USDT|TRC20|BEP20|ERC20|TXID|TXHASH)\b/i.test(ocrRaw) ||
+      /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/.test(ocrRaw) ||
+      /\b0x[a-fA-F0-9]{40,64}\b/.test(ocrRaw);
+    if (isUsdtCryptoSlip) {
+      const usdtAmtMatch =
+        ocrRaw.match(/(\d[\d,]*(?:\.\d{1,4})?)\s*USDT/i) ||
+        ocrRaw.match(/Amount[:\s]+(\d[\d,]*(?:\.\d{1,4})?)/i);
+      const usdtVal = usdtAmtMatch ? Number(usdtAmtMatch[1].replace(/,/g, '')) : 0;
+      if (Number.isFinite(usdtVal) && usdtVal > 0) {
+        const netMatch = ocrRaw.match(/\b(TRC20|BEP20|ERC20|SOL|TON)\b/i);
+        const network = (netMatch ? netMatch[1] : 'TRC20').toUpperCase();
+        const hashMatch = ocrRaw.match(/\b([a-fA-F0-9]{64}|0x[a-fA-F0-9]{64})\b/);
+        const txHash = hashMatch ? hashMatch[1] : undefined;
+        const thbEq = Math.round(usdtVal * roomRate);
+        const maxExisting = state.transactions.reduce((m, t) => {
+          const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
+          return n > m ? n : m;
+        }, state.live ? 0 : 45);
+        const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
+        state.txSeq = nextNum;
+        const newTx = {
+          id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
+          thb: thbEq,
+          usdtExpected: usdtVal,
+          usdtSent: 0,
+          rate: roomRate,
+          chatId,
+          roomTitle: room.title,
+          operator: operator || room.title || '',
+          bank: network,
+          account: txHash ? `${txHash.slice(0, 12)}…` : '-',
+          sender: 'CRYPTO',
+          time: nowHHMM(),
+          createdAtMs: Date.now(),
+          slipDate: formatThaiSlipDateTime(),
+          dateMismatch: false,
+          status: 'READY',
+          confidence: Number(ocr.confidence || 95),
+          fingerprint: `USDT-${usdtVal}-${network}-${txHash || Date.now()}`,
+          settlements: [],
+          notes: `◈ CE VISION ✓ · สลิป USDT (${network})`,
+        };
+        state.transactions.unshift(newTx);
+        saveState(state);
+        const card = CE_TEMPLATES.OCR_READY({
+          thb: thbEq,
+          rate: roomRate,
+          usdt: usdtVal,
+          usdt_sent: 0,
+          usdt_outstanding: usdtVal,
+          bank: network,
+          account: newTx.account,
+          slip_time: newTx.slipDate,
+        });
+        return {
+          kind: 'ok',
+          handled: 'usdt-slip-ocr',
+          isUsdtSlip: true,
+          usdtSlip: { usdt: usdtVal, thb: thbEq, rate: roomRate, network, txHash },
+          imgBuf,
+          tx: newTx,
+          card,
+          event: 'webhook-usdt-slip-ocr',
+          replyMarkup: keyboardForStatus(newTx.status, newTx.id),
+        };
+      }
+    }
     const parsed = parseThaiSlipText(ocr.text, ocr.confidence, roomPin?.code || '');
     if (!parsed.thb || parsed.thb <= 0) {
       return { kind: 'fail', handled: 'slip-no-amount', parsed, card: CE_TEMPLATES.OCR_FAIL(), event: 'webhook-slip-no-amount', note: 'ไม่พบยอดเงินในสลิป' };
@@ -1144,6 +1215,37 @@ async function flushSlipBatch(chatId, slips) {
   // 1 ใบ → การ์ดเดี่ยวเหมือนเดิม
   if (slips.length === 1) {
     const o = await analyzeSlip({ fileId: slips[0].fileId, chatId, operator: slips[0].operator });
+    if (o.kind === 'ok' && o.isUsdtSlip && o.tx && LIVE_BANNER_MODE !== 'off') {
+      try {
+        const usdtInput = {
+          txId: o.tx.id,
+          room: liveRoomTag(liveRoomLabelFor(chatId)),
+          usdt: o.usdtSlip.usdt,
+          rate: o.usdtSlip.rate,
+          thb: o.usdtSlip.thb,
+          network: o.usdtSlip.network,
+          txHash: o.usdtSlip.txHash,
+          slipImageBuffer: o.imgBuf,
+        };
+        const poster = livePosterPath('OCR_RESULT');
+        const rendered =
+          LIVE_BANNER_MODE === 'png'
+            ? { buffer: await renderUsdtSlipOcrBanner(usdtInput, poster), format: 'png' }
+            : await renderUsdtSlipOcrMp4(usdtInput, LIVE_MEDIA_DIR, poster);
+        await sendTelegramLiveBanner(CFG, {
+          buffer: rendered.buffer,
+          format: rendered.format,
+          caption: o.card.text,
+          event: 'usdt-slip-ocr',
+          overrideChatId: chatId,
+          replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
+          effectId: TG_EFFECTS.thumbsup,
+        });
+        return;
+      } catch (err) {
+        console.warn('[usdt-slip-ocr] render failed:', err?.message || err);
+      }
+    }
     if (o.kind === 'ok' && o.tx && o.tx.status === 'READY') {
       // อ่านสลิปสำเร็จ → OCR_RESULT Live Data Banner (ตัวเลขจริงจากรายการ)
       await sendLiveBannerCard(liveTxData('OCR_RESULT', o.tx, liveRoomLabelFor(chatId)), o.card, {
