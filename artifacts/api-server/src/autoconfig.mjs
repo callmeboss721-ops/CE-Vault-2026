@@ -383,8 +383,8 @@ export async function sendTelegramAnimation(
     if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
     // message_effect_id is supported in private chats (positive numeric chat_id)
     if (effectId && /^\d+$/.test(chatId)) form.append('message_effect_id', effectId);
-    form.append('width', '384');
-    form.append('height', '384');
+    form.append('width', '400');
+    form.append('height', '480');
     form.append('animation', new Blob([fs.readFileSync(mp4Path)], { type: 'video/mp4' }), `${animName}.mp4`);
     const r = await fetch(`https://api.telegram.org/bot${token}/sendAnimation`, {
       method: 'POST',

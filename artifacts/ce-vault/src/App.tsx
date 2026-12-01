@@ -250,12 +250,13 @@ export default function App() {
   // Messages filter
   const [msgGroup, setMsgGroup] = useState<string>('ALL');
 
-  const [fxAnim, setFxAnim] = useState<'pin' | 'ocr' | 'settled' | 'alert' | 'rate' | null>(null);
+  type StepFx = 'ocr' | 'match' | 'in' | 'wait' | 'settled' | 'pin' | 'alert' | 'rate';
+  const [fxAnim, setFxAnim] = useState<StepFx | null>(null);
   const fxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const triggerFx = useCallback((name: 'pin' | 'ocr' | 'settled' | 'alert' | 'rate') => {
+  const triggerFx = useCallback((name: StepFx) => {
     setFxAnim(name);
     if (fxTimerRef.current) clearTimeout(fxTimerRef.current);
-    fxTimerRef.current = setTimeout(() => setFxAnim(null), 2200);
+    fxTimerRef.current = setTimeout(() => setFxAnim(null), 2600);
   }, []);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -264,7 +265,10 @@ export default function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(null), msg.startsWith('❌') ? 6000 : 3500);
     if (msg.includes('📌') || msg.includes('บัญชีหลัก')) triggerFx('pin');
-    else if (msg.includes('🧠') || msg.includes('รับสลิป')) triggerFx('ocr');
+    else if (msg.includes('PENDING')) triggerFx('wait');
+    else if (msg.includes('READY')) triggerFx('in');
+    else if (msg.includes('REVIEW') || msg.includes('ตรวจข้อมูล')) triggerFx('match');
+    else if (msg.includes('🐇') || msg.includes('รับสลิป')) triggerFx('ocr');
     else if (msg.includes('SETTLED') || msg.includes('🚀')) triggerFx('settled');
     else if (msg.includes('💱') || msg.includes('📈') || msg.includes('เรท')) triggerFx('rate');
     else if (msg.startsWith('❌') || msg.startsWith('⚠️')) triggerFx('alert');

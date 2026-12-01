@@ -850,10 +850,12 @@ const server = http.createServer(async (req, res) => {
               slipTime: slipDate,
               blocked: false,
             });
-        sendTelegram(
+        const scanAnim = dateMismatch || status === 'MISMATCH' ? 'alert' : status === 'REVIEW' ? 'match' : 'in';
+        void sendTelegramAnimation(
           CFG,
+          scanAnim,
           cardText,
-          dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan'
+          { event: dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan', parseMode: '' }
         );
       }
 
@@ -919,6 +921,23 @@ const server = http.createServer(async (req, res) => {
       } else if (action === 'queue') {
         tx.status = 'PENDING';
         tx.notes = 'เข้าคิวรอโอน USDT (Queued · PENDING)';
+        if (CFG.notifyEvents.onScan) {
+          void sendTelegramAnimation(
+            CFG,
+            'wait',
+            formatCeTransactionCard({
+              statusLine: '⏳ ④ WAIT · รอโอนเหรียญ USDT (PENDING)',
+              thb: tx.thb,
+              rate: tx.rate,
+              usdtExpected: tx.usdtExpected,
+              usdtSent: tx.usdtSent,
+              bank: tx.bank,
+              account: tx.account,
+              slipTime: tx.slipDate || formatThaiSlipDateTime(),
+            }),
+            { event: 'queued-wait', parseMode: '' }
+          );
+        }
       } else if (action === 'override') {
         const reason = String(body.reason || 'ยืนยันโดยเจ้าหน้าที่ (Approved by Operator)').trim();
         tx.status = 'READY';
@@ -987,10 +1006,11 @@ const server = http.createServer(async (req, res) => {
           tx.notes = `ส่งขาด (Shortfall) ▼ ${diff.toFixed(2)} USDT — รอส่งเพิ่ม (Pending Top-up)`;
         }
         if (CFG.notifyEvents.onSettle) {
-          sendTelegram(
+          void sendTelegramAnimation(
             CFG,
+            tx.status === 'SETTLED' ? 'settled' : 'alert',
             formatCeTransactionCard({
-              statusLine: tx.status === 'SETTLED' ? '🟢 โอนเหรียญครบแล้ว (SETTLED)' : '🔴 ส่งเหรียญไม่ครบ (SHORT)',
+              statusLine: tx.status === 'SETTLED' ? '🟢 ⑤ DONE · โอนเหรียญครบแล้ว (SETTLED)' : '🔴 ส่งเหรียญไม่ครบ (SHORT)',
               thb: tx.thb,
               rate: tx.rate,
               usdtExpected: tx.usdtExpected,
@@ -1000,7 +1020,7 @@ const server = http.createServer(async (req, res) => {
               slipTime: tx.slipDate || formatThaiSlipDateTime(),
               alertLine: tx.status === 'SHORT' ? `ยอดส่งขาด ${diff.toFixed(2)} USDT · รอส่งเพิ่ม` : '',
             }),
-            tx.status === 'SETTLED' ? 'settled' : 'short-settle'
+            { event: tx.status === 'SETTLED' ? 'settled' : 'short-settle', parseMode: '', effectId: tx.status === 'SETTLED' ? TG_EFFECTS.party : undefined }
           );
         }
       } else if (action === 'recover-short') {
@@ -1132,6 +1152,88 @@ const server = http.createServer(async (req, res) => {
       if (cb?.id && cb?.message?.chat?.id) {
         const cbChatId = String(cb.message.chat.id);
         const data = String(cb.data || '');
+        const txCb = data.match(/^tx:(confirm|queue|settle|reject):(.+)$/);
+        if (txCb) {
+          const [, act, txId] = txCb;
+          const tx = state.transactions.find((t) => t.id === txId);
+          if (!tx) {
+            await answerCallbackQuery(CFG, cb.id, `❌ ไม่พบรายการ ${txId}`);
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-missing' });
+          }
+          if (act === 'confirm') {
+            tx.status = 'READY';
+            tx.dateMismatch = false;
+            tx.notes = 'ยืนยันสลิปผ่าน Telegram (③ IN)';
+            saveState(state);
+            await answerCallbackQuery(CFG, cb.id, `✅ ยืนยัน ${tx.id} เข้าคลังแล้ว`);
+            const sent = await sendTelegramAnimation(
+              CFG,
+              'in',
+              `<b>◈ CE EMPIRE · ③ IN (รับเข้าคลังแล้ว)</b>\n🆔 <code>${tx.id}</code>\n💵 รับเงิน: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> · เรท <code>${tx.rate.toFixed(2)}</code>\n💎 ต้องโอน: <code>${tx.usdtExpected.toFixed(2)} USDT</code>\n🏦 <code>${tx.bank}</code> · <code>${tx.account}</code>`,
+              {
+                event: 'cb-tx-in',
+                overrideChatId: cbChatId,
+                effectId: TG_EFFECTS.thumbsup,
+                replyMarkup: {
+                  inline_keyboard: [
+                    [
+                      { text: '⏳ ④ รอโอน (WAIT)', callback_data: `tx:queue:${tx.id}` },
+                      { text: '✅ ⑤ โอนครบ (DONE)', callback_data: `tx:settle:${tx.id}` },
+                    ],
+                  ],
+                },
+              }
+            );
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-confirm', sent });
+          }
+          if (act === 'queue') {
+            tx.status = 'PENDING';
+            tx.notes = 'รอโอน USDT (④ WAIT)';
+            saveState(state);
+            await answerCallbackQuery(CFG, cb.id, `⏳ ${tx.id} อยู่ในคิวรอโอน USDT`);
+            const sent = await sendTelegramAnimation(
+              CFG,
+              'wait',
+              `<b>◈ CE EMPIRE · ④ WAIT (รอโอน USDT)</b>\n🆔 <code>${tx.id}</code>\n⏳ ค้างโอน: <code>${(tx.usdtExpected - tx.usdtSent).toFixed(2)} USDT</code>\n💵 ยอดสลิป: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
+              {
+                event: 'cb-tx-wait',
+                overrideChatId: cbChatId,
+                replyMarkup: {
+                  inline_keyboard: [[{ text: '✅ ⑤ ยืนยันโอนครบ (DONE)', callback_data: `tx:settle:${tx.id}` }]],
+                },
+              }
+            );
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-queue', sent });
+          }
+          if (act === 'settle') {
+            tx.usdtSent = tx.usdtExpected;
+            tx.status = 'SETTLED';
+            tx.settlements = [...(tx.settlements || []), { id: `SE-00${(tx.settlements?.length || 0) + 1}`, usdt: tx.usdtExpected, time: nowHHMM() }];
+            tx.notes = 'โอนเหรียญครบสมบูรณ์ (⑤ DONE)';
+            saveState(state);
+            await answerCallbackQuery(CFG, cb.id, `🎉 ปิดยอด ${tx.id} สำเร็จ!`);
+            const sent = await sendTelegramAnimation(
+              CFG,
+              'settled',
+              `<b>◈ CE EMPIRE · ⑤ DONE (โอน USDT เสร็จสมบูรณ์)</b>\n🆔 <code>${tx.id}</code>\n✅ ส่งแล้ว: <code>${tx.usdtSent.toFixed(2)} USDT</code>\n💵 ยอดรับ: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> (เรท <code>${tx.rate.toFixed(2)}</code>)\n🏦 <code>${tx.bank}</code> · <code>${tx.account}</code>`,
+              { event: 'cb-tx-done', overrideChatId: cbChatId, effectId: TG_EFFECTS.party }
+            );
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-settle', sent });
+          }
+          if (act === 'reject') {
+            tx.status = 'REJECTED';
+            tx.notes = 'ปฏิเสธสลิปผ่าน Telegram';
+            saveState(state);
+            await answerCallbackQuery(CFG, cb.id, `🚫 ปฏิเสธ ${tx.id} แล้ว`);
+            const sent = await sendTelegramAnimation(
+              CFG,
+              'alert',
+              `<b>◈ CE EMPIRE · 🚫 ปฏิเสธรายการ (REJECTED)</b>\n🆔 <code>${tx.id}</code> · <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
+              { event: 'cb-tx-reject', overrideChatId: cbChatId }
+            );
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-reject', sent });
+          }
+        }
         await answerCallbackQuery(CFG, cb.id, '⏳ กำลังอัปเดต...');
         if (data === 'rate:auto') {
           await refreshMarket();
@@ -1212,35 +1314,136 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // 1b. Auto-OCR slip photo sent in Telegram group/chat (ซิมเน็ตกระต่าย)
-      if (Array.isArray(msg?.photo) && msg.photo.length > 0 && CFG.integrations.telegram.botToken) {
+      // 1b. Auto-OCR slip photo sent in Telegram group/chat (ซิมเน็ตกระต่าย · 5-Step Flow)
+      const tgToken = CFG.integrations.telegram.token;
+      if (Array.isArray(msg?.photo) && msg.photo.length > 0 && tgToken) {
         const bestPhoto = msg.photo[msg.photo.length - 1];
         try {
-          const gf = await fetch(`https://api.telegram.org/bot${CFG.integrations.telegram.botToken}/getFile?file_id=${encodeURIComponent(bestPhoto.file_id)}`);
+          const gf = await fetch(`https://api.telegram.org/bot${tgToken}/getFile?file_id=${encodeURIComponent(bestPhoto.file_id)}`);
           const gfj = await gf.json();
           const filePath = gfj?.result?.file_path;
           if (filePath) {
-            const imgRes = await fetch(`https://api.telegram.org/file/bot${CFG.integrations.telegram.botToken}/${filePath}`);
+            const imgRes = await fetch(`https://api.telegram.org/file/bot${tgToken}/${filePath}`);
             const imgBuf = Buffer.from(await imgRes.arrayBuffer());
             const ocr = await runOpenThaiOcrBuffer(imgBuf, path.extname(filePath) || '.jpg');
-            if (ocr.ok) {
-              const parsed = parseThaiSlipText(ocr.text, ocr.confidence, state.pinnedBank?.code || '');
-              if (parsed.thb > 0) {
-                const autoReady = parsed.confidence >= 90;
-                const text = [
-                  '<b>◈ CE VAULT · 🐇 ซิมเน็ตกระต่าย</b>',
-                  autoReady ? '🟢 สลิปชัดเจน พร้อมยืนยันได้เลย' : '🟡 กรุณาตรวจสอบข้อมูลสลิปก่อนยืนยัน',
-                  `💵 ยอดเงิน (THB): <code>฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
-                  `🏦 ธนาคาร: <code>${parsed.bank}</code>${parsed.account ? ` · <code>${parsed.account}</code>` : ''}`,
-                  `👤 ผู้โอน: ${parsed.sender}`,
-                  `🗓 วันที่สลิป: <code>${parsed.slipDate}</code>`,
-                ].join('\n');
-                const sent = await sendAnim(autoReady ? 'ocr' : 'alert', text, 'webhook-slip-ocr');
-                return sendJson(res, 200, { ok: true, handled: 'slip-ocr', parsed, sent });
-              }
+            if (!ocr.ok) {
+              const sent = await sendAnim('alert', '<b>◈ CE EMPIRE · 🔴 อ่านรูปสลิปไม่สำเร็จ</b>\nกรุณาส่งรูปสลิปที่ชัดเจนอีกครั้ง', 'webhook-slip-fail');
+              return sendJson(res, 200, { ok: true, handled: 'slip-ocr-fail', sent });
             }
+            const parsed = parseThaiSlipText(ocr.text, ocr.confidence, state.pinnedBank?.code || '');
+            if (!parsed.thb || parsed.thb <= 0) {
+              const sent = await sendAnim(
+                'ocr',
+                '<b>◈ CE EMPIRE · ① OCR (ไม่พบยอดโอนในรูป)</b>\nกรุณาส่งรูปสลิปที่มีตัวเลขยอดเงินชัดเจน',
+                'webhook-slip-no-amount'
+              );
+              return sendJson(res, 200, { ok: true, handled: 'slip-no-amount', parsed, sent });
+            }
+
+            const pinCode = String(state.pinnedBank?.code || '').toUpperCase();
+            const pinAcct = String(state.pinnedBank?.account || '');
+            const todayDate = formatThaiSlipDateTime().split(' ')[0];
+            const dateMismatch = Boolean(parsed.slipDate) && parsed.slipDate.split(' ')[0] !== todayDate;
+            const bankMatch = !pinAcct || parsed.bank.toUpperCase() === pinCode;
+            const confOk = parsed.confidence >= 90;
+
+            let status = 'READY';
+            let stepAnim = 'in';
+            let stepHeader = '🟢 ③ IN · รับเข้าคลังพร้อมโอน USDT';
+            let alertNote = '';
+
+            if (!pinAcct) {
+              status = 'REVIEW';
+              stepAnim = 'match';
+              stepHeader = '🟡 ② MATCH · ยังไม่ได้ตั้งบัญชี PIN วันนี้';
+              alertNote = 'กรุณาตั้ง /pin ก่อนยืนยัน หรือกดอนุมัติด้านล่าง';
+            } else if (dateMismatch) {
+              status = 'REVIEW';
+              stepAnim = 'alert';
+              stepHeader = '🔴 วันที่สลิปไม่ตรงกับวันนี้';
+              alertNote = `วันที่ในสลิป ${parsed.slipDate} ≠ วันนี้ (${todayDate})`;
+            } else if (!bankMatch) {
+              status = 'MISMATCH';
+              stepAnim = 'alert';
+              stepHeader = '🟠 บัญชีปลายทางไม่ตรงกับ PIN วันนี้';
+              alertNote = `สลิปเป็น ${parsed.bank} (${parsed.account || '-'}) ≠ PIN วันนี้ (${pinCode} · ${pinAcct})`;
+            } else if (!confOk) {
+              status = 'REVIEW';
+              stepAnim = 'match';
+              stepHeader = '🟡 ② MATCH · กรุณาตรวจสลิปก่อนบันทึก';
+              alertNote = 'กรุณาตรวจสอบยอดและผู้โอนก่อนกดยืนยัน';
+            }
+
+            const usdtExpected = Number((parsed.thb / state.rate).toFixed(2));
+            const maxExisting = state.transactions.reduce((m, t) => {
+              const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
+              return n > m ? n : m;
+            }, state.live ? 0 : 45);
+            const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
+            state.txSeq = nextNum;
+            const newTx = {
+              id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
+              thb: parsed.thb,
+              usdtExpected,
+              usdtSent: 0,
+              rate: state.rate,
+              bank: parsed.bank,
+              account: parsed.account || pinAcct || '-',
+              sender: parsed.sender,
+              time: nowHHMM(),
+              slipDate: parsed.slipDate,
+              dateMismatch,
+              status,
+              confidence: parsed.confidence,
+              fingerprint: `FP-${parsed.thb}-${parsed.bank}-${parsed.sender}-${parsed.slipDate}`,
+              settlements: [],
+              notes: alertNote || '🐇 ซิมเน็ตกระต่าย ✓ · รับสลิปผ่าน Telegram',
+            };
+            state.transactions.unshift(newTx);
+            saveState(state);
+
+            const lines = [
+              '<b>◈ CE EMPIRE · 🐇 ซิมเน็ตกระต่าย</b>',
+              `<b>${stepHeader}</b>`,
+              `🆔 รายการ: <code>${newTx.id}</code>`,
+              `💵 ยอดรับ (THB): <code>฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
+              `📈 เรทโต๊ะ: <code>${state.rate.toFixed(2)}</code> → 💎 <code>${usdtExpected.toFixed(2)} USDT</code>`,
+              `🏦 ปลายทาง: <code>${parsed.bank}</code>${parsed.account ? ` · <code>${parsed.account}</code>` : ''}`,
+              `👤 ผู้โอน: ${parsed.sender}`,
+              `🗓 สลิป: <code>${parsed.slipDate}</code>`,
+              alertNote ? `\n💢 <b>${alertNote}</b>` : '',
+            ].filter(Boolean);
+
+            const txButtons =
+              status === 'READY'
+                ? [
+                    [
+                      { text: '⏳ ④ รอโอน (WAIT)', callback_data: `tx:queue:${newTx.id}` },
+                      { text: '✅ ⑤ โอนครบ (DONE)', callback_data: `tx:settle:${newTx.id}` },
+                    ],
+                    [{ text: '🚫 ปฏิเสธสลิป', callback_data: `tx:reject:${newTx.id}` }],
+                  ]
+                : [
+                    [
+                      { text: '✅ อนุมัติเข้าคลัง (③ IN)', callback_data: `tx:confirm:${newTx.id}` },
+                      { text: '🚫 ปฏิเสธสลิป', callback_data: `tx:reject:${newTx.id}` },
+                    ],
+                  ];
+
+            const sent = await sendAnim(stepAnim, lines.join('\n'), 'webhook-slip-ocr', {
+              replyMarkup: {
+                inline_keyboard: [
+                  ...txButtons,
+                  [{ text: '🌐 เปิด CE Vault Desk', url: 'https://ce-vault-2026.vercel.app' }],
+                ],
+              },
+            });
+            return sendJson(res, 200, { ok: true, handled: 'slip-ocr', tx: newTx, parsed, sent });
           }
-        } catch {}
+        } catch (err) {
+          const sent = await sendAnim('alert', `<b>◈ CE EMPIRE · อ่านรูปไม่สำเร็จ</b>\n<code>${String(err?.message || err).slice(0, 120)}</code>`, 'webhook-slip-err');
+          return sendJson(res, 200, { ok: true, handled: 'slip-ocr-err', sent });
+        }
       }
 
       // 2. Parse slash commands (supports /cmd, /cmd@BotName, and multiline arguments)

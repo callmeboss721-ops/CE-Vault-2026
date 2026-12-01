@@ -26,7 +26,7 @@ export function runOpenThaiOcrBuffer(buffer, ext = '.jpg') {
     } catch (err) {
       return resolve({ ok: false, error: 'write_failed', message: String(err) });
     }
-    execFile('python3', [RUNNER, tmpFile], { timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(PYTHON_BIN, [RUNNER, tmpFile], { timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       try { fs.unlinkSync(tmpFile); } catch {}
       const raw = String(stdout || '').trim();
       if (raw) {
@@ -37,57 +37,101 @@ export function runOpenThaiOcrBuffer(buffer, ext = '.jpg') {
       resolve({
         ok: false,
         error: 'ocr_exec_failed',
-        message: String(stderr || err?.message || 'OpenThai OCR execution failed').slice(0, 300),
+        message: String(stderr || err?.message || 'OCR execution failed').slice(0, 300),
       });
     });
   });
 }
 
-export function parseThaiSlipText(rawText, confidence = 0, fallbackBank = '') {
-  const text = String(rawText || '');
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+// Fix common OCR digit confusions inside numeric/time tokens (e.g. "900.O0" -> "900.00", "O0:31" -> "00:31")
+function fixOcrDigits(s) {
+  return String(s || '')
+    .replace(/(?<=\d)[oO](?=[\d.:])/g, '0')
+    .replace(/(?<=[\d.:])[oO](?=\d|\b)/g, '0')
+    .replace(/\b[oO](?=\d[:.])/g, '0');
+}
 
-  // 1. Amount (THB)
-  let thb = 0;
-  const amtPatterns = [
-    /(?:จำนวนเงิน|จำนวน|ยอดเงิน|ยอดโอน|amount)\s*[:：]?\s*[฿]?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/i,
-    /(\d{1,3}(?:,\d{3})*\.\d{2})\s*(?:บาท|thb|฿)/i,
-    /[฿]\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/,
-    /\b(\d{1,3}(?:,\d{3})+\.\d{2}|\d+\.\d{2})\b/,
-  ];
-  for (const re of amtPatterns) {
-    const m = text.match(re);
-    if (m) {
-      const val = Number(m[1].replace(/,/g, ''));
-      if (Number.isFinite(val) && val > 0 && val < 100_000_000) {
-        thb = Number(val.toFixed(2));
-        break;
-      }
-    }
-  }
-
-  // 2. Bank (longest alias first; prefer recipient bank if multiple)
-  let bank = '';
+function findBankInLine(line) {
+  const expanded = String(line || '').replace(/true\s*money/gi, 'truemoney');
   const allAliases = THAI_BANKS.flatMap((b) => b.aliases.map((alias) => ({ bank: b, alias })))
     .sort((a, b) => b.alias.length - a.alias.length);
   for (const { bank: b, alias } of allAliases) {
     const isAscii = /^[a-z0-9.-]+$/i.test(alias);
     const esc = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = isAscii ? new RegExp(`(?<![a-z0-9])${esc}(?![a-z0-9])`, 'i') : new RegExp(esc, 'i');
-    if (re.test(text)) {
-      bank = b.code;
-      break;
+    if (re.test(expanded)) return b.code;
+  }
+  return '';
+}
+
+export function parseThaiSlipText(rawText, confidence = 0, fallbackBank = '') {
+  const cleanedText = fixOcrDigits(rawText);
+  const lines = cleanedText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+  // 1. Amount (THB) — handle multi-line label ("จำนวนเงิน\n8 900.00"), misread ฿ as 8/%/B, and "+7,950.00"
+  let thb = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (/(?:จำนวนเงิน|ยอดเงิน|ยอดโอน|รับโอนเงิน|amount)/i.test(lines[i])) {
+      const window = `${lines[i]} ${lines[i + 1] || ''}`;
+      // Strip leading misread ฿ symbol ("8 900.00" or "% 900.00") before decimal amount
+      const m = window.match(/(?:[฿%8B]\s+)?([+]?\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})/);
+      if (m) {
+        const val = Number(m[1].replace(/[+,]/g, ''));
+        if (val > 0 && val < 100_000_000) {
+          thb = Number(val.toFixed(2));
+          break;
+        }
+      }
     }
   }
-  if (!bank) bank = fallbackBank || 'KBANK';
+  if (!thb) {
+    // Fallback: pick largest positive decimal XX.XX that isn't preceded by "ค่าธรรมเนียม" or "-"
+    let best = 0;
+    for (let i = 0; i < lines.length; i++) {
+      if (/ค่าธรรมเนียม|fee/i.test(lines[i]) || (i > 0 && /^ค่าธรรมเนียม$/i.test(lines[i - 1]))) continue;
+      const matches = [...lines[i].matchAll(/(?<![-\d])(?:[฿%8B]\s+)?([+]?\d{1,3}(?:,\d{3})*\.\d{2}|\d{2,8}\.\d{2})\b/g)];
+      for (const m of matches) {
+        const val = Number(m[1].replace(/[+,]/g, ''));
+        if (val > best && val < 100_000_000) best = val;
+      }
+    }
+    thb = Number(best.toFixed(2));
+  }
 
-  // 3. Account number (masked like xxx-x-x1670-x or full 10 digits)
-  let account = '';
-  const acctRe = /(?:[xX•*]{2,}[-\s]?[xX•*\d-]{3,14}\d|\b\d{3}-\d-\d{5}-\d\b|\b\d{10,12}\b)/;
-  const acctMatch = text.match(acctRe);
-  if (acctMatch) account = acctMatch[0].trim();
+  // 2. Bank & Account — scan top-to-bottom; the LAST bank/account on a Thai slip is the recipient (destination) account!
+  const bankHits = [];
+  for (let i = 0; i < lines.length; i++) {
+    const code = findBankInLine(lines[i]);
+    if (code) bankHits.push({ code, idx: i });
+  }
+  // Prefer destination bank (last non-wallet bank if multiple, else last detected, else fallback)
+  let bank = '';
+  if (bankHits.length >= 2) {
+    bank = bankHits[bankHits.length - 1].code;
+  } else if (bankHits.length === 1) {
+    bank = bankHits[0].code;
+  } else {
+    bank = fallbackBank || 'KBANK';
+  }
 
-  // 4. Sender / name
+  // Account: exclude 08x/09x/06x masked mobile wallet numbers when a real bank account exists
+  const acctCandidates = [];
+  for (const line of lines) {
+    const m = line.match(/(?:[xX•*]{2,}[-\s]?[xX•*\d-]{3,14}\d|\b\d{3}-\d-\d{5}-\d\b|\b\d{10,12}\b)/);
+    if (m) {
+      const raw = m[0].trim();
+      const isPhoneMask = /^0[689]\d[-xX•*]/.test(raw);
+      acctCandidates.push({ raw, isPhoneMask });
+    }
+  }
+  const nonPhoneAccts = acctCandidates.filter((a) => !a.isPhoneMask);
+  const chosenAcct = nonPhoneAccts.length
+    ? nonPhoneAccts[nonPhoneAccts.length - 1].raw
+    : acctCandidates.length
+    ? acctCandidates[acctCandidates.length - 1].raw
+    : '';
+
+  // 3. Sender (first person/company name on the slip)
   let sender = '';
   for (const line of lines) {
     const nm = line.match(/(?:นาย|นางสาว|นาง|น\.ส\.|บจก\.|บริษัท|Mr\.|Mrs\.|Ms\.)\s*[^\d\n]{2,40}/i);
@@ -96,15 +140,15 @@ export function parseThaiSlipText(rawText, confidence = 0, fallbackBank = '') {
       break;
     }
   }
-  if (!sender) sender = 'ลูกค้า (OCR)';
+  if (!sender) sender = 'ลูกค้า';
 
-  // 5. Slip Date/Time -> normalize to DD/MM/YYYY HH:mm (Buddhist Era)
+  // 4. Slip Date/Time -> normalize to DD/MM/YYYY HH:mm (Buddhist Era)
   let slipDate = '';
-  const timeMatch = text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  const timeMatch = cleanedText.match(/\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\b/);
   const hhmm = timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : formatThaiSlipDateTime().split(' ')[1];
 
-  const thaiDateMatch = text.match(/(\d{1,2})\s*(ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[.,]?\s*(\d{2,4})/i);
-  const slashDateMatch = text.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
+  const thaiDateMatch = cleanedText.match(/(\d{1,2})\s*(ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[.,]?\s*(\d{2,4})/i);
+  const slashDateMatch = cleanedText.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
 
   const normalizeYearBE = (yRaw) => {
     let y = Number(yRaw);
@@ -130,7 +174,7 @@ export function parseThaiSlipText(rawText, confidence = 0, fallbackBank = '') {
   return {
     thb,
     bank,
-    account,
+    account: chosenAcct,
     sender,
     slipDate,
     confidence: Number(confidence) || 0,
