@@ -1,8 +1,31 @@
 // ============================================================
-// CE VAULT — Clean, Minimal, International Bilingual Message Library
+// CE VAULT — Telegram HTML Message Library (powered by ce-vault-messages.ts v2.3)
 // ============================================================
 
-import { formatSmartPinCard, maskAccountLast4, formatThaiSlipDateTime } from '../utils/smartPin'
+import {
+  CE_TEMPLATES,
+  escapeHtml,
+  fmtNum,
+  formatPinCard,
+  formatTxCard,
+  type PinCardInput,
+  type TelegramCardPayload,
+  type TxCardInput,
+  type VaultMediaKey,
+} from '../ce-vault-messages'
+import { findBankMeta, formatThaiSlipDateTime } from '../utils/smartPin'
+
+export {
+  CE_TEMPLATES,
+  escapeHtml,
+  fmtNum,
+  formatPinCard,
+  formatTxCard,
+  type PinCardInput,
+  type TelegramCardPayload,
+  type TxCardInput,
+  type VaultMediaKey,
+}
 
 export interface MsgData {
   id?:               string
@@ -16,6 +39,8 @@ export interface MsgData {
   rate?:             string
   bank?:             string
   account?:          string
+  pin_bank?:         string
+  pin_account?:      string
   name?:             string
   confidence?:       number
   limit?:            string
@@ -36,324 +61,392 @@ export interface MsgData {
   slip_time?:        string
 }
 
-function toNum(v?: string): number {
-  if (!v) return 0
+function toNum(v?: string | number): number {
+  if (v === undefined || v === null || v === '') return 0
   return Number(String(v).replace(/,/g, '')) || 0
 }
 
-function due2(d: MsgData): string {
-  if (d.usdt_expected) return d.usdt_expected
-  if (d.usdt) return d.usdt
+function resolveUsdt(d: MsgData): number {
+  if (d.usdt !== undefined) return toNum(d.usdt)
+  if (d.usdt_expected !== undefined) return toNum(d.usdt_expected)
+  if (d.usdt_est !== undefined) return toNum(d.usdt_est)
   const thb = toNum(d.thb)
   const rate = toNum(d.rate)
-  if (thb > 0 && rate > 0) {
-    return (thb / rate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  }
-  return '0.00'
+  return thb > 0 && rate > 0 ? Number((thb / rate).toFixed(2)) : 0
 }
 
 function slipStamp(d: MsgData): string {
   return d.slip_time || d.time || formatThaiSlipDateTime()
 }
 
-function bankFooter(d: MsgData): string {
-  return `🏦 ${(d.bank || 'BANK').toUpperCase()} · ${maskAccountLast4(d.account)}\n🗓 ${slipStamp(d)}`
-}
-
-const SEP = '──────────────────'
-
-export const MSG = {
-
-  // ══ SMART PIN CARD ══════════════════════════════════
-  SMART_PIN_CARD: (d: MsgData): string =>
-    formatSmartPinCard({
-      code: d.bank || 'KBANK',
+export const MSG_PAYLOAD = {
+  SMART_PIN_CARD: (d: MsgData): TelegramCardPayload => {
+    const meta = findBankMeta(d.bank)
+    return formatPinCard({
+      code: meta?.code || d.bank || 'KBANK',
+      thaiBank: meta?.thai,
       account: d.account || '1230004444',
       holder: d.name || 'ธิติ ทองมี',
       limitThb: toNum(d.limit) || 50000,
+      rate: d.rate ? toNum(d.rate) : undefined,
+    })
+  },
+
+  OCR_LOADING: (): TelegramCardPayload => CE_TEMPLATES.OCR_LOADING(),
+
+  OCR_READY: (d: MsgData): TelegramCardPayload => {
+    const usdt = resolveUsdt(d)
+    const sent = toNum(d.usdt_sent)
+    const out = d.usdt_outstanding !== undefined ? toNum(d.usdt_outstanding) : Math.max(0, Number((usdt - sent).toFixed(2)))
+    return CE_TEMPLATES.OCR_READY({
+      thb: d.thb ?? 0,
+      rate: d.rate ?? 34,
+      usdt,
+      usdt_sent: sent,
+      usdt_outstanding: out,
+      bank: d.bank,
+      account: d.account,
+      slip_time: slipStamp(d),
+    })
+  },
+
+  OCR_FAIL: (): TelegramCardPayload => CE_TEMPLATES.OCR_FAIL(),
+
+  OCR_LOW_CONFIDENCE: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.OCR_LOW_CONFIDENCE({
+      thb: d.thb ?? 0,
+      rate: d.rate ?? 34,
+      usdt: resolveUsdt(d),
+      bank: d.bank,
+      account: d.account,
+      slip_time: slipStamp(d),
     }),
 
-  // ══ INTAKE ══════════════════════════════════════════
-  OCR_LOADING: (): string =>
-`◈ CE VISION
-🔄 กำลังอ่านสลิป · Scanning Slip...`,
+  SLIP_DATE_MISMATCH: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.SLIP_DATE_MISMATCH({
+      thb: d.thb ?? 5000,
+      rate: d.rate ?? 34,
+      usdt: resolveUsdt(d),
+      bank: d.bank,
+      account: d.account,
+      slip_time: slipStamp(d),
+    }),
 
-  OCR_READY: (d: MsgData): string =>
-`◈ CE VISION · Verified
-🟢 สลิปผ่านการตรวจ พร้อมโอน (READY)
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb || '0.00'}
-📈 เรท (Rate)    ${d.rate || '34.00'} THB/USDT
-💎 ยอดโอน (OUT)  ${due2(d)} USDT
-✅ ส่งแล้ว · ค้างส่ง   ${d.usdt_sent || '0.00'} · ${d.usdt_outstanding || due2(d)} USDT
-${SEP}
-${bankFooter(d)}`,
+  BANK_MISMATCH: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.BANK_MISMATCH({
+      thb: d.thb ?? 15000,
+      rate: d.rate ?? 34,
+      usdt: resolveUsdt(d),
+      bank: d.bank,
+      account: d.account,
+      pin_bank: d.pin_bank || '[PIN_BANK]',
+      pin_account: d.pin_account || '[PIN_ACCOUNT]',
+      slip_time: slipStamp(d),
+    }),
 
-  OCR_FAIL: (): string =>
-`◈ CE VISION · Unreadable
-🔴 อ่านสลิปไม่สำเร็จ
-${SEP}
-⚠️ กรุณาถ่ายหรืออัปโหลดรูปสลิปที่ชัดเจนอีกครั้ง`,
+  DUPLICATE: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.DUPLICATE({
+      id: d.id || '#CE-2026-A001',
+      thb: d.thb ?? 10000,
+      usdt: resolveUsdt(d),
+      slip_time: slipStamp(d),
+    }),
 
-  OCR_LOW_CONFIDENCE: (d: MsgData): string =>
-`◈ CE VISION · Review
-🟡 รอตรวจสอบสลิปก่อนยืนยัน
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb || '0.00'}
-📈 เรท (Rate)    ${d.rate || '34.00'} THB/USDT
-💎 ประเมินโอน     ${due2(d)} USDT (พักโอน)
-${SEP}
-${bankFooter(d)}
+  LIMIT_EXCEEDED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.LIMIT_EXCEEDED({
+      thb: d.thb ?? 10000,
+      used: d.used ?? 0,
+      limit: d.limit ?? 0,
+    }),
 
-⚠️ กรุณาตรวจสอบข้อมูลก่อนกดยืนยัน`,
+  RATE_CHANGED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.RATE_CHANGED({
+      thb: d.thb ?? 10000,
+      rate: d.rate ?? 34,
+      usdt: resolveUsdt(d),
+    }),
 
-  SLIP_DATE_MISMATCH: (d: MsgData): string =>
-`◈ CE VISION · Date Hold
-🔴 วันที่สลิปไม่ตรงกับปัจจุบัน
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb || '5,000.00'}
-📈 เรท (Rate)    ${d.rate || '34.00'} THB/USDT
-💎 ประเมินโอน     ${due2(d)} USDT (พักโอน)
-${SEP}
-🏦 ${(d.bank || 'BANK').toUpperCase()} · ${maskAccountLast4(d.account)}
-🗓 ${d.slip_time || slipStamp(d)}
+  TX_READY: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_READY({
+      id: d.id || 'READY',
+      thb: d.thb ?? 0,
+      rate: d.rate ?? 34,
+      usdt: resolveUsdt(d),
+      bank: d.bank,
+      account: d.account,
+      slip_time: slipStamp(d),
+    }),
 
-⚠️ เวลาในสลิปไม่ตรงกับวันนี้`,
+  TX_PENDING: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_PENDING({
+      id: d.id || 'WAIT',
+      thb: d.thb ?? 10000,
+      rate: d.rate ?? 34,
+      usdt: resolveUsdt(d),
+      usdt_sent: d.usdt_sent ?? 0,
+      usdt_outstanding: d.usdt_outstanding ?? resolveUsdt(d),
+      bank: d.bank,
+      account: d.account,
+      slip_time: slipStamp(d),
+    }),
 
-  // ══ VERIFY CHECKS ═══════════════════════════════════
-  BANK_MISMATCH: (d: MsgData): string =>
-`◈ CE VISION · Account Hold
-🟠 บัญชีปลายทางไม่ตรง PIN วันนี้
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb || '15,000.00'}
-📈 เรท (Rate)    ${d.rate || '34.00'} THB/USDT
-💎 ประเมินโอน     ${due2(d)} USDT (พักโอน)
-${SEP}
-🏦 สลิป: ${(d.bank || 'BANK').toUpperCase()} · ${maskAccountLast4(d.account)}
-📌 PIN:  [PIN_BANK] · [PIN_ACCOUNT]
-🗓 ${slipStamp(d)}
+  TX_QUEUED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_QUEUED({
+      id: d.id || 'QUEUED',
+      thb: d.thb ?? 0,
+      rate: d.rate ?? 34,
+      usdt: resolveUsdt(d),
+      usdt_outstanding: d.usdt_outstanding ?? resolveUsdt(d),
+      bank: d.bank,
+      account: d.account,
+      slip_time: slipStamp(d),
+    }),
 
-⚠️ กรุณาตรวจสอบบัญชีรับเงินก่อนอนุมัติ`,
+  TX_SETTLED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_SETTLED({
+      id: d.id || 'DONE',
+      thb: d.thb ?? 0,
+      rate: d.rate ?? 34,
+      usdt: d.usdt ?? d.usdt_sent ?? resolveUsdt(d),
+      bank: d.bank,
+      account: d.account,
+      slip_time: slipStamp(d),
+    }),
 
-  DUPLICATE: (d: MsgData): string =>
-`◈ CE VISION · Duplicate
-🟣 พบสลิปซ้ำในระบบ (บล็อกอัตโนมัติ)
-${SEP}
-🆔 รายการเดิม   ${d.id || '#CE-2026-A001'}
-💵 ยอดเงิน       ฿${d.thb || '10,000.00'} (${due2(d)} USDT)
-🗓 ${slipStamp(d)}`,
+  TX_SHORT: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_SHORT({
+      id: d.id || 'SHORT',
+      thb: d.thb ?? 10000,
+      rate: d.rate ?? 34,
+      usdt_expected: d.usdt_expected ?? resolveUsdt(d),
+      usdt_sent: d.usdt_sent ?? 0,
+      usdt_short: d.usdt_short ?? 0,
+      bank: d.bank,
+      account: d.account,
+      slip_time: slipStamp(d),
+    }),
 
-  LIMIT_EXCEEDED: (d: MsgData): string =>
-`◈ CE VAULT · Limit Hold
-🔴 ยอดรับเกินวงเงินรอบนี้
-${SEP}
-💵 สลิปนี้      +฿${d.thb || '10,000.00'}
-📊 ใช้ไปแล้ว    ฿${d.used} / ฿${d.limit}`,
+  TX_SHORT_RECOVERY: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_SHORT_RECOVERY({
+      id: d.id || 'RECOVERY',
+      usdt_expected: d.usdt_expected ?? 0,
+      usdt_sent: d.usdt_sent ?? 0,
+      usdt_short: d.usdt_short ?? 0,
+    }),
 
-  RATE_CHANGED: (d: MsgData): string =>
-`◈ CE VAULT · Rate Updated
-🟡 เรทอัปเดตระหว่างทำรายการ
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb || '10,000.00'}
-📈 เรทใหม่        ${d.rate} THB/USDT
-💎 ยอดโอนใหม่    ${d.usdt || due2(d)} USDT`,
+  TX_SHORT_SETTLED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_SHORT_RESOLVED({
+      id: d.id || 'SETTLED',
+      usdt_expected: d.usdt_expected ?? resolveUsdt(d),
+      usdt_sent: d.usdt_sent ?? d.usdt_expected ?? resolveUsdt(d),
+    }),
 
-  // ══ TRANSACTION STATUS ═══════════════════════════════
-  TX_READY: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'READY'}
-🟢 พร้อมยืนยันโอน (READY)
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb}
-📈 เรท (Rate)    ${d.rate} THB/USDT
-💎 ต้องโอน (OUT)  ${d.usdt} USDT
-${SEP}
-${bankFooter(d)}`,
+  TX_SHORT_RESOLVED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_SHORT_RESOLVED({
+      id: d.id || 'SETTLED',
+      usdt_expected: d.usdt_expected ?? resolveUsdt(d),
+      usdt_sent: d.usdt_sent ?? d.usdt_expected ?? resolveUsdt(d),
+    }),
 
-  TX_PENDING: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'WAIT'}
-⏳ อยู่ระหว่างรอโอน (WAIT)
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb || '10,000.00'} (@ ${d.rate || '34.00'})
-✅ ส่งแล้ว         ${d.usdt_sent || '0.00'} USDT
-⏳ ค้างโอน        ${d.usdt_outstanding || d.usdt} USDT
-${SEP}
-${bankFooter(d)}`,
+  TX_OVERRUN: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_OVERRUN({
+      id: d.id || 'OVERRUN',
+      usdt_expected: d.usdt_expected ?? 0,
+      usdt_sent: d.usdt_sent ?? 0,
+    }),
 
-  TX_QUEUED: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'QUEUED'}
-⏳ เข้าคิวรอโอน USDT
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb} (@ ${d.rate})
-⏳ ค้างโอน        ${d.usdt_outstanding || d.usdt} USDT
-${SEP}
-${bankFooter(d)}`,
+  TX_REJECTED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_REJECTED({
+      id: d.id || 'REJECTED',
+      thb: d.thb ?? 0,
+      reason: d.reason || 'ไม่ผ่านการตรวจสอบ',
+    }),
 
-  TX_SETTLED: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'DONE'}
-🟢 โอนเหรียญครบสมบูรณ์ (SETTLED)
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb} (@ ${d.rate})
-✅ โอนแล้ว (OUT)  ${d.usdt} USDT
-📦 คงเหลือค้าง    0.00 USDT
-${SEP}
-${bankFooter(d)}`,
+  TX_REVERSED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_REVERSED({
+      id: d.id || 'REVERSED',
+      thb: d.thb ?? 0,
+      usdt: resolveUsdt(d),
+      operator: d.operator || 'ADMIN',
+      reason: d.reason || 'ปรับปรุงรายการ',
+    }),
 
-  TX_SHORT: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'SHORT'}
-🔴 โอนเหรียญยังไม่ครบ (SHORT)
-${SEP}
-💵 ยอดรับ (IN)    ฿${d.thb || '10,000.00'} (@ ${d.rate || '34.00'})
-💎 ต้องโอนรวม     ${d.usdt_expected} USDT
-✅ โอนแล้ว         ${d.usdt_sent} USDT
-⚠️ ยอดขาด         -${d.usdt_short} USDT
-${SEP}
-${bankFooter(d)}`,
+  MISMATCH_STILL: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.MISMATCH_STILL({
+      bank: d.bank,
+      account: d.account,
+      pin_bank: d.pin_bank || '[PIN_BANK]',
+      pin_account: d.pin_account || '[PIN_ACCOUNT]',
+    }),
 
-  TX_SHORT_RECOVERY: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'RECOVERY'}
-🔵 คิวโอนชดเชยยอดขาด
-${SEP}
-💎 ต้องโอนรวม   ${d.usdt_expected || '—'} USDT
-✅ โอนแล้ว       ${d.usdt_sent || '—'} USDT
-⏳ ค้างโอนเพิ่ม   ${d.usdt_short} USDT`,
+  MISMATCH_CLEARED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.MISMATCH_CLEARED({
+      thb: d.thb ?? 0,
+      usdt: resolveUsdt(d),
+    }),
 
-  TX_SHORT_SETTLED: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'SETTLED'}
-🟢 ชดเชยยอดขาดครบสมบูรณ์
-${SEP}
-✅ โอนครบแล้ว   ${d.usdt_expected} USDT (ค้าง 0.00 USDT)`,
+  MISMATCH_OVERRIDDEN: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.OVERRIDE_SUCCESS({
+      thb: d.thb ?? 0,
+      usdt: resolveUsdt(d),
+      operator: d.operator || 'OPERATOR',
+      time: d.time,
+      reason: d.reason || 'ยืนยันโดยเจ้าหน้าที่',
+    }),
 
-  TX_SHORT_RESOLVED: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'SETTLED'}
-🟢 โอนชดเชยครบสมบูรณ์
-${SEP}
-✅ โอนครบแล้ว   ${d.usdt_sent} USDT (ค้าง 0.00 USDT)`,
+  OVERRIDE_SUCCESS: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.OVERRIDE_SUCCESS({
+      thb: d.thb ?? 0,
+      usdt: resolveUsdt(d),
+      operator: d.operator || 'OPERATOR',
+      time: d.time,
+      reason: d.reason || 'ยืนยันโดยเจ้าหน้าที่',
+    }),
 
-  TX_OVERRUN: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'OVERRUN'}
-🔴 บล็อกยอดโอนเกินกำหนด
-${SEP}
-💎 ยอดที่ต้องโอน   ${d.usdt_expected} USDT
-🚫 ยอดที่พยายามส่ง  ${d.usdt_sent} USDT`,
+  SETTLEMENT_OVERRUN: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.TX_OVERRUN({
+      id: d.id || 'OVERRUN',
+      usdt_expected: d.usdt_expected ?? 0,
+      usdt_sent: d.usdt_sent ?? 0,
+    }),
 
-  TX_REJECTED: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'REJECTED'}
-⚫ ปฏิเสธรายการ (REJECTED)
-${SEP}
-💵 ยอดสลิป   ฿${d.thb}
-📝 เหตุผล     ${d.reason || 'ไม่ผ่านการตรวจสอบ'}`,
+  SUMMARY: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.SUMMARY({
+      cycle_current: d.cycle_current || 'CE1',
+      limit: d.limit ?? 0,
+      used: d.used ?? 0,
+      remaining: d.remaining ?? 0,
+      rate: d.rate ?? 34,
+    }),
 
-  TX_REVERSED: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'REVERSED'}
-🟤 ย้อนกลับรายการ (REVERSED)
-${SEP}
-💵 ยอดสลิป   ฿${d.thb} · ${d.usdt} USDT
-👤 โดย        ${d.operator || 'ADMIN'} (${d.reason || 'ปรับปรุงรายการ'})`,
+  CYCLE_SUMMARY: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.CYCLE_SUMMARY({
+      cycle_current: d.cycle_current || 'CE1',
+      thb: d.thb ?? d.used ?? 0,
+      used: d.used ?? 0,
+      limit: d.limit ?? 0,
+      usdt: d.usdt ?? 0,
+      usdt_expected: d.usdt_expected ?? 0,
+      usdt_short: d.usdt_short ?? 0,
+      profit: d.profit ?? 0,
+      rate: d.rate ?? 34,
+    }),
 
-  // ══ MISMATCH FLOW ════════════════════════════════════
-  MISMATCH_STILL: (d: MsgData): string =>
-`◈ CE VAULT · Still Mismatched
-🟠 บัญชีในสลิปยังไม่ตรงกับ PIN ปัจจุบัน
-${SEP}
-🏦 สลิป: ${(d.bank || 'BANK').toUpperCase()} · ${maskAccountLast4(d.account)}
-📌 PIN:  [PIN_BANK] · [PIN_ACCOUNT]`,
+  NEW_CYCLE_BLOCKED: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.NEW_CYCLE_BLOCKED({
+      count_pending: d.count_pending ?? 0,
+      count_short: d.count_short ?? 0,
+      count_ready: d.count_ready ?? 0,
+    }),
 
-  MISMATCH_CLEARED: (d: MsgData): string =>
-`◈ CE VAULT · Match Verified
-🟢 บัญชีตรงกับ PIN ปัจจุบันแล้ว
-${SEP}
-💵 ยอดรับ   ฿${d.thb} → 💎 ${d.usdt} USDT`,
+  NEW_CYCLE_SUCCESS: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.NEW_CYCLE_OPENED({
+      cycle_new: d.cycle_new || 'CE2',
+      cycle_current: d.cycle_current || 'CE1',
+      limit: d.limit ?? 0,
+    }),
 
-  MISMATCH_OVERRIDDEN: (d: MsgData): string =>
-`◈ CE VAULT · ${d.id || 'OVERRIDE'}
-⚡ อนุมัติพิเศษ (READY)
-${SEP}
-👤 โดย      ${d.operator || 'OPERATOR'}
-📝 เหตุผล   ${d.reason}`,
+  CYCLE_NEW_DONE: (d: MsgData): TelegramCardPayload =>
+    CE_TEMPLATES.NEW_CYCLE_OPENED({
+      cycle_new: d.cycle_new || 'CE2',
+      cycle_current: d.cycle_current || 'CE1',
+      limit: d.limit ?? d.thb ?? 0,
+    }),
 
-  OVERRIDE_SUCCESS: (d: MsgData): string =>
-`◈ CE VAULT · Override Ready
-⚡ อนุมัติพิเศษพร้อมโอน
-${SEP}
-💵 ยอดรับ   ฿${d.thb} → 💎 ${d.usdt} USDT
-👤 โดย      ${d.operator} (${d.time}) · ${d.reason}`,
+  ALERT_SHORT_30M: (d: MsgData): TelegramCardPayload => ({
+    media: 'alert.mp4',
+    parse_mode: 'HTML',
+    text: `⚠️ <b>CE ALERT</b> · <code>${escapeHtml(d.id)}</code>\n<blockquote>ยอดขาดค้างเกิน <b>${d.minutes ?? 30} นาที</b> (<code>${fmtNum(d.usdt_short)}</code> <b>USDT</b>)</blockquote>`,
+  }),
 
-  SETTLEMENT_OVERRUN: (d: MsgData): string =>
-`◈ CE VAULT · Overrun Blocked
-🔴 ไม่สามารถโอนเกินยอดที่กำหนด
-${SEP}
-💎 ต้องโอน ${d.usdt_expected} USDT · ส่งแล้ว ${d.usdt_sent} USDT`,
+  ALERT_SHORT_2H: (d: MsgData): TelegramCardPayload => ({
+    media: 'alert.mp4',
+    parse_mode: 'HTML',
+    text: `🚨 <b>CE ALERT</b> · <code>${escapeHtml(d.id)}</code>\n<blockquote>ยอดขาดค้างเกิน <b>${escapeHtml(d.hours || '2 ชม.')}</b> (<code>${fmtNum(d.usdt_short)}</code> <b>USDT</b>) · กรุณาแก้ไขด่วน</blockquote>`,
+  }),
 
-  // ══ CYCLE ════════════════════════════════════════════
-  SUMMARY: (d: MsgData): string =>
-`◈ CE VAULT · ${d.cycle_current}
-${SEP}
-💳 วงเงินรับ     ฿${d.limit}
-📊 ใช้ไปแล้ว     ฿${d.used} (คงเหลือ ฿${d.remaining})
-📈 เรทขาย       ${d.rate} THB/USDT`,
+  ALERT_PENDING_60M: (d: MsgData): TelegramCardPayload => ({
+    media: 'wait.mp4',
+    parse_mode: 'HTML',
+    text: `⚠️ <b>CE ALERT</b> · <code>${escapeHtml(d.id)}</code>\n<blockquote>รายการรอโอนค้าง <b>${d.minutes ?? 60} นาที</b> (<code>${fmtNum(d.usdt)}</code> <b>USDT</b>)</blockquote>`,
+  }),
 
-  CYCLE_SUMMARY: (d: MsgData): string =>
-`◈ CE VAULT · CYCLE ${d.cycle_current}
-${SEP}
-💵 รับรวม (IN)     ฿${d.thb || d.used} / ฿${d.limit}
-✅ โอนแล้ว (Sent)  ${d.usdt} USDT
-⏳ ค้างโอน         ${d.usdt_expected} USDT (ขาด ${d.usdt_short} USDT)
-✨ กำไรรอบนี้      ฿${d.profit || '0.00'} (@ ${d.rate})`,
+  ALERT_PENDING_STALE: (d: MsgData): TelegramCardPayload => ({
+    media: 'wait.mp4',
+    parse_mode: 'HTML',
+    text: `⚠️ <b>CE ALERT</b> · <code>${escapeHtml(d.id)}</code>\n<blockquote>ค้างโอน <b>${d.minutes ?? 30} นาที</b> · <b>฿${fmtNum(d.thb)}</b> (<code>${fmtNum(d.usdt)}</code> <b>USDT</b>)</blockquote>`,
+  }),
 
-  NEW_CYCLE_BLOCKED: (d: MsgData): string =>
-`◈ CE VAULT · Cycle Hold
-🔴 กรุณาเคลียร์รายการค้างก่อนปิดรอบ
-${SEP}
-⏳ รอโอน ${d.count_pending} · 🔴 ส่งขาด ${d.count_short} · 🟡 พร้อมโอน ${d.count_ready}`,
+  ALERT_LIMIT_80: (d: MsgData): TelegramCardPayload => ({
+    media: 'alert.mp4',
+    parse_mode: 'HTML',
+    text: `⚠️ <b>แจ้งเตือนวงเงิน · ${escapeHtml(d.cycle_current)} (${d.percent ?? 80}%)</b>\n<blockquote>ใช้ไปแล้ว: <b>฿${fmtNum(d.used, 0)}</b> / ฿${fmtNum(d.limit, 0)}\nคงเหลือ: <b>฿${fmtNum(d.remaining, 0)}</b></blockquote>`,
+  }),
 
-  NEW_CYCLE_SUCCESS: (d: MsgData): string =>
-`◈ CE VAULT · New Cycle
-🟢 เปิดรอบ ${d.cycle_new} สำเร็จ (ปิด ${d.cycle_current})
-${SEP}
-💳 วงเงินรอบใหม่   ฿${d.limit}`,
+  ALERT_LIMIT_95: (d: MsgData): TelegramCardPayload => ({
+    media: 'alert.mp4',
+    parse_mode: 'HTML',
+    text: `🚨 <b>วงเงินใกล้เต็ม · ${escapeHtml(d.cycle_current)} (${d.percent ?? 95}%)</b>\n<blockquote>คงเหลือ: <b>฿${fmtNum(d.remaining, 0)}</b> · เตรียมสลับบัญชี PIN</blockquote>`,
+  }),
 
-  CYCLE_NEW_DONE: (d: MsgData): string =>
-`◈ CE VAULT · ${d.cycle_current} → ${d.cycle_new}
-🟢 ปิดรอบและเปิดรอบใหม่สำเร็จ
-${SEP}
-💵 ยอดรับรอบเดิม   ฿${d.thb}
-✅ โอนรวม         ${d.usdt} USDT (ยกค้าง ${d.count_pending ?? 0} บิล)`,
+  ALERT_EXCEPTION: (): TelegramCardPayload => ({
+    media: 'alert.mp4',
+    parse_mode: 'HTML',
+    text: `🚨 <b>CE ALERT · Exception</b>\n<blockquote>มีรายการรอตรวจสอบค้างอยู่ กรุณาเคลียร์ก่อนปิดรอบ</blockquote>`,
+  }),
 
-  // ══ ALERTS ════════════════════════════════════════════
-  ALERT_SHORT_30M: (d: MsgData): string =>
-`◈ CE ALERT · ${d.id}
-⚠️ ยอดขาดค้างเกิน ${d.minutes} นาที (${d.usdt_short} USDT)`,
+  SYSTEM_ERROR: (): TelegramCardPayload => ({
+    media: 'alert.mp4',
+    parse_mode: 'HTML',
+    text: `🔴 <b>CE ALERT · System</b>\n<blockquote>ระบบขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง</blockquote>`,
+  }),
 
-  ALERT_SHORT_2H: (d: MsgData): string =>
-`◈ CE ALERT · ${d.id}
-🚨 ยอดขาดค้างเกิน ${d.hours} (${d.usdt_short} USDT) · กรุณาแก้ไขด่วน`,
+  ALERT_OCR_FAIL_RATE: (d: MsgData): TelegramCardPayload => ({
+    media: 'alert.mp4',
+    parse_mode: 'HTML',
+    text: `⚠️ <b>CE ALERT · Scanner</b>\n<blockquote>อัตราอ่านสลิปไม่ชัดสูง (<b>${d.percent ?? 0}%</b>)</blockquote>`,
+  }),
+} as const
 
-  ALERT_PENDING_60M: (d: MsgData): string =>
-`◈ CE ALERT · ${d.id}
-⚠️ รายการรอโอนค้าง ${d.minutes} นาที (${d.usdt} USDT)`,
-
-  ALERT_PENDING_STALE: (d: MsgData): string =>
-`◈ CE ALERT · ${d.id}
-⚠️ ค้างโอน ${d.minutes} นาที · ฿${d.thb} (${d.usdt} USDT)`,
-
-  ALERT_LIMIT_80: (d: MsgData): string =>
-`◈ CE ALERT · ${d.cycle_current} (${d.percent}%)
-⚠️ ใช้วงเงินใกล้เต็ม · ฿${d.used} / ฿${d.limit} (เหลือ ฿${d.remaining})`,
-
-  ALERT_LIMIT_95: (d: MsgData): string =>
-`◈ CE ALERT · ${d.cycle_current} (${d.percent}%)
-🚨 วงเงินใกล้เต็ม · เหลือ ฿${d.remaining} · เตรียมสลับบัญชี PIN`,
-
-  ALERT_EXCEPTION: (): string =>
-`◈ CE ALERT · Exception
-🚨 มีรายการรอตรวจสอบค้างอยู่ กรุณาเคลียร์ก่อนปิดรอบ`,
-
-  SYSTEM_ERROR: (): string =>
-`◈ CE ALERT · System
-🔴 ระบบขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง`,
-
-  ALERT_OCR_FAIL_RATE: (d: MsgData): string =>
-`◈ CE ALERT · Scanner
-⚠️ อัตราอ่านสลิปไม่ชัดสูง (${d.percent}%)`,
-
+export const MSG = {
+  SMART_PIN_CARD: (d: MsgData): string => MSG_PAYLOAD.SMART_PIN_CARD(d).text,
+  OCR_LOADING: (): string => MSG_PAYLOAD.OCR_LOADING().text,
+  OCR_READY: (d: MsgData): string => MSG_PAYLOAD.OCR_READY(d).text,
+  OCR_FAIL: (): string => MSG_PAYLOAD.OCR_FAIL().text,
+  OCR_LOW_CONFIDENCE: (d: MsgData): string => MSG_PAYLOAD.OCR_LOW_CONFIDENCE(d).text,
+  SLIP_DATE_MISMATCH: (d: MsgData): string => MSG_PAYLOAD.SLIP_DATE_MISMATCH(d).text,
+  BANK_MISMATCH: (d: MsgData): string => MSG_PAYLOAD.BANK_MISMATCH(d).text,
+  DUPLICATE: (d: MsgData): string => MSG_PAYLOAD.DUPLICATE(d).text,
+  LIMIT_EXCEEDED: (d: MsgData): string => MSG_PAYLOAD.LIMIT_EXCEEDED(d).text,
+  RATE_CHANGED: (d: MsgData): string => MSG_PAYLOAD.RATE_CHANGED(d).text,
+  TX_READY: (d: MsgData): string => MSG_PAYLOAD.TX_READY(d).text,
+  TX_PENDING: (d: MsgData): string => MSG_PAYLOAD.TX_PENDING(d).text,
+  TX_QUEUED: (d: MsgData): string => MSG_PAYLOAD.TX_QUEUED(d).text,
+  TX_SETTLED: (d: MsgData): string => MSG_PAYLOAD.TX_SETTLED(d).text,
+  TX_SHORT: (d: MsgData): string => MSG_PAYLOAD.TX_SHORT(d).text,
+  TX_SHORT_RECOVERY: (d: MsgData): string => MSG_PAYLOAD.TX_SHORT_RECOVERY(d).text,
+  TX_SHORT_SETTLED: (d: MsgData): string => MSG_PAYLOAD.TX_SHORT_SETTLED(d).text,
+  TX_SHORT_RESOLVED: (d: MsgData): string => MSG_PAYLOAD.TX_SHORT_RESOLVED(d).text,
+  TX_OVERRUN: (d: MsgData): string => MSG_PAYLOAD.TX_OVERRUN(d).text,
+  TX_REJECTED: (d: MsgData): string => MSG_PAYLOAD.TX_REJECTED(d).text,
+  TX_REVERSED: (d: MsgData): string => MSG_PAYLOAD.TX_REVERSED(d).text,
+  MISMATCH_STILL: (d: MsgData): string => MSG_PAYLOAD.MISMATCH_STILL(d).text,
+  MISMATCH_CLEARED: (d: MsgData): string => MSG_PAYLOAD.MISMATCH_CLEARED(d).text,
+  MISMATCH_OVERRIDDEN: (d: MsgData): string => MSG_PAYLOAD.MISMATCH_OVERRIDDEN(d).text,
+  OVERRIDE_SUCCESS: (d: MsgData): string => MSG_PAYLOAD.OVERRIDE_SUCCESS(d).text,
+  SETTLEMENT_OVERRUN: (d: MsgData): string => MSG_PAYLOAD.SETTLEMENT_OVERRUN(d).text,
+  SUMMARY: (d: MsgData): string => MSG_PAYLOAD.SUMMARY(d).text,
+  CYCLE_SUMMARY: (d: MsgData): string => MSG_PAYLOAD.CYCLE_SUMMARY(d).text,
+  NEW_CYCLE_BLOCKED: (d: MsgData): string => MSG_PAYLOAD.NEW_CYCLE_BLOCKED(d).text,
+  NEW_CYCLE_SUCCESS: (d: MsgData): string => MSG_PAYLOAD.NEW_CYCLE_SUCCESS(d).text,
+  CYCLE_NEW_DONE: (d: MsgData): string => MSG_PAYLOAD.CYCLE_NEW_DONE(d).text,
+  ALERT_SHORT_30M: (d: MsgData): string => MSG_PAYLOAD.ALERT_SHORT_30M(d).text,
+  ALERT_SHORT_2H: (d: MsgData): string => MSG_PAYLOAD.ALERT_SHORT_2H(d).text,
+  ALERT_PENDING_60M: (d: MsgData): string => MSG_PAYLOAD.ALERT_PENDING_60M(d).text,
+  ALERT_PENDING_STALE: (d: MsgData): string => MSG_PAYLOAD.ALERT_PENDING_STALE(d).text,
+  ALERT_LIMIT_80: (d: MsgData): string => MSG_PAYLOAD.ALERT_LIMIT_80(d).text,
+  ALERT_LIMIT_95: (d: MsgData): string => MSG_PAYLOAD.ALERT_LIMIT_95(d).text,
+  ALERT_EXCEPTION: (): string => MSG_PAYLOAD.ALERT_EXCEPTION().text,
+  SYSTEM_ERROR: (): string => MSG_PAYLOAD.SYSTEM_ERROR().text,
+  ALERT_OCR_FAIL_RATE: (d: MsgData): string => MSG_PAYLOAD.ALERT_OCR_FAIL_RATE(d).text,
 } as const

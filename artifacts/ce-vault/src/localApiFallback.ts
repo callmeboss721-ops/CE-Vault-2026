@@ -1,11 +1,18 @@
 // Transparent client-side API & real Telegram Bot engine for static hosts (e.g., GitHub Pages).
 // Supports connecting to a custom Backend API URL OR running standalone in-browser with real api.telegram.org calls.
 import {
+  findBankMeta,
   parseSmartPinText,
   formatSmartPinCard,
   formatCeTransactionCard,
   formatThaiSlipDateTime,
 } from './utils/smartPin';
+import {
+  formatPinCard,
+  formatTxCard,
+  CE_TEMPLATES,
+  type TelegramCardPayload,
+} from './ce-vault-messages';
 import { DEFAULT_BOT_FLEET, StoredBotRecord } from './constants/botFleetSeed';
 
 const STORAGE_KEY = 'ce_vault_state_v1';
@@ -536,7 +543,34 @@ async function browserDetectChats(token: string) {
   }
 }
 
-async function browserSendTelegram(text: string, event = 'notification', overrideToken?: string, overrideChatId?: string) {
+const ANIM_CACHE_KEY = 'ce_vault_tg_anim_cache_v1';
+const browserAnimFileIdCache = new Map<string, string>();
+try {
+  const rawCache = localStorage.getItem(ANIM_CACHE_KEY);
+  if (rawCache) {
+    for (const [k, v] of Object.entries(JSON.parse(rawCache) as Record<string, string>)) {
+      if (v) browserAnimFileIdCache.set(k, v);
+    }
+  }
+} catch {
+  /* ignore */
+}
+
+function saveBrowserAnimCache() {
+  try {
+    localStorage.setItem(ANIM_CACHE_KEY, JSON.stringify(Object.fromEntries(browserAnimFileIdCache)));
+  } catch {
+    /* ignore */
+  }
+}
+
+async function browserSendTelegram(
+  text: string,
+  event = 'notification',
+  overrideToken?: string,
+  overrideChatId?: string,
+  parseMode: 'HTML' | '' = 'HTML'
+) {
   const token = String(overrideToken || settings.botToken || '').trim();
   const chatId = String(overrideChatId || settings.chatId || '').trim();
   if (!token || !chatId) {
@@ -544,12 +578,22 @@ async function browserSendTelegram(text: string, event = 'notification', overrid
   }
   const t0 = Date.now();
   try {
-    const r = await origFetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const reqBody: Record<string, unknown> = { chat_id: chatId, text };
+    if (parseMode) reqBody.parse_mode = parseMode;
+    let r = await origFetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text }),
+      body: JSON.stringify(reqBody),
     });
-    const j = await r.json().catch(() => ({}));
+    let j = await r.json().catch(() => ({}));
+    if (!r.ok && parseMode && /can't parse entities/i.test(String(j?.description || ''))) {
+      r = await origFetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text: text.replace(/<[^>]+>/g, '') }),
+      });
+      j = await r.json().catch(() => ({}));
+    }
     const latencyMs = Date.now() - t0;
     const entry: DeliveryEntry = {
       id: `TG-${Date.now().toString(36).toUpperCase()}`,
@@ -591,6 +635,115 @@ async function browserSendTelegram(text: string, event = 'notification', overrid
     settings.deliveryLog = [entry, ...(settings.deliveryLog || [])].slice(0, 15);
     saveSettings(settings);
     return { ok: false, latencyMs, description: detail, entry };
+  }
+}
+
+async function browserSendTelegramPayload(
+  payload: TelegramCardPayload | string,
+  event = 'notification',
+  overrideToken?: string,
+  overrideChatId?: string
+) {
+  const card: TelegramCardPayload =
+    typeof payload === 'string' ? { text: payload, parse_mode: 'HTML' } : payload;
+  if (!card.media) {
+    return browserSendTelegram(card.text, event, overrideToken, overrideChatId, card.parse_mode || 'HTML');
+  }
+
+  const token = String(overrideToken || settings.botToken || '').trim();
+  const chatId = String(overrideChatId || settings.chatId || '').trim();
+  if (!token || !chatId) {
+    return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID (Missing Bot Token or Chat ID)' };
+  }
+
+  const fileName = card.media.replace(/^media\//i, '');
+  const cacheKey = `${token.slice(-8)}:${fileName}`;
+  const cachedFileId = browserAnimFileIdCache.get(cacheKey);
+  const t0 = Date.now();
+
+  const uploadMediaBlob = async () => {
+    const baseUrl = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
+    const mediaUrl = `${baseUrl.replace(/\/$/, '')}/media/${fileName}`;
+    const mediaRes = await origFetch(mediaUrl);
+    if (!mediaRes.ok) throw new Error(`media_not_found:${fileName}`);
+    const blob = await mediaRes.blob();
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    form.append('caption', card.text.slice(0, 1024));
+    form.append('parse_mode', card.parse_mode || 'HTML');
+    form.append('width', '960');
+    form.append('height', '540');
+    form.append('animation', new Blob([blob], { type: 'video/mp4' }), fileName);
+    return origFetch(`https://api.telegram.org/bot${token}/sendAnimation`, {
+      method: 'POST',
+      body: form,
+    });
+  };
+
+  try {
+    let r: Response;
+    let usedCache = false;
+    if (cachedFileId) {
+      r = await origFetch(`https://api.telegram.org/bot${token}/sendAnimation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          animation: cachedFileId,
+          caption: card.text.slice(0, 1024),
+          parse_mode: card.parse_mode || 'HTML',
+          width: 960,
+          height: 540,
+        }),
+      });
+      usedCache = true;
+    } else {
+      r = await uploadMediaBlob();
+    }
+
+    let j = await r.json().catch(() => ({}));
+    if ((!r.ok || !j.ok) && usedCache) {
+      browserAnimFileIdCache.delete(cacheKey);
+      saveBrowserAnimCache();
+      usedCache = false;
+      r = await uploadMediaBlob();
+      j = await r.json().catch(() => ({}));
+    }
+
+    if (!r.ok || !j.ok) {
+      return browserSendTelegram(card.text, event, overrideToken, overrideChatId, card.parse_mode || 'HTML');
+    }
+
+    const returnedFileId = j.result?.animation?.file_id || j.result?.document?.file_id;
+    if (returnedFileId) {
+      browserAnimFileIdCache.set(cacheKey, returnedFileId);
+      saveBrowserAnimCache();
+    }
+    const latencyMs = Date.now() - t0;
+    const entry: DeliveryEntry = {
+      id: `TG-${Date.now().toString(36).toUpperCase()}`,
+      timestamp: new Date().toISOString(),
+      event: `${event}:${fileName}`,
+      chatId,
+      ok: true,
+      messageId: j.result.message_id as number,
+      status: r.status,
+      latencyMs,
+      detail: `Animation #${j.result.message_id}${usedCache ? ' (cached)' : ''}`,
+    };
+    settings.deliveryLog = [entry, ...(settings.deliveryLog || [])].slice(0, 15);
+    saveSettings(settings);
+    return {
+      ok: true,
+      latencyMs,
+      messageId: j.result.message_id as number,
+      chatTitle: (j.result.chat?.title || j.result.chat?.first_name || chatId) as string,
+      animation: fileName,
+      cached: usedCache,
+      entry,
+    };
+  } catch {
+    return browserSendTelegram(card.text, event, overrideToken, overrideChatId, card.parse_mode || 'HTML');
   }
 }
 
@@ -814,12 +967,20 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
         ? body.botToken.trim()
         : undefined;
     const overrideChatId = typeof body.chatId === 'string' && body.chatId.trim() ? body.chatId.trim() : undefined;
-    const summary = computeSummary(state);
-    const text =
+    const payload: TelegramCardPayload =
       typeof body.text === 'string' && body.text.trim()
-        ? body.text.trim()
-        : `◈ CE VAULT · LIVE BOT TEST ✓\n(ทดสอบการเชื่อมต่อ Telegram สำเร็จ)\n━━━━━━━━━━━━━━\n🏠 รอบงาน (Cycle): ${state.cycle}\n📌 บัญชีหลัก (PIN): ${state.pinnedBank.code} · ${state.pinnedBank.account}\n💱 เรทโต๊ะ (Desk Rate): ${state.rate.toFixed(2)} THB/USDT\n📈 เรทตลาด (Market): ${(market.rate ?? state.marketRate).toFixed(2)} THB (${market.source || 'Auto'})\n📊 ยอดรับสะสม (Received): ฿${summary.receivedThb.toLocaleString()}\n⏱️ เวลา (Time): ${nowHHMM()} น.`;
-    const res = await browserSendTelegram(text, body.event || 'live-test', overrideToken, overrideChatId);
+        ? {
+            text: body.text.trim(),
+            parse_mode: 'HTML',
+            media: typeof body.media === 'string' && body.media.trim() ? (body.media.trim() as TelegramCardPayload['media']) : undefined,
+          }
+        : CE_TEMPLATES.LIVE_BOT_TEST({
+            cycle: state.cycle,
+            bankCode: state.pinnedBank.code || 'NO PIN',
+            account: state.pinnedBank.account || '-',
+            rate: state.rate,
+          });
+    const res = await browserSendTelegramPayload(payload, body.event || 'live-test', overrideToken, overrideChatId);
     return jsonRes(res.ok ? 200 : 400, { ...res, deliveryLog: settings.deliveryLog });
   }
 
@@ -1040,44 +1201,56 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
 
     const shouldNotify = status === 'MISMATCH' || dateMismatch ? settings.notifyEvents.onMismatch : settings.notifyEvents.onScan;
     if (tgEnabled && shouldNotify) {
-      const cardText = dateMismatch
-        ? formatCeTransactionCard({
-            statusLine: '🔴 วันที่สลิปไม่ตรง (Slip Date Mismatch)',
+      const limitExceeded = summary.usedThb + thb > state.limitThb;
+      const cardPayload = dateMismatch
+        ? CE_TEMPLATES.SLIP_DATE_MISMATCH({
             thb,
             rate: state.rate,
-            usdtExpected,
-            usdtSent: 0,
+            usdt: usdtExpected,
             bank,
             account,
-            slipTime: slipDate,
-            blocked: true,
-            alertLine: 'เวลาไม่ตรงกับปัจจุบัน',
+            slip_time: slipDate,
           })
         : status === 'MISMATCH'
-        ? formatCeTransactionCard({
-            statusLine: '🟠 บัญชีสลิปไม่ตรง PIN (Bank Mismatch)',
+        ? CE_TEMPLATES.BANK_MISMATCH({
             thb,
             rate: state.rate,
-            usdtExpected,
-            usdtSent: 0,
+            usdt: usdtExpected,
             bank,
             account,
-            slipTime: slipDate,
-            blocked: true,
-            alertLine: `บัญชีไม่ตรงกับ PIN วันนี้ (${state.pinnedBank.code})`,
+            pin_bank: state.pinnedBank.code,
+            pin_account: state.pinnedBank.account,
+            slip_time: slipDate,
           })
-        : formatCeTransactionCard({
-            statusLine: status === 'REVIEW' ? '🟡 รอตรวจสอบสลิปก่อนยืนยัน (REVIEW)' : '🟢 สลิปผ่านการตรวจ พร้อมยืนยันโอน (READY)',
+        : limitExceeded
+        ? CE_TEMPLATES.LIMIT_EXCEEDED({
+            thb,
+            used: summary.usedThb,
+            limit: state.limitThb,
+          })
+        : status === 'REVIEW'
+        ? CE_TEMPLATES.OCR_LOW_CONFIDENCE({
             thb,
             rate: state.rate,
-            usdtExpected,
-            usdtSent: 0,
+            usdt: usdtExpected,
             bank,
             account,
-            slipTime: slipDate,
-            blocked: status === 'REVIEW',
+            slip_time: slipDate,
+          })
+        : CE_TEMPLATES.OCR_READY({
+            thb,
+            rate: state.rate,
+            usdt: usdtExpected,
+            usdt_sent: 0,
+            usdt_outstanding: usdtExpected,
+            bank,
+            account,
+            slip_time: slipDate,
           });
-      void browserSendTelegram(cardText, dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan');
+      void browserSendTelegramPayload(
+        cardPayload,
+        dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan'
+      );
     }
 
     return jsonRes(201, { ok: true, tx: newTx, summary: computeSummary(state), transactions: state.transactions });
@@ -1130,9 +1303,48 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       tx.notes = body.toPending
         ? 'เข้าคิวรอโอน USDT (Queued · PENDING)'
         : 'ยืนยันสลิปแล้ว พร้อมโอน USDT (Confirmed · READY)';
+      if (tgEnabled && settings.notifyEvents.onScan) {
+        const confirmPayload = body.toPending
+          ? CE_TEMPLATES.TX_QUEUED({
+              id: tx.id,
+              thb: tx.thb,
+              rate: tx.rate,
+              usdt: tx.usdtExpected,
+              usdt_outstanding: Math.max(0, tx.usdtExpected - tx.usdtSent),
+              bank: tx.bank,
+              account: tx.account,
+              slip_time: tx.slipDate || formatThaiSlipDateTime(),
+            })
+          : CE_TEMPLATES.TX_READY({
+              id: tx.id,
+              thb: tx.thb,
+              rate: tx.rate,
+              usdt: tx.usdtExpected,
+              bank: tx.bank,
+              account: tx.account,
+              slip_time: tx.slipDate || formatThaiSlipDateTime(),
+            });
+        void browserSendTelegramPayload(confirmPayload, 'tx-confirm');
+      }
     } else if (action === 'queue') {
       tx.status = 'PENDING';
       tx.notes = 'เข้าคิวรอโอน USDT (Queued · PENDING)';
+      if (tgEnabled && settings.notifyEvents.onScan) {
+        void browserSendTelegramPayload(
+          CE_TEMPLATES.TX_QUEUED({
+            id: tx.id,
+            thb: tx.thb,
+            rate: tx.rate,
+            usdt: tx.usdtExpected,
+            usdt_sent: tx.usdtSent,
+            usdt_outstanding: Math.max(0, tx.usdtExpected - tx.usdtSent),
+            bank: tx.bank,
+            account: tx.account,
+            slip_time: tx.slipDate || formatThaiSlipDateTime(),
+          }),
+          'queued-wait'
+        );
+      }
     } else if (action === 'override') {
       const reason = String(body.reason || 'ยืนยันโดยเจ้าหน้าที่ (Approved by Operator)').trim();
       tx.status = 'READY';
@@ -1140,17 +1352,13 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       tx.overrideReason = reason;
       tx.notes = `⚡ อนุมัติพิเศษ (OVERRIDE): ${reason}`;
       if (tgEnabled && settings.notifyEvents.onMismatch) {
-        void browserSendTelegram(
-          formatCeTransactionCard({
-            statusLine: '⚡ อนุมัติพิเศษพร้อมโอน (OVERRIDE · READY)',
+        void browserSendTelegramPayload(
+          CE_TEMPLATES.OVERRIDE_SUCCESS({
             thb: tx.thb,
-            rate: tx.rate,
-            usdtExpected: tx.usdtExpected,
-            usdtSent: tx.usdtSent,
-            bank: tx.bank,
-            account: tx.account,
-            slipTime: tx.slipDate || formatThaiSlipDateTime(),
-            alertLine: reason,
+            usdt: tx.usdtExpected,
+            operator: body.operator || 'OPERATOR',
+            time: nowHHMM(),
+            reason,
           }),
           'override'
         );
@@ -1159,16 +1367,51 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       if (tx.bank.toUpperCase() === state.pinnedBank.code.toUpperCase()) {
         tx.status = 'READY';
         tx.notes = 'ตรวจสอบซ้ำผ่าน ✓ บัญชีตรงกับ PIN ปัจจุบันแล้ว (Recheck Passed)';
+        if (tgEnabled && settings.notifyEvents.onMismatch) {
+          void browserSendTelegramPayload(
+            CE_TEMPLATES.MISMATCH_CLEARED({ thb: tx.thb, usdt: tx.usdtExpected }),
+            'recheck-cleared'
+          );
+        }
       } else {
         tx.status = 'MISMATCH';
         tx.notes = `ตรวจสอบซ้ำแล้วยังไม่ตรง (Still Mismatched: ${tx.bank} ≠ ${state.pinnedBank.code})`;
+        if (tgEnabled && settings.notifyEvents.onMismatch) {
+          void browserSendTelegramPayload(
+            CE_TEMPLATES.MISMATCH_STILL({
+              bank: tx.bank,
+              account: tx.account,
+              pin_bank: state.pinnedBank.code,
+              pin_account: state.pinnedBank.account,
+            }),
+            'recheck-still'
+          );
+        }
       }
     } else if (action === 'reject') {
       tx.status = 'REJECTED';
       tx.notes = body.reason ? `ปฏิเสธ (Rejected): ${body.reason}` : 'ปฏิเสธรายการโดยเจ้าหน้าที่ (Rejected by Operator)';
+      if (tgEnabled && settings.notifyEvents.onMismatch) {
+        void browserSendTelegramPayload(
+          CE_TEMPLATES.TX_REJECTED({ id: tx.id, thb: tx.thb, reason: body.reason || 'ไม่ผ่านการตรวจสอบ' }),
+          'tx-rejected'
+        );
+      }
     } else if (action === 'reverse') {
       tx.status = 'REVERSED';
       tx.notes = body.reason ? `ย้อนกลับรายการ (Reversed): ${body.reason}` : 'ยกเลิกย้อนกลับโดยผู้ดูแล (Reversed by Admin)';
+      if (tgEnabled && settings.notifyEvents.onSettle) {
+        void browserSendTelegramPayload(
+          CE_TEMPLATES.TX_REVERSED({
+            id: tx.id,
+            thb: tx.thb,
+            usdt: tx.usdtSent || tx.usdtExpected,
+            operator: body.operator || 'ADMIN',
+            reason: body.reason || 'ปรับปรุงรายการ',
+          }),
+          'tx-reversed'
+        );
+      }
     } else if (action === 'settle' || action === 'recover-short') {
       const remaining = Number((tx.usdtExpected - tx.usdtSent).toFixed(2));
       const amountUsdt = Number(body.usdt ?? remaining);
@@ -1206,18 +1449,43 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
             : `ส่งขาด (Shortfall) ▼ ${diff.toFixed(2)} USDT — รอส่งเพิ่ม (Pending Top-up)`;
       }
       if (tgEnabled && settings.notifyEvents.onSettle) {
-        void browserSendTelegram(
-          formatCeTransactionCard({
-            statusLine: tx.status === 'SETTLED' ? '🟢 โอนเหรียญครบแล้ว (SETTLED)' : '🔴 ส่งเหรียญไม่ครบ (SHORT)',
-            thb: tx.thb,
-            rate: tx.rate,
-            usdtExpected: tx.usdtExpected,
-            usdtSent: tx.usdtSent,
-            bank: tx.bank,
-            account: tx.account,
-            slipTime: tx.slipDate || formatThaiSlipDateTime(),
-            alertLine: tx.status === 'SHORT' ? `ยอดส่งขาด ${diff.toFixed(2)} USDT · รอส่งเพิ่ม` : '',
-          }),
+        const settlePayload =
+          action === 'recover-short'
+            ? tx.status === 'SETTLED'
+              ? CE_TEMPLATES.TX_SHORT_RESOLVED({
+                  id: tx.id,
+                  usdt_sent: tx.usdtSent,
+                  usdt_expected: tx.usdtExpected,
+                })
+              : CE_TEMPLATES.TX_SHORT_RECOVERY({
+                  id: tx.id,
+                  usdt_expected: tx.usdtExpected,
+                  usdt_sent: tx.usdtSent,
+                  usdt_short: diff,
+                })
+            : tx.status === 'SETTLED'
+            ? CE_TEMPLATES.TX_SETTLED({
+                id: tx.id,
+                thb: tx.thb,
+                rate: tx.rate,
+                usdt: tx.usdtSent,
+                bank: tx.bank,
+                account: tx.account,
+                slip_time: tx.slipDate || formatThaiSlipDateTime(),
+              })
+            : CE_TEMPLATES.TX_SHORT({
+                id: tx.id,
+                thb: tx.thb,
+                rate: tx.rate,
+                usdt_expected: tx.usdtExpected,
+                usdt_sent: tx.usdtSent,
+                usdt_short: diff,
+                bank: tx.bank,
+                account: tx.account,
+                slip_time: tx.slipDate || formatThaiSlipDateTime(),
+              });
+        void browserSendTelegramPayload(
+          settlePayload,
           tx.status === 'SETTLED' ? 'settled' : 'short-settle'
         );
       }
@@ -1257,10 +1525,18 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     }
     saveState(state);
 
-    let telegram: Awaited<ReturnType<typeof browserSendTelegram>> | null = null;
+    let telegram: Awaited<ReturnType<typeof browserSendTelegramPayload>> | null = null;
     let pinned = false;
     if (body.sendToTelegram !== false && tgEnabled) {
-      telegram = await browserSendTelegram(parsed.formattedMessage, 'smart-pin', undefined, body.chatId || undefined);
+      const pinPayload = formatPinCard({
+        code: parsed.code,
+        thaiBank: parsed.thaiBank,
+        account: parsed.account,
+        holder: parsed.holder,
+        limitThb: parsed.limitThb,
+        rate: state.rate,
+      });
+      telegram = await browserSendTelegramPayload(pinPayload, 'smart-pin', undefined, body.chatId || undefined);
       if (telegram.ok && 'messageId' in telegram && telegram.messageId && body.pinInTelegram !== false) {
         try {
           const pinRes = await origFetch(`https://api.telegram.org/bot${settings.botToken}/pinChatMessage`, {
@@ -1302,16 +1578,19 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     }
     saveState(state);
 
-    let telegram: Awaited<ReturnType<typeof browserSendTelegram>> | null = null;
+    let telegram: Awaited<ReturnType<typeof browserSendTelegramPayload>> | null = null;
     let pinned = false;
     if (body.sendToTelegram && tgEnabled) {
-      const formatted = formatSmartPinCard({
+      const meta = findBankMeta(state.pinnedBank.code);
+      const pinPayload = formatPinCard({
         code: state.pinnedBank.code,
+        thaiBank: meta?.thai,
         account: state.pinnedBank.account,
         holder: state.pinnedBank.holder,
         limitThb: state.limitThb,
+        rate: state.rate,
       });
-      telegram = await browserSendTelegram(formatted, 'smart-pin');
+      telegram = await browserSendTelegramPayload(pinPayload, 'smart-pin');
       if (telegram.ok && 'messageId' in telegram && telegram.messageId && body.pinInTelegram !== false) {
         try {
           const pinRes = await origFetch(`https://api.telegram.org/bot${settings.botToken}/pinChatMessage`, {
@@ -1369,8 +1648,12 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     saveState(state);
 
     if (tgEnabled && settings.notifyEvents.onNewCycle) {
-      void browserSendTelegram(
-        `◈ CE · NEW CYCLE ⚡ (เปลี่ยนรอบงาน)\n━━━━━━━━━━━━━━\n✅ ปิดรอบ ${oldCycle} → เปิดรอบ ${newCycle}\n📥 ยอดรับรวม (Received): ฿${summary.receivedThb.toLocaleString()} THB\n📤 โอนแล้ว (USDT Sent): ${summary.sentUsdt} USDT\n✨ กำไร (Profit): ฿${summary.profitThb.toLocaleString()} THB`,
+      void browserSendTelegramPayload(
+        CE_TEMPLATES.NEW_CYCLE_OPENED({
+          cycle_new: newCycle,
+          cycle_current: oldCycle,
+          limit: state.limitThb,
+        }),
         'new-cycle'
       );
     }

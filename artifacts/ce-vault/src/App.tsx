@@ -11,7 +11,7 @@ import {
   POPULAR_BANK_CODES,
   ALL_BANK_CODES,
 } from './components/ui';
-import { MSG } from './constants/messages';
+import { MSG, MSG_PAYLOAD, type TelegramCardPayload, type VaultMediaKey } from './constants/messages';
 import { parseSmartPinText, formatThaiSlipDateTime } from './utils/smartPin';
 import { BotRecord, FleetSummary } from './constants/botFleetSeed';
 
@@ -927,7 +927,7 @@ export default function App() {
     }
   }
 
-  async function handleSendTelegramLive(customText?: string, eventLabel = 'live-test') {
+  async function handleSendTelegramLive(customText?: string, eventLabel = 'live-test', media?: VaultMediaKey) {
     setLoadingAction(`tg-send:${eventLabel}`);
     try {
       const res = await fetch('/api/telegram/test', {
@@ -937,6 +937,7 @@ export default function App() {
           botToken: botTokenInput || undefined,
           chatId: chatIdInput || undefined,
           text: customText ?? (customTestMsg.trim() || undefined),
+          media,
           event: eventLabel,
         }),
       });
@@ -1017,11 +1018,11 @@ export default function App() {
     }
   }
 
-  function renderBotMessageForTx(tx: Transaction): string {
-    if (!summary) return '';
+  function renderBotPayloadForTx(tx: Transaction): TelegramCardPayload {
+    if (!summary) return MSG_PAYLOAD.OCR_LOADING();
     const slipStamp = tx.slipDate || formatThaiSlipDateTime();
     if (tx.dateMismatch) {
-      return MSG.SLIP_DATE_MISMATCH({
+      return MSG_PAYLOAD.SLIP_DATE_MISMATCH({
         thb: fmtThb(tx.thb),
         rate: tx.rate.toFixed(2),
         bank: tx.bank,
@@ -1030,7 +1031,7 @@ export default function App() {
       });
     }
     if (tx.status === 'READY') {
-      return MSG.OCR_READY({
+      return MSG_PAYLOAD.OCR_READY({
         thb: fmtThb(tx.thb),
         usdt: fmtUsdt(tx.usdtExpected),
         usdt_expected: fmtUsdt(tx.usdtExpected),
@@ -1045,7 +1046,7 @@ export default function App() {
       });
     }
     if (tx.status === 'PENDING') {
-      return MSG.TX_QUEUED({
+      return MSG_PAYLOAD.TX_QUEUED({
         id: tx.id,
         thb: fmtThb(tx.thb),
         usdt: fmtUsdt(tx.usdtExpected),
@@ -1058,7 +1059,7 @@ export default function App() {
       });
     }
     if (tx.status === 'SETTLED') {
-      return MSG.TX_SETTLED({
+      return MSG_PAYLOAD.TX_SETTLED({
         id: tx.id,
         thb: fmtThb(tx.thb),
         usdt: fmtUsdt(tx.usdtSent),
@@ -1070,7 +1071,7 @@ export default function App() {
       });
     }
     if (tx.status === 'SHORT') {
-      return MSG.TX_SHORT({
+      return MSG_PAYLOAD.TX_SHORT({
         id: tx.id,
         thb: fmtThb(tx.thb),
         rate: tx.rate.toFixed(2),
@@ -1083,18 +1084,18 @@ export default function App() {
       });
     }
     if (tx.status === 'MISMATCH') {
-      return MSG.BANK_MISMATCH({
+      return MSG_PAYLOAD.BANK_MISMATCH({
         thb: fmtThb(tx.thb),
         rate: tx.rate.toFixed(2),
         bank: tx.bank,
         account: tx.account,
+        pin_bank: summary.pinnedBank.code,
+        pin_account: summary.pinnedBank.account,
         slip_time: slipStamp,
-      })
-        .replace('[PIN_BANK]', summary.pinnedBank.code)
-        .replace('[PIN_ACCOUNT]', summary.pinnedBank.account);
+      });
     }
     if (tx.status === 'REVIEW') {
-      return MSG.OCR_LOW_CONFIDENCE({
+      return MSG_PAYLOAD.OCR_LOW_CONFIDENCE({
         thb: fmtThb(tx.thb),
         bank: tx.bank,
         account: tx.account,
@@ -1105,12 +1106,17 @@ export default function App() {
       });
     }
     if (tx.status === 'REJECTED') {
-      return MSG.TX_REJECTED({ id: tx.id, thb: fmtThb(tx.thb), reason: tx.notes || 'ปฏิเสธรายการ' });
+      return MSG_PAYLOAD.TX_REJECTED({ id: tx.id, thb: fmtThb(tx.thb), reason: tx.notes || 'ปฏิเสธรายการ' });
     }
     if (tx.status === 'REVERSED') {
-      return MSG.TX_REVERSED({ id: tx.id, thb: fmtThb(tx.thb), usdt: fmtUsdt(tx.usdtSent), operator: 'ADMIN', reason: tx.notes || 'ยกเลิก' });
+      return MSG_PAYLOAD.TX_REVERSED({ id: tx.id, thb: fmtThb(tx.thb), usdt: fmtUsdt(tx.usdtSent), operator: 'ADMIN', reason: tx.notes || 'ยกเลิก' });
     }
-    return MSG.OCR_LOADING();
+    return MSG_PAYLOAD.OCR_LOADING();
+  }
+
+  function renderBotMessageForTx(tx: Transaction): string {
+    if (!summary) return '';
+    return renderBotPayloadForTx(tx).text;
   }
 
   const smartPinPreview = parseSmartPinText(smartPinInput, Number(limitInput) || summary?.limitThb || 500000);
@@ -1128,63 +1134,67 @@ export default function App() {
     return true;
   });
 
-  const currentScanCard =
-    scanResultMsg ||
-    MSG.OCR_READY({
-      thb: fmtThb(Number(scanThb || 10000)),
-      usdt: fmtUsdt(Number(scanThb || 10000) / (summary?.rate || 34.23)),
-      bank: scanBank,
-      account: scanAccount,
-      name: scanSender,
-      rate: (summary?.rate || 34.23).toFixed(2),
-      confidence: Number(scanConfidence || 98.7),
-      slip_time: scanSlipDate,
-    });
+  const defaultScanPayload = MSG_PAYLOAD.OCR_READY({
+    thb: fmtThb(Number(scanThb || 10000)),
+    usdt: fmtUsdt(Number(scanThb || 10000) / (summary?.rate || 34.23)),
+    bank: scanBank,
+    account: scanAccount,
+    name: scanSender,
+    rate: (summary?.rate || 34.23).toFixed(2),
+    confidence: Number(scanConfidence || 98.7),
+    slip_time: scanSlipDate,
+  });
+  const currentScanCard = scanResultMsg || defaultScanPayload.text;
 
-  const messageTemplatesList = [
+  const messageTemplatesList: Array<{ key: string; group: string; title: string; text: string; media?: VaultMediaKey }> = [
     {
       key: 'PIN-01',
       group: 'PIN & Verify',
       title: 'ปักหมุดบัญชีรับเงิน (Smart PIN Card)',
-      text: MSG.SMART_PIN_CARD({ bank: 'KBANK', account: '1230004444', name: 'ธิติ ทองมี', limit: '50,000' }),
+      ...MSG_PAYLOAD.SMART_PIN_CARD({ bank: 'KBANK', account: '1230004444', name: 'ธิติ ทองมี', limit: '50,000' }),
     },
     {
       key: 'SLIP-01',
       group: 'PIN & Verify',
       title: 'วันที่สลิปไม่ตรงกับปัจจุบัน (Date Mismatch)',
-      text: MSG.SLIP_DATE_MISMATCH({ thb: '5,000.00', rate: '44.00', bank: 'KTB', account: '••••1670', slip_time: '13/12/2569 19:39' }),
+      ...MSG_PAYLOAD.SLIP_DATE_MISMATCH({ thb: '5,000.00', rate: '44.00', bank: 'KTB', account: '••••1670', slip_time: '13/12/2569 19:39' }),
     },
     {
       key: 'SLIP-02',
       group: 'PIN & Verify',
       title: 'สลิปปกติพร้อมโอน (OCR Ready)',
-      text: MSG.OCR_READY({ thb: '10,000.00', usdt: '292.14', bank: 'KBANK', account: '1230004444', name: 'นาย สมชาย ใจดี', rate: '34.23', confidence: 98.7 }),
+      ...MSG_PAYLOAD.OCR_READY({ thb: '10,000.00', usdt: '292.14', bank: 'KBANK', account: '1230004444', name: 'นาย สมชาย ใจดี', rate: '34.23', confidence: 98.7 }),
     },
     {
       key: 'SLIP-03',
       group: 'PIN & Verify',
       title: 'บัญชีในสลิปไม่ตรง PIN (Bank Mismatch)',
-      text: MSG.BANK_MISMATCH({ thb: '15,000.00', rate: '34.23', bank: 'KTB', account: '••••7413' })
-        .replace('[PIN_BANK]', summary?.pinnedBank.code || 'KBANK')
-        .replace('[PIN_ACCOUNT]', summary?.pinnedBank.account || '1230004444'),
+      ...MSG_PAYLOAD.BANK_MISMATCH({
+        thb: '15,000.00',
+        rate: '34.23',
+        bank: 'KTB',
+        account: '••••7413',
+        pin_bank: summary?.pinnedBank.code || 'KBANK',
+        pin_account: summary?.pinnedBank.account || '1230004444',
+      }),
     },
     {
       key: 'TX-01',
       group: 'Settlement',
       title: 'โอนเหรียญครบสมบูรณ์ (Settled)',
-      text: MSG.TX_SETTLED({ id: '#CE-2026-A041', thb: '10,000.00', usdt: '292.14', bank: 'KBANK', account: '1230004444', rate: '34.23' }),
+      ...MSG_PAYLOAD.TX_SETTLED({ id: '#CE-2026-A041', thb: '10,000.00', usdt: '292.14', bank: 'KBANK', account: '1230004444', rate: '34.23' }),
     },
     {
       key: 'TX-02',
       group: 'Settlement',
       title: 'ยอดโอนเหรียญขาด (Short)',
-      text: MSG.TX_SHORT({ id: '#CE-2026-A043', thb: '10,000.00', rate: '34.23', bank: 'KBANK', account: '1230004444', usdt_expected: '292.14', usdt_sent: '289.58', usdt_short: '2.56' }),
+      ...MSG_PAYLOAD.TX_SHORT({ id: '#CE-2026-A043', thb: '10,000.00', rate: '34.23', bank: 'KBANK', account: '1230004444', usdt_expected: '292.14', usdt_sent: '289.58', usdt_short: '2.56' }),
     },
     {
       key: 'CYC-01',
       group: 'Cycle & Alerts',
       title: 'สรุปรอบงานปัจจุบัน (Cycle Summary)',
-      text: MSG.CYCLE_SUMMARY({
+      ...MSG_PAYLOAD.CYCLE_SUMMARY({
         cycle_current: summary?.cycle || 'CE44',
         limit: fmtInt(summary?.limitThb || 500000),
         used: fmtInt(summary?.usedThb || 327450),
@@ -1201,7 +1211,7 @@ export default function App() {
       key: 'ALT-01',
       group: 'Cycle & Alerts',
       title: 'แจ้งเตือนวงเงินแตะ 80% (Limit Alert)',
-      text: MSG.ALERT_LIMIT_80({ cycle_current: summary?.cycle || 'CE44', used: '405,000', limit: '500,000', remaining: '95,000', percent: 81 }),
+      ...MSG_PAYLOAD.ALERT_LIMIT_80({ cycle_current: summary?.cycle || 'CE44', used: '405,000', limit: '500,000', remaining: '95,000', percent: 81 }),
     },
   ];
 
@@ -1969,7 +1979,10 @@ export default function App() {
                             variant="outline"
                             size="sm"
                             loading={loadingAction === `tg-send:tx:${selectedTx.id}`}
-                            onClick={() => handleSendTelegramLive(renderBotMessageForTx(selectedTx), `tx:${selectedTx.id}`)}
+                            onClick={() => {
+                              const p = renderBotPayloadForTx(selectedTx);
+                              handleSendTelegramLive(p.text, `tx:${selectedTx.id}`, p.media);
+                            }}
                           >
                             📨 ส่งเข้า Telegram
                           </CeButton>
@@ -2391,7 +2404,7 @@ export default function App() {
                   variant="primary"
                   size="sm"
                   loading={loadingAction === 'tg-send:scan-card'}
-                  onClick={() => handleSendTelegramLive(currentScanCard, 'scan-card')}
+                  onClick={() => handleSendTelegramLive(currentScanCard, 'scan-card', defaultScanPayload.media)}
                 >
                   📨 ส่งเข้า Telegram
                 </CeButton>
@@ -2877,7 +2890,7 @@ export default function App() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                           <strong style={{ fontSize: '13px' }}>{m.title}</strong>
                           <div style={{ display: 'flex', gap: '6px' }}>
-                            <CeButton variant="outline" size="sm" onClick={() => handleSendTelegramLive(m.text, m.key)}>📨 TG</CeButton>
+                            <CeButton variant="outline" size="sm" onClick={() => handleSendTelegramLive(m.text, m.key, m.media)}>📨 TG</CeButton>
                             <CeButton variant="ghost" size="sm" onClick={() => copyText(m.text)}>Copy</CeButton>
                           </div>
                         </div>

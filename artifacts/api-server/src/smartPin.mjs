@@ -1,4 +1,5 @@
 // Smart PIN Auto-Parser & CE Standard Message Formatter
+import { formatPinCard, formatTxCard } from './ce-vault-messages.mjs';
 
 export const THAI_BANKS = [
   { code: 'KBANK', lower: 'kbank', thai: 'กสิกร', fullThai: 'กสิกรไทย', aliases: ['กสิกรไทย', 'กสิกร', 'กสก', 'kbank', 'k-bank', 'kasikorn'] },
@@ -156,19 +157,18 @@ export function parseSmartPinText(rawInput, fallbackLimit = 500000) {
   };
 }
 
-export function formatSmartPinCard({ thaiBank, lowerCode, code, account, holder, limitThb }) {
+export function formatSmartPinCard({ thaiBank, lowerCode, code, account, holder, limitThb, rate }) {
   const meta = findBankMeta(lowerCode || code || thaiBank);
   const bThai = thaiBank || meta?.thai || code || 'ธนาคาร';
   const bCode = (meta?.code || code || lowerCode || 'BANK').toUpperCase();
-  const limitFmt = Number(limitThb || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
-  return [
-    '◈ CE VAULT · RECEIVING ACCOUNT',
-    '──────────────────',
-    `🏦 ธนาคาร : ${bThai} (${bCode})`,
-    `🔢 เลขบัญชี : ${account}`,
-    `👤 ชื่อบัญชี : ${holder}`,
-    `📊 วงเงินรับ : ฿${limitFmt}`,
-  ].join('\n');
+  return formatPinCard({
+    code: bCode,
+    thaiBank: bThai,
+    account,
+    holder,
+    limitThb,
+    rate,
+  }).text;
 }
 
 export function maskAccountLast4(account) {
@@ -193,6 +193,7 @@ export function formatThaiSlipDateTime(date = new Date()) {
 }
 
 export function formatCeTransactionCard({
+  id,
   statusLine,
   thb,
   rate,
@@ -203,32 +204,21 @@ export function formatCeTransactionCard({
   slipTime,
   blocked = false,
   alertLine = '',
+  media,
 }) {
-  const thbNum = Number(thb || 0);
-  const rateNum = Number(rate || 1);
-  const estUsdt = rateNum > 0 ? thbNum / rateNum : Number(usdtExpected || 0);
-  const dueVal = Number(usdtExpected || Number(estUsdt.toFixed(2)));
-  const clearedVal = Number(usdtSent || 0);
-  const outstandingVal = Math.max(0, Number((dueVal - clearedVal).toFixed(2)));
-
-  const fmt2 = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-  const lines = [
-    '◈ CE VAULT · TRANSACTION',
+  return formatTxCard({
+    id,
     statusLine,
-    '──────────────────',
-    `💵 ยอดรับ (IN)   ฿${fmt2(thbNum)}`,
-    `📈 เรท (Rate)   ${fmt2(rateNum)} THB/USDT`,
-    `💎 ยอดโอน (OUT)  ${blocked ? `${fmt2(dueVal)} USDT (พักโอน)` : `${fmt2(dueVal)} USDT`}`,
-    `✅ ส่งแล้ว · ค้างส่ง   ${blocked ? '—' : `${fmt2(clearedVal)} · ${fmt2(outstandingVal)} USDT`}`,
-    '──────────────────',
-    `🏦 ${String(bank || 'BANK').toUpperCase()} · ${maskAccountLast4(account)}`,
-    `🗓 ${slipTime || formatThaiSlipDateTime()}`,
-  ];
-
-  if (alertLine) {
-    lines.push('', `⚠️ ${alertLine}`);
-  }
-
-  return lines.join('\n');
+    thb,
+    rate,
+    usdtExpected,
+    usdtSent,
+    bank,
+    account: account || maskAccountLast4(account),
+    slipTime: slipTime || formatThaiSlipDateTime(),
+    blocked,
+    alertLine,
+    media,
+  }).text;
 }
+

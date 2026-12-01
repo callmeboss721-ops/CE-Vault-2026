@@ -62,6 +62,8 @@ function parseShorthandNumber(raw: string): number {
   return val;
 }
 
+import { formatPinCard, formatTxCard, type VaultMediaKey } from '../ce-vault-messages';
+
 export function formatSmartPinCard(input: {
   thaiBank?: string;
   lowerCode?: string;
@@ -69,19 +71,19 @@ export function formatSmartPinCard(input: {
   account: string;
   holder: string;
   limitThb: number;
+  rate?: number;
 }): string {
   const meta = findBankMeta(input.lowerCode || input.code || input.thaiBank);
   const bThai = input.thaiBank || meta?.thai || input.code || 'ธนาคาร';
   const bCode = (meta?.code || input.code || input.lowerCode || 'BANK').toUpperCase();
-  const limitFmt = Number(input.limitThb || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
-  return [
-    '◈ CE VAULT · RECEIVING ACCOUNT',
-    '──────────────────',
-    `🏦 ธนาคาร : ${bThai} (${bCode})`,
-    `🔢 เลขบัญชี : ${input.account}`,
-    `👤 ชื่อบัญชี : ${input.holder}`,
-    `📊 วงเงินรับ : ฿${limitFmt}`,
-  ].join('\n');
+  return formatPinCard({
+    code: bCode,
+    thaiBank: bThai,
+    account: input.account,
+    holder: input.holder,
+    limitThb: input.limitThb,
+    rate: input.rate,
+  }).text;
 }
 
 export function parseSmartPinText(rawInput: string, fallbackLimit = 500000): ParsedSmartPin | null {
@@ -212,6 +214,7 @@ export function formatThaiSlipDateTime(date: Date = new Date()): string {
 }
 
 export function formatCeTransactionCard(params: {
+  id?: string;
   statusLine: string;
   thb: number;
   rate: number;
@@ -222,32 +225,21 @@ export function formatCeTransactionCard(params: {
   slipTime?: string;
   blocked?: boolean;
   alertLine?: string;
+  media?: VaultMediaKey;
 }): string {
-  const thbNum = Number(params.thb || 0);
-  const rateNum = Number(params.rate || 1);
-  const estUsdt = rateNum > 0 ? thbNum / rateNum : Number(params.usdtExpected || 0);
-  const dueVal = Number(params.usdtExpected ?? Number(estUsdt.toFixed(2)));
-  const clearedVal = Number(params.usdtSent || 0);
-  const outstandingVal = Math.max(0, Number((dueVal - clearedVal).toFixed(2)));
-
-  const fmt2 = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-  const lines = [
-    '◈ CE VAULT · TRANSACTION',
-    params.statusLine,
-    '──────────────────',
-    `💵 ยอดรับ (IN)   ฿${fmt2(thbNum)}`,
-    `📈 เรท (Rate)   ${fmt2(rateNum)} THB/USDT`,
-    `💎 ยอดโอน (OUT)  ${params.blocked ? `${fmt2(dueVal)} USDT (พักโอน)` : `${fmt2(dueVal)} USDT`}`,
-    `✅ ส่งแล้ว · ค้างส่ง   ${params.blocked ? '—' : `${fmt2(clearedVal)} · ${fmt2(outstandingVal)} USDT`}`,
-    '──────────────────',
-    `🏦 ${String(params.bank || 'BANK').toUpperCase()} · ${maskAccountLast4(params.account)}`,
-    `🗓 ${params.slipTime || formatThaiSlipDateTime()}`,
-  ];
-
-  if (params.alertLine) {
-    lines.push('', `⚠️ ${params.alertLine}`);
-  }
-
-  return lines.join('\n');
+  return formatTxCard({
+    id: params.id,
+    statusLine: params.statusLine,
+    thb: params.thb,
+    rate: params.rate,
+    usdtExpected: params.usdtExpected,
+    usdtSent: params.usdtSent ?? 0,
+    bank: params.bank,
+    account: params.account || maskAccountLast4(params.account),
+    slipTime: params.slipTime || formatThaiSlipDateTime(),
+    blocked: params.blocked,
+    alertLine: params.alertLine,
+    media: params.media,
+  }).text;
 }
+
