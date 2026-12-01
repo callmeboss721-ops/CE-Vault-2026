@@ -1530,6 +1530,10 @@ const server = http.createServer(async (req, res) => {
             await answerCallbackQuery(CFG, cb.id, `❌ ไม่พบรายการ ${txId}`, true);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-missing' });
           }
+          if (!['MISMATCH', 'REVIEW', 'OCR'].includes(tx.status)) {
+            await answerCallbackQuery(CFG, cb.id, `ℹ️ ${tx.id} อยู่สถานะ ${tx.status} แล้ว — ตรวจซ้ำไม่ได้`, true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-stale', status: tx.status });
+          }
           const activePin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
           const pinCode = String(activePin?.code || '').toUpperCase();
           const pinAcct = String(activePin?.account || '');
@@ -1999,7 +2003,10 @@ const server = http.createServer(async (req, res) => {
             const bankMatch = !pinAcct || parsed.bank.toUpperCase() === pinCode;
             const confOk = parsed.confidence >= 90;
             const roomLimit = Number(room.limitThb || state.limitThb || 500000);
-            const currentSummary = computeSummary(state);
+            const roomUsedThb = state.transactions
+              .filter((t) => ['READY', 'PENDING', 'SETTLED', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === String(chatId) : String(chatId) === String(CFG.integrations.telegram.chatId)))
+              .reduce((sum, t) => sum + Number(t.thb || 0), 0);
+            const currentSummary = { ...computeSummary(state), usedThb: roomUsedThb };
             const limitExceeded = currentSummary.usedThb + parsed.thb > roomLimit;
 
             let status = 'READY';
@@ -2091,7 +2098,7 @@ const server = http.createServer(async (req, res) => {
               : limitExceeded
               ? CE_TEMPLATES.LIMIT_EXCEEDED({
                   thb: parsed.thb,
-                  used: currentSummary.usedThb + parsed.thb,
+                  used: currentSummary.usedThb,
                   limit: roomLimit,
                 })
               : !pinAcct || !confOk
