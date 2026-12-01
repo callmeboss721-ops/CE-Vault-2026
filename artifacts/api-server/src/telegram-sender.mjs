@@ -17,81 +17,17 @@ const FALLBACK_ANIM_DIR = path.join(__dirname, '..', 'assets', 'animations');
 
 const ANIMATION_FILE_ID_CACHE = new Map();
 const PHOTO_FILE_ID_CACHE = new Map();
-const DEFAULT_DESK_URL = 'https://ce-vault-2026.vercel.app';
-
-export function rateAndSummaryKeyboard(deskUrl = DEFAULT_DESK_URL) {
-  return {
-    inline_keyboard: [
-      [
-        { text: '🔄 รีเฟรชเรท', callback_data: 'rate:refresh' },
-        { text: '🤖 เรทออโต้ Binance', callback_data: 'rate:auto' },
-      ],
-      [
-        { text: '📊 สรุปยอดรอบนี้', callback_data: 'summary:show' },
-        { text: '📌 ดูบัญชี PIN', callback_data: 'pin:show' },
-      ],
-      [{ text: '🌐 เปิด CE Vault Desk', url: deskUrl }],
-    ],
-  };
-}
-
-export function keyboardForStatus(status, txId) {
-  const st = String(status || '').toUpperCase();
-
-  if (st === 'MISMATCH') {
-    return {
-      inline_keyboard: [
-        [
-          { text: '🔄 ตรวจซ้ำกับ PIN', callback_data: `mismatch:recheck:${txId}` },
-          { text: '⚡ อนุมัติพิเศษ (Override)', callback_data: `tx:override:${txId}` },
-        ],
-        [{ text: '🚫 ปฏิเสธสลิป', callback_data: `tx:reject:${txId}` }],
-      ],
-    };
-  }
-
-  if (st === 'REVIEW' || st === 'OCR') {
-    return {
-      inline_keyboard: [
-        [
-          { text: '✅ ยืนยันสลิป (READY)', callback_data: `tx:confirm:${txId}` },
-          { text: '🚫 ปฏิเสธสลิป', callback_data: `tx:reject:${txId}` },
-        ],
-        [{ text: '📊 สรุปยอดรอบนี้', callback_data: 'summary:show' }],
-      ],
-    };
-  }
-
-  if (st === 'READY' || st === 'PENDING') {
-    return {
-      inline_keyboard: [
-        [
-          { text: '✅ โอนครบแล้ว (SETTLED)', callback_data: `tx:settle:${txId}` },
-          { text: '⚠️ แจ้งโอนขาด (SHORT)', callback_data: `tx:short:${txId}` },
-        ],
-        [{ text: '🚫 ปฏิเสธรายการ', callback_data: `tx:reject:${txId}` }],
-      ],
-    };
-  }
-
-  if (st === 'SHORT') {
-    return {
-      inline_keyboard: [
-        [{ text: '💎 โอนชดเชยครบแล้ว (Recover)', callback_data: `tx:recover:${txId}` }],
-        [{ text: '📊 สรุปยอดรอบนี้', callback_data: 'summary:show' }],
-      ],
-    };
-  }
-
-  return {
-    inline_keyboard: [
-      [
-        { text: '📊 สรุปยอดรอบนี้', callback_data: 'summary:show' },
-        { text: '📌 ดูบัญชี PIN', callback_data: 'pin:show' },
-      ],
-    ],
-  };
-}
+export {
+  DEFAULT_DESK_URL,
+  safeCallback,
+  rateAndSummaryKeyboard,
+  reviewKeyboard,
+  alertMismatchKeyboard,
+  readyOrWaitKeyboard,
+  shortRecoveryKeyboard,
+  settledKeyboard,
+  keyboardForStatus,
+} from './ce-vault-keyboards.mjs';
 
 function resolveMediaMp4(mediaKey) {
   const clean = String(mediaKey || '')
