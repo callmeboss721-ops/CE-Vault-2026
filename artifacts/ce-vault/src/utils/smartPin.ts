@@ -72,14 +72,15 @@ export function formatSmartPinCard(input: {
 }): string {
   const meta = findBankMeta(input.lowerCode || input.code || input.thaiBank);
   const bThai = input.thaiBank || meta?.thai || input.code || 'ธนาคาร';
-  const bLower = (input.lowerCode || meta?.lower || String(input.code || '').toLowerCase()).trim();
+  const bCode = (meta?.code || input.code || input.lowerCode || 'BANK').toUpperCase();
   const limitFmt = Number(input.limitThb || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
   return [
-    '◈ CE EMPIRE · ข้อมูลบัญชีรับเงิน',
-    `ธนาคาร : ${bThai} (${bLower}) 👍`,
-    `เลขบัญชี : ${input.account}`,
-    `ชื่อ-สกุล : ${input.holder}`,
-    `วงเงิน : ${limitFmt}฿`,
+    '◈ CE VAULT · RECEIVING ACCOUNT',
+    '──────────────────',
+    `🏦 ธนาคาร : ${bThai} (${bCode})`,
+    `🔢 เลขบัญชี : ${input.account}`,
+    `👤 ชื่อบัญชี : ${input.holder}`,
+    `📊 วงเงินรับ : ฿${limitFmt}`,
   ].join('\n');
 }
 
@@ -230,23 +231,22 @@ export function formatCeTransactionCard(params: {
   const outstandingVal = Math.max(0, Number((dueVal - clearedVal).toFixed(2)));
 
   const fmt2 = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const fmt6 = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 6, maximumFractionDigits: 6 });
 
   const lines = [
-    '◈ CE · ',
+    '◈ CE VAULT · TRANSACTION',
     params.statusLine,
-    `💵 THB (รับ): ${fmt2(thbNum)}`,
-    `📈 RATE: ${fmt2(rateNum)}`,
-    `💎 USDT (ประเมิน): ${fmt6(estUsdt)}`,
-    `📤 DUE (ต้องส่ง): ${params.blocked ? '—' : fmt2(dueVal)} USDT`,
-    `✅ CLEARED (ส่งแล้ว): ${params.blocked ? '—' : fmt2(clearedVal)} USDT`,
-    `⏳ OUTSTANDING (ค้างส่ง): ${params.blocked ? '—' : fmt2(outstandingVal)} USDT`,
-    `🏦 BANK: ${String(params.bank || 'BBL').toUpperCase()} · ACCOUNT: ${maskAccountLast4(params.account)}`,
-    `🗓 สลิป: ${params.slipTime || formatThaiSlipDateTime()}`,
+    '──────────────────',
+    `💵 ยอดรับ (IN)   ฿${fmt2(thbNum)}`,
+    `📈 เรท (Rate)   ${fmt2(rateNum)} THB/USDT`,
+    `💎 ยอดโอน (OUT)  ${params.blocked ? `${fmt2(dueVal)} USDT (พักโอน)` : `${fmt2(dueVal)} USDT`}`,
+    `✅ ส่งแล้ว · ค้างส่ง   ${params.blocked ? '—' : `${fmt2(clearedVal)} · ${fmt2(outstandingVal)} USDT`}`,
+    '──────────────────',
+    `🏦 ${String(params.bank || 'BANK').toUpperCase()} · ${maskAccountLast4(params.account)}`,
+    `🗓 ${params.slipTime || formatThaiSlipDateTime()}`,
   ];
 
   if (params.alertLine) {
-    lines.push('', `💢 ${params.alertLine} 💢`);
+    lines.push('', `⚠️ ${params.alertLine}`);
   }
 
   return lines.join('\n');

@@ -257,13 +257,13 @@ function saveState(state) {
 
 // Visual 5-step progress rail embedded inside every Telegram step caption!
 function stepRail(active) {
-  const steps = ['①OCR', '②MATCH', '③IN', '④WAIT', '⑤DONE'];
+  const steps = ['1·OCR', '2·MATCH', '3·IN', '4·WAIT', '5·DONE'];
   return '<code>' + steps.map((label, idx) => {
     const n = idx + 1;
-    if (n < active) return '✓' + label.slice(1);
-    if (n === active) return '【' + label + '】';
+    if (n < active) return '✓' + label.slice(2);
+    if (n === active) return '[' + label + ']';
     return label;
-  }).join(' ▸ ') + '</code>';
+  }).join(' › ') + '</code>';
 }
 
 
@@ -296,10 +296,10 @@ function formatRoomSummaryBanner(state, chatId, operatorHint = '') {
   const diffUsdt = Number((totalOutUsdt - sentUsdt).toFixed(2));
   const diffText =
     Math.abs(diffUsdt) < 0.005
-      ? '+-/'
+      ? '0.00 USDT (ครบถ้วน)'
       : diffUsdt > 0
-      ? `-${diffUsdt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`
-      : `+${Math.abs(diffUsdt).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
+      ? `-${diffUsdt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT (ค้างโอน)`
+      : `+${Math.abs(diffUsdt).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT (โอนเกิน)`;
 
   const balUsdt = Number(Math.max(0, diffUsdt).toFixed(2));
   const balBadge =
@@ -314,7 +314,8 @@ function formatRoomSummaryBanner(state, chatId, operatorHint = '') {
 
   const sellRate = Number(room?.rate || state.rate || 34);
   const rateFmt = sellRate % 1 === 0 ? String(sellRate) : sellRate.toFixed(2);
-  const roomLabel = isMainOps ? state.cycle : (room?.title ? `${state.cycle} · ${room.title}` : state.cycle);
+  const esc = (x) => String(x || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const roomLabel = isMainOps ? state.cycle : (room?.title ? `${state.cycle} · ${esc(room.title)}` : state.cycle);
 
   const byActor = new Map();
   for (const t of roomTxs) {
@@ -328,8 +329,8 @@ function formatRoomSummaryBanner(state, chatId, operatorHint = '') {
   const medals = ['🥇', '🥈', '🥉'];
   const ranked = [...byActor.entries()].sort((a, b) => b[1].thb - a[1].thb).slice(0, 3);
   const leaderLines = ranked.length
-    ? ranked.map(([name, info], idx) => `${medals[idx] || '🏅'} ${name}\n${info.count} รายการ · +${Number(info.thb).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} THB`)
-    : ['🥇 —\n0 รายการ · +0.00 THB'];
+    ? ranked.map(([name, info], idx) => `${medals[idx] || '🏅'} <b>${esc(name)}</b> · ${info.count} รายการ (+<code>${fmtNum(info.thb)}</code> THB)`)
+    : ['🥇 — · 0 รายการ (+0 THB)'];
 
   const totalCount = roomTxs.length;
   const recentLines = roomTxs.slice(0, 5).map((t, i) => {
@@ -344,41 +345,23 @@ function formatRoomSummaryBanner(state, chatId, operatorHint = '') {
         : t.status === 'READY'
         ? '🟡 Ready'
         : `🟠 ${t.status}`;
-    return `${t.time || nowHHMM()}\n${fmtNum(t.thb)} THB → ${Number(t.usdtExpected || 0).toFixed(2)} USDT · ${stIcon} · ${seqNo}`;
+    return `<code>${t.time || nowHHMM()}</code> · <code>${fmtNum(t.thb)}</code> THB → <code>${Number(t.usdtExpected || 0).toFixed(2)}</code> USDT · ${stIcon} #${seqNo}`;
   });
 
   return [
-    '━━━━━━━━━━━━━━━━━━',
-    '🟢 รับทั้งหมด (Total IN)',
-    `${fmtNum(totalInThb)} THB`,
-    '',
-    '🔴 ต้องส่งทั้งหมด (Total OUT)',
-    `${fmtNum(totalOutUsdt)} USDT`,
-    '',
-    '💹 ส่งแล้ว',
-    `${fmtNum(sentUsdt)} usd`,
-    '',
-    '📈  ค้างส่ง/ส่งเกิน',
-    diffText,
-    '',
-    '📈 เรทขาย (Sell Rate)',
-    `${rateFmt} THB / USDT`,
-    '',
-    '📦 ยอดคงเหลือ (Balance)',
-    `${fmtNum(balUsdt)} USDT (${balBadge})`,
-    '━━━━━━━━━━━━━━━━━━',
-    '🔄 จำนวนรายการ (Transactions)',
-    `${totalCount}`,
-    '',
-    'อัปเดตล่าสุด (Last Updated)',
-    nowHHMM(),
-    '',
-    '🏠 ห้อง (Room)',
-    roomLabel,
-    '━━━━━━━━━━━━━━━━━━',
+    `<b>◈ CE VAULT · SUMMARY (${roomLabel})</b>`,
+    '──────────────────',
+    `🟢 รับทั้งหมด (IN)      <code>${fmtNum(totalInThb)} THB</code>`,
+    `🔴 ต้องส่ง (OUT)        <code>${fmtNum(totalOutUsdt)} USDT</code>`,
+    `💹 ส่งแล้ว (Sent)       <code>${fmtNum(sentUsdt)} USDT</code>`,
+    `📊 ส่วนต่าง (Diff)       <code>${diffText}</code>`,
+    `📈 เรทขาย (Rate)       <code>${rateFmt} THB/USDT</code>`,
+    `📦 คงเหลือ (Balance)   <code>${fmtNum(balUsdt)} USDT</code> (${balBadge})`,
+    '──────────────────',
+    `🔄 รายการ ${totalCount} บิล · อัปเดต ${nowHHMM()} น.`,
     ...leaderLines,
-    '━━━━━━━━━━━━━━━━━━',
-    ...(recentLines.length ? recentLines : [`${nowHHMM()}\n0 THB → 0.00 USDT · 🟢 Settled · 0`]),
+    '──────────────────',
+    ...(recentLines.length ? recentLines : [`<code>${nowHHMM()}</code> · ยังไม่มีรายการในรอบนี้`]),
   ].join('\n');
 }
 
@@ -389,7 +372,7 @@ async function sendRoomBanner(state, chatId, event = 'room-banner', operatorHint
   return sendTelegramAnimation(CFG, 'rate', text, {
     event,
     overrideChatId: targetChat,
-    parseMode: '',
+    parseMode: 'HTML',
   });
 }
 
@@ -1355,7 +1338,7 @@ const server = http.createServer(async (req, res) => {
             const sent = await sendTelegramAnimation(
               CFG,
               'in',
-              `<b>◈ CE VISION · ③ IN (รับเข้าคลังแล้ว)</b>\n${stepRail(3)}\n🆔 <code>${tx.id}</code>\n💵 รับเงิน: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> · เรท <code>${tx.rate.toFixed(2)}</code>\n💎 ต้องโอน: <code>${tx.usdtExpected.toFixed(2)} USDT</code>\n🏦 <code>${tx.bank}</code> · <code>${tx.account}</code>`,
+              `<b>◈ CE VISION · ${tx.id}</b>\n${stepRail(3)}\n🟢 <b>Confirmed · รับเข้าคลังพร้อมโอน</b>\n──────────────────\n💵 ยอดรับ   <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> (@ <code>${tx.rate.toFixed(2)}</code>)\n💎 ต้องโอน  <b><code>${tx.usdtExpected.toFixed(2)} USDT</code></b>\n🏦 ${tx.bank} · <code>${tx.account}</code>`,
               {
                 event: 'cb-tx-in',
                 overrideChatId: cbChatId,
@@ -1381,7 +1364,7 @@ const server = http.createServer(async (req, res) => {
             const sent = await sendTelegramAnimation(
               CFG,
               'wait',
-              `<b>◈ CE VISION · ④ WAIT (รอโอน USDT)</b>\n${stepRail(4)}\n🆔 <code>${tx.id}</code>\n⏳ ค้างโอน: <code>${(tx.usdtExpected - tx.usdtSent).toFixed(2)} USDT</code>\n💵 ยอดสลิป: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
+              `<b>◈ CE VISION · ${tx.id}</b>\n${stepRail(4)}\n⏳ <b>Queued · อยู่ระหว่างรอโอนเหรียญ</b>\n──────────────────\n💎 ค้างโอน   <b><code>${(tx.usdtExpected - tx.usdtSent).toFixed(2)} USDT</code></b>\n💵 ยอดสลิป  <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
               {
                 event: 'cb-tx-wait',
                 overrideChatId: cbChatId,
@@ -1402,7 +1385,7 @@ const server = http.createServer(async (req, res) => {
             const sent = await sendTelegramAnimation(
               CFG,
               'settled',
-              `<b>◈ CE VISION · ⑤ DONE (สำเร็จแล้ว · SETTLED)</b>\n${stepRail(5)}\n🆔 <code>${tx.id}</code>\n✅ ส่งแล้ว: <code>${tx.usdtSent.toFixed(2)} USDT</code>\n💵 ยอดรับ: <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> (เรท <code>${tx.rate.toFixed(2)}</code>)\n🏦 <code>${tx.bank}</code> · <code>${tx.account}</code>`,
+              `<b>◈ CE VISION · ${tx.id}</b>\n${stepRail(5)}\n🟢 <b>Settled · โอน USDT เสร็จสมบูรณ์</b>\n──────────────────\n✅ โอนแล้ว   <b><code>${tx.usdtSent.toFixed(2)} USDT</code></b>\n💵 ยอดรับ    <code>฿${tx.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code> (@ <code>${tx.rate.toFixed(2)}</code>)\n🏦 ${tx.bank} · <code>${tx.account}</code>`,
               { event: 'cb-tx-done', overrideChatId: cbChatId, effectId: TG_EFFECTS.party }
             );
             const banner = await sendRoomBanner(state, cbChatId, 'banner-cb-done', cbActor);
@@ -1489,7 +1472,7 @@ const server = http.createServer(async (req, res) => {
 
       // 1. Auto-format & re-pin when someone pins a raw bank message in Telegram
       const pinnedRaw = msg?.pinned_message?.text || msg?.pinned_message?.caption || '';
-      if (pinnedRaw && !pinnedRaw.includes('◈ CE EMPIRE · ข้อมูลบัญชีรับเงิน')) {
+      if (pinnedRaw && !pinnedRaw.includes('RECEIVING ACCOUNT') && !pinnedRaw.includes('ข้อมูลบัญชีรับเงิน')) {
         const parsed = parseSmartPinText(pinnedRaw, room.limitThb || state.limitThb);
         if (parsed) {
           const newPin = {
@@ -1563,28 +1546,28 @@ const server = http.createServer(async (req, res) => {
 
             let status = 'READY';
             let stepAnim = 'in';
-            let stepHeader = '🟢 ③ IN · รับเข้าคลังพร้อมโอน USDT';
+            let stepHeader = '🟢 <b>Verified · พร้อมโอน USDT</b>';
             let alertNote = '';
 
             if (!pinAcct) {
               status = 'REVIEW';
               stepAnim = 'match';
-              stepHeader = '🟡 ② MATCH · ยังไม่ได้ตั้งบัญชี PIN วันนี้';
+              stepHeader = '🟡 <b>Review · ยังไม่ได้ตั้ง PIN ห้องนี้</b>';
               alertNote = 'กรุณาตั้ง /pin ก่อนยืนยัน หรือกดอนุมัติด้านล่าง';
             } else if (dateMismatch) {
               status = 'REVIEW';
               stepAnim = 'alert';
-              stepHeader = '🔴 วันที่สลิปไม่ตรงกับวันนี้';
+              stepHeader = '🔴 <b>Hold · วันที่สลิปไม่ตรงวันนี้</b>';
               alertNote = `วันที่ในสลิป ${parsed.slipDate} ≠ วันนี้ (${todayDate})`;
             } else if (!bankMatch) {
               status = 'MISMATCH';
               stepAnim = 'alert';
-              stepHeader = '🟠 บัญชีปลายทางไม่ตรงกับ PIN วันนี้';
+              stepHeader = '🟠 <b>Hold · บัญชีปลายทางไม่ตรง PIN</b>';
               alertNote = `สลิปเป็น ${parsed.bank} (${parsed.account || '-'}) ≠ PIN วันนี้ (${pinCode} · ${pinAcct})`;
             } else if (!confOk) {
               status = 'REVIEW';
               stepAnim = 'match';
-              stepHeader = '🟡 ② MATCH · กรุณาตรวจสลิปก่อนบันทึก';
+              stepHeader = '🟡 <b>Review · รอตรวจสอบก่อนบันทึก</b>';
               alertNote = 'กรุณาตรวจสอบยอดและผู้โอนก่อนกดยืนยัน';
             }
 
@@ -1633,17 +1616,19 @@ const server = http.createServer(async (req, res) => {
             saveState(state);
 
             const activeStepNum = status === 'READY' ? 3 : 2;
+            const safeSender = String(parsed.sender || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             const lines = [
-              '<b>◈ CE VISION · ระบบสแกนอัจฉริยะ CE</b>',
+              `<b>◈ CE VISION · ${newTx.id}</b>`,
               stepRail(activeStepNum),
-              `<b>${stepHeader}</b>`,
-              `🆔 รายการ: <code>${newTx.id}</code>`,
-              `💵 ยอดรับ (THB): <code>฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
-              `📈 เรทห้องนี้: <code>${roomRate.toFixed(2)}</code> → 💎 <code>${usdtExpected.toFixed(2)} USDT</code>`,
-              `🏦 ปลายทาง: <code>${parsed.bank}</code>${parsed.account ? ` · <code>${parsed.account}</code>` : ''}`,
-              `👤 ผู้โอน: ${String(parsed.sender || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}`,
-              `🗓 สลิป: <code>${parsed.slipDate}</code>`,
-              alertNote ? `\n💢 <b>${alertNote}</b>` : '',
+              `${stepHeader}`,
+              '──────────────────',
+              `💵 ยอดรับ (IN)    <code>฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
+              `📈 เรทห้องนี้      <code>${roomRate.toFixed(2)}</code> THB/USDT`,
+              `💎 ยอดโอน (OUT)  <b><code>${usdtExpected.toFixed(2)} USDT</code></b>`,
+              '──────────────────',
+              `🏦 ${parsed.bank}${parsed.account ? ` · <code>${parsed.account}</code>` : ''}`,
+              `👤 ${safeSender} · 🗓 <code>${parsed.slipDate}</code>`,
+              alertNote ? `\n⚠️ <b>${alertNote}</b>` : '',
             ].filter(Boolean);
 
             const txButtons =
@@ -1806,15 +1791,17 @@ const server = http.createServer(async (req, res) => {
 
       if (cmd === 'help' || cmd === 'start') {
         const text = [
-          '◈ CE VAULT · คำสั่งทั้งหมด (Commands)',
-          '• /pin — ดูบัญชีรับเงินวันนี้',
-          '• /pin <ชื่อ เลขบัญชี ธนาคาร วงเงิน> — ตั้งและปักหมุดบัญชีอัตโนมัติ',
-          '• /rate — ดูเรทโต๊ะ + เรทตลาด Binance TH',
-          '• /rate 34.50 — ตั้งเรทโต๊ะแบบกำหนดเอง',
-          '• /rate auto — ตั้งเรทออโต้ตาม Binance TH',
-          '• /status — สรุปยอดรอบปัจจุบัน',
-          '• /bots — ดูสถานะบอททั้ง 14 ตัว',
-          '• ปักหมุดข้อความบัญชีในกลุ่ม — บอทจัดรูปแบบและปักหมุดให้อัตโนมัติ',
+          '◈ CE VAULT · COMMANDS',
+          '──────────────────',
+          '/pin                 ดูบัญชีรับเงินของห้องนี้',
+          '/pin <ข้อมูลบัญชี>   ตั้งบัญชี + ปักหมุดอัตโนมัติ',
+          '/rate                ดูเรทห้องนี้ + Binance TH',
+          '/rate 34.50          ตั้งเรทประจำห้องนี้',
+          '/rate auto           ใช้เรทออโต้ Binance TH',
+          '/status              ดูแบนเนอร์สรุปยอดห้องนี้',
+          '/bots                สถานะระบบบอททั้งหมด',
+          '──────────────────',
+          '💡 ส่งรูปสลิปในแชทเพื่อสแกนและคำนวณ USDT อัตโนมัติ',
         ].join('\n');
         const sent = await sendReply(text, 'webhook-help');
         return sendJson(res, 200, { ok: true, handled: 'help', sent });
