@@ -327,6 +327,57 @@ function buildRoomSummaryPayload(state, chatId, mode = 'summary') {
   const profitThb = Number((sentUsdt * spreadPerUsdt).toFixed(2));
   const cycleLabel = isMainOps ? state.cycle : (room?.title ? `${state.cycle} · ${room.title}` : state.cycle);
 
+  if (mode === 'summary') {
+    const activeTxs = roomTxs.filter((t) => activeInStatuses.has(t.status));
+    const shouldSendUsdt = Number(
+      activeTxs.reduce((sum, t) => sum + Number(t.usdtExpected || 0), 0).toFixed(2)
+    );
+    const remainingUsdt = Math.max(0, Number((shouldSendUsdt - sentUsdt).toFixed(2)));
+    const remainingUsdtThb = Math.round(remainingUsdt * sellRate);
+    const incomingItems = activeTxs.slice(0, 5).map((t) => ({
+      time: t.time || nowHHMM(),
+      thb: Number(t.thb || 0),
+      usdt: Number(t.usdtExpected || 0),
+      statusLabel: t.status === 'SETTLED' ? 'Settled' : t.status === 'SHORT' ? 'Short' : t.status === 'PENDING' ? 'Wait' : 'Ready',
+    }));
+    const outgoingItems = [];
+    for (const t of activeTxs) {
+      for (const se of t.settlements || []) {
+        outgoingItems.push({
+          time: se.time || t.time || nowHHMM(),
+          thb: Math.round(Number(se.usdt || 0) * sellRate),
+          usdt: Number(se.usdt || 0),
+          statusLabel: 'Sent',
+        });
+      }
+    }
+    const opMap = new Map();
+    for (const t of activeTxs) {
+      const name = String(t.operator || '').trim() || 'OPERATOR';
+      const cur = opMap.get(name) || { name, count: 0, netThb: 0 };
+      cur.count += 1;
+      cur.netThb += Number((Number(t.usdtSent || 0) * spreadPerUsdt).toFixed(2));
+      opMap.set(name, cur);
+    }
+    const operators = [...opMap.values()].sort((a, b) => b.count - a.count || b.netThb - a.netThb).slice(0, 3);
+    return CE_TEMPLATES.TODAY_SUMMARY({
+      room: cycleLabel,
+      timestamp: formatThaiSlipDateTime(),
+      incomingCount: activeTxs.length,
+      incomingItems,
+      outgoingCount: outgoingItems.length,
+      outgoingItems: outgoingItems.slice(0, 5),
+      totalInThb: usedThb,
+      sellRate,
+      shouldSendUsdt,
+      sentUsdt: Number(sentUsdt.toFixed(2)),
+      remainingUsdt,
+      remainingThb: remainingUsdtThb,
+      netProfitThb: profitThb,
+      operators,
+    });
+  }
+
   if (mode === 'cycle' || roomTxs.length > 0) {
     return CE_TEMPLATES.CYCLE_SUMMARY({
       cycle_current: cycleLabel,
@@ -715,6 +766,7 @@ function batchItemFromTx(tx) {
   else if (status === 'REJECTED') status = 'FAILED';
   return {
     id: tx.id,
+    time: tx.time || nowHHMM(),
     thb: Number(tx.thb || 0),
     usdt: Number(tx.usdtExpected || 0),
     bank: tx.bank,
@@ -740,7 +792,9 @@ function batchCardFor(batch, phaseOverride) {
   const real = items.filter((x) => x.status !== 'DUPLICATE' && x.status !== 'FAILED');
   const allSettled = real.length > 0 && real.every((x) => x.status === 'SETTLED');
   const phase = phaseOverride || (allSettled ? 'SETTLED' : 'RESULT');
-  return formatBatchCard({ batchId: batch.id, rate: batch.rate, items, phase });
+  const room = batch.chatId ? getRoom(state, batch.chatId) : null;
+  const roomLabel = room?.title && String(batch.chatId) !== String(CFG.integrations.telegram.chatId) ? room.title : state.cycle;
+  return formatBatchCard({ batchId: batch.id, room: roomLabel, timestamp: formatThaiSlipDateTime(), rate: batch.rate, items, phase });
 }
 
 function pruneBatches() {
@@ -773,7 +827,8 @@ async function flushSlipBatch(chatId, slips) {
   const batchId = `B${Date.now().toString(36).toUpperCase().slice(-5)}${Math.floor(Math.random() * 36).toString(36).toUpperCase()}`;
   const rate = Number(room.rate || state.rate || 34.0);
   const placeholders = slips.map((_, i) => ({ id: `#${i + 1}`, thb: 0, usdt: 0, bank: '', status: 'REVIEW' }));
-  const scanning = formatBatchCard({ batchId, rate, items: placeholders, phase: 'SCANNING' });
+  const scanRoomLabel = room?.title && String(chatId) !== String(CFG.integrations.telegram.chatId) ? room.title : state.cycle;
+  const scanning = formatBatchCard({ batchId, room: scanRoomLabel, rate, items: placeholders, phase: 'SCANNING' });
   const scanSent = await send({ media: scanning.media, text: scanning.text, parse_mode: 'HTML' }, 'webhook-batch-scan', scanning.reply_markup);
   const messageId = scanSent?.messageId || null;
 

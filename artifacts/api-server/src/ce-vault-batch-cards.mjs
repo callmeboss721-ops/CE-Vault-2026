@@ -1,46 +1,32 @@
 /**
- * CE VAULT · Batch Slip Card & Anti-Spam Debouncer (v2.3)
- * แก้ปัญหา "ส่งสลิปมาตูมเดียวหลายใบแล้วรกแชท" บน Telegram:
- * - รวมสลิปที่ส่งมาติดกัน (Album / รัวภายใน 2.5–3.5 วิ) เป็น 1 Batch Master Card เดียว
- * - แสดงสรุป 1 บรรทัดต่อสลิปใน <blockquote> (เรียงใบที่มีปัญหา/รอตรวจขึ้นบนสุด)
- * - ถ้าเกิน maxRows (ค่าเริ่มต้น 6 ใบ) จะยุบใบที่ผ่านปกติรวมไว้บรรทัดเดียว ไม่ล้นจอมือถือ
- * - อัปเดตบนการ์ดเดิมด้วย editMessageMedia / editMessageCaption จนปิดบิลครบทุกใบ
+ * CE VAULT · Batch Slip Card & Anti-Spam Debouncer (v3.1 — Secure Ledger Layout)
+ * การ์ดรวมสำหรับกรณีส่งสลิปมาพร้อมกันหลายใบ:
+ * - ใช้กรอบหัว 🔷 ━━━━━━━━━━━━━ / ⬢ CE VAULT · ชุดสลิป · <ห้อง> / ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+ * - แสดงสรุป 1 บรรทัดต่อ 1 ใบ (เวลา · ยอด THB → USDT · สถานะ) ไม่รกแชท
+ * - รวมสลิปที่ส่งรัวภายใน 3 วินาทีเป็น 1 การ์ดเดียว แล้วอัปเดตบนการ์ดเดิมจนจบ
  */
+import { escapeHtml, fmtClean } from "./ce-vault-messages.mjs";
 export const DEFAULT_DESK_URL = "https://ce-vault-2026.vercel.app";
-export function escapeHtml(value) {
-    return String(value ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-}
-export function fmtNum(value, decimals = 2) {
-    const n = Number(String(value ?? 0).replace(/,/g, ""));
-    if (!Number.isFinite(n))
-        return decimals === 0 ? "0" : "0.00";
-    return n.toLocaleString("en-US", {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-    });
-}
-/** callback_data ของ Telegram ต้องไม่เกิน 64 bytes */
 export function safeCallback(prefix, id) {
     const raw = `${prefix}:${id}`;
     return Buffer.byteLength(raw) <= 64 ? raw : raw.slice(0, 64);
 }
-/** ลิงก์เปิด Desk — ใช้ปุ่ม url (web_app ใช้ได้เฉพาะแชทส่วนตัว ในกลุ่มจะถูก Telegram ปฏิเสธ) */
 function deskButton(text, deskUrl, batchId) {
     const base = deskUrl.replace(/\/$/, "");
     return { text, url: batchId ? `${base}/?batch=${encodeURIComponent(batchId)}` : base };
 }
-const STATUS_ICON = {
-    READY: "🟢",
-    PENDING: "⏳",
-    SETTLED: "✅",
-    REVIEW: "🟡",
-    MISMATCH: "🚨",
-    DATE_HOLD: "🔴",
-    DUPLICATE: "🟣",
-    FAILED: "❌",
+const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
+const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
+const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+const STATUS_BADGE = {
+    READY: "🟢 Ready",
+    PENDING: "⏳ Wait",
+    SETTLED: "🟢 Settled",
+    REVIEW: "🟡 Review",
+    MISMATCH: "🚨 Mismatch",
+    DATE_HOLD: "🔴 Date Hold",
+    DUPLICATE: "🟣 Duplicate",
+    FAILED: "❌ Failed",
 };
 const PRIORITY_ORDER = {
     MISMATCH: 1,
@@ -52,134 +38,114 @@ const PRIORITY_ORDER = {
     PENDING: 7,
     SETTLED: 8,
 };
-/**
- * เลือกคลิปแบนเนอร์ให้ตรงกับภาพรวมของชุดสลิปทั้งก้อน (ส่งแค่คลิปเดียวต่อ Batch)
- */
 function pickBatchMedia(items, phase) {
     if (phase === "SCANNING")
         return "ocr.mp4";
     if (phase === "SETTLED")
         return "settled.mp4";
-    const hasAlert = items.some((x) => x.status === "MISMATCH" || x.status === "DATE_HOLD" || x.status === "FAILED");
-    if (hasAlert)
+    if (items.some((x) => x.status === "MISMATCH" || x.status === "DATE_HOLD" || x.status === "FAILED")) {
         return "alert.mp4";
-    const hasReview = items.some((x) => x.status === "REVIEW" || x.status === "DUPLICATE");
-    if (hasReview)
+    }
+    if (items.some((x) => x.status === "REVIEW" || x.status === "DUPLICATE")) {
         return "match.mp4";
-    const allPending = items.every((x) => x.status === "PENDING");
-    if (allPending)
+    }
+    if (items.every((x) => x.status === "PENDING"))
         return "wait.mp4";
-    const allSettled = items.every((x) => x.status === "SETTLED");
-    if (allSettled)
+    if (items.every((x) => x.status === "SETTLED"))
         return "settled.mp4";
     return "in.mp4";
 }
 function formatSlipRow(item) {
-    const icon = STATUS_ICON[item.status] || "⚪";
-    const bank = escapeHtml(String(item.bank || "BANK").toUpperCase());
-    const id = `<code>${escapeHtml(item.id)}</code>`;
-    if (item.status === "READY" || item.status === "PENDING" || item.status === "SETTLED") {
-        return `${icon} ${id} · ฿${fmtNum(item.thb, 0)} → <b>${fmtNum(item.usdt)}</b> <i>(${bank})</i>`;
+    const badge = STATUS_BADGE[item.status] || "⚪";
+    const prefix = item.time ? `${escapeHtml(item.time)} · ` : "";
+    if (item.status === "FAILED") {
+        return `${prefix}<code>${escapeHtml(item.id)}</code> · ${badge}${item.note ? ` (${escapeHtml(item.note)})` : ""}`;
     }
-    if (item.status === "MISMATCH") {
-        return `${icon} ${id} · ฿${fmtNum(item.thb, 0)} · <b>บัญชีไม่ตรง PIN</b> <i>(${bank})</i>`;
-    }
-    if (item.status === "DATE_HOLD") {
-        return `${icon} ${id} · ฿${fmtNum(item.thb, 0)} · <b>วันที่สลิปไม่ตรง</b>`;
-    }
-    if (item.status === "DUPLICATE") {
-        return `${icon} ${id} · ฿${fmtNum(item.thb, 0)} · <b>สลิปซ้ำ</b>`;
-    }
-    if (item.status === "REVIEW") {
-        return `${icon} ${id} · ฿${fmtNum(item.thb, 0)} · <b>รอตรวจสลิป</b>`;
-    }
-    return `${icon} ${id} · <i>${escapeHtml(item.note || "อ่านสลิปไม่สำเร็จ")}</i>`;
+    return `${prefix}<b>${fmtClean(item.thb, 0)} THB</b> → <b>${fmtClean(item.usdt)} USDT</b> · ${badge}`;
 }
-/**
- * สร้างการ์ดรวมสำหรับ Batch (1 ข้อความเดียว ไม่รกแชท)
- */
 export function formatBatchCard(input) {
-    const { batchId, rate, items, phase = "RESULT", maxRows = 6, deskUrl = DEFAULT_DESK_URL } = input;
+    const { batchId, room, timestamp, rate, items, phase = "RESULT", maxRows = 6, deskUrl = DEFAULT_DESK_URL } = input;
     const media = pickBatchMedia(items, phase);
+    const roomPart = room ? ` · ${escapeHtml(room)}` : "";
     if (phase === "SCANNING") {
         return {
             media: "ocr.mp4",
             parse_mode: "HTML",
             text: [
-                `🔍 <b>CE VISION · กำลังอ่านชุดสลิป (${items.length} ใบ)</b>`,
-                `<blockquote>⏳ กำลังตรวจยอด วันที่ และบัญชีรับเงินรวมในชุดเดียว...</blockquote>`,
-                `<i>จะอัปเดตผลทั้งหมดในการ์ดนี้โดยไม่ส่งข้อความซ้ำ</i>`,
+                HEADER_BAR,
+                `⬢ <b>CE VAULT · ชุดสลิป (${items.length} ใบ)${roomPart}</b>`,
+                HEADER_BAR,
+                `🔍 กำลังอ่านและตรวจสอบสลิปรวมในการ์ดเดียว...`,
+                FOOTER_LINE,
             ].join("\n"),
             reply_markup: {
-                inline_keyboard: [[deskButton("🌐 ดูคิวใน CE Vault Desk", deskUrl)]],
+                inline_keyboard: [[deskButton("🌐 เปิด CE Vault Desk", deskUrl)]],
             },
         };
     }
-    // นับสรุปแต่ละกลุ่มสถานะ
     const readyItems = items.filter((x) => x.status === "READY" || x.status === "PENDING");
     const reviewItems = items.filter((x) => x.status === "REVIEW");
     const alertItems = items.filter((x) => x.status === "MISMATCH" || x.status === "DATE_HOLD" || x.status === "DUPLICATE" || x.status === "FAILED");
     const settledItems = items.filter((x) => x.status === "SETTLED");
-    const validForTotal = items.filter((x) => x.status !== "DUPLICATE" && x.status !== "FAILED");
-    const totalThb = validForTotal.reduce((s, x) => s + Number(x.thb || 0), 0);
-    const totalUsdt = validForTotal.reduce((s, x) => s + Number(x.usdt || 0), 0);
-    // บรรทัดสรุปจำนวนสถานะ
-    const badges = [];
-    if (readyItems.length)
-        badges.push(`🟢 ${readyItems.length} พร้อมโอน`);
-    if (settledItems.length)
-        badges.push(`✅ ${settledItems.length} จบแล้ว`);
-    if (reviewItems.length)
-        badges.push(`🟡 ${reviewItems.length} รอตรวจ`);
-    if (alertItems.length)
-        badges.push(`🚨 ${alertItems.length} แจ้งเตือน`);
-    // เรียงรายการที่มีปัญหา/รอตรวจขึ้นบนสุด เพื่อให้แอดมินเห็นทันที
+    const valid = items.filter((x) => x.status !== "DUPLICATE" && x.status !== "FAILED");
+    const totalIn = valid.reduce((s, x) => s + Number(x.thb || 0), 0);
+    const shouldSend = valid.reduce((s, x) => s + Number(x.usdt || 0), 0);
+    const sent = settledItems.reduce((s, x) => s + Number(x.usdt || 0), 0);
+    const remainingUsdt = Math.max(0, Number((shouldSend - sent).toFixed(2)));
+    const remainingThb = Math.round(remainingUsdt * rate);
     const sorted = [...items].sort((a, b) => (PRIORITY_ORDER[a.status] ?? 9) - (PRIORITY_ORDER[b.status] ?? 9));
     const visible = sorted.slice(0, maxRows);
     const hiddenCount = Math.max(0, sorted.length - visible.length);
-    const rowLines = visible.map(formatSlipRow);
+    const itemLines = visible.map(formatSlipRow);
     if (hiddenCount > 0) {
-        rowLines.push(`<i>...และรายการปกติอีก ${hiddenCount} ใบ (ดูทั้งหมดใน Desk)</i>`);
+        itemLines.push(`<i>...และรายการปกติอีก ${hiddenCount} ใบ (ดูทั้งหมดใน Desk)</i>`);
     }
-    const headerTitle = phase === "SETTLED" || settledItems.length === items.length
-        ? `🎉 <b>CE VAULT · ปิดชุดสลิปครบแล้ว (${items.length} ใบ)</b>`
-        : `💎 <b>CE VAULT · สรุปชุดสลิป (${items.length} ใบ)</b>`;
-    const text = [
-        `${headerTitle} · <code>${escapeHtml(batchId)}</code>`,
-        badges.join("  ·  "),
-        `<blockquote>💵 รับรวม: <b>฿${fmtNum(totalThb)}</b>  <i>(@ ${fmtNum(rate)})</i>\n🪙 โอนรวม: <code>${fmtNum(totalUsdt)}</code> <b>USDT</b></blockquote>`,
-        `<blockquote>${rowLines.join("\n")}</blockquote>`,
-    ].join("\n");
-    // ปุ่มกดแบบ 2 ปุ่ม/แถว ตามสถานะรวมของ Batch
+    const isAllSettled = phase === "SETTLED" || settledItems.length === items.length;
+    const lines = [
+        HEADER_BAR,
+        `⬢ <b>CE VAULT · ชุดสลิป ${items.length} ใบ${roomPart}</b>`,
+        HEADER_BAR,
+        ...(timestamp ? [`🕐 ${escapeHtml(timestamp)}`, SUB_DIV] : []),
+        `🟢 เข้าบัญชี (Incoming) · <b>${items.length} รายการ</b>`,
+        ...itemLines,
+        SUB_DIV,
+        `📊 ยอดรับรวม (Total In)  <b>${fmtClean(totalIn)} THB</b>`,
+        `💱 เรทห้อง (Sell Rate)  <b>${fmtClean(rate)}</b>`,
+        SUB_DIV,
+        `🎯 ต้องส่ง (Should Send)  <b>${fmtClean(shouldSend)} USDT</b>`,
+        `✅ ส่งไปแล้ว (Sent)  <b>${fmtClean(sent)} USDT</b>`,
+        `⏳ คงเหลือ (Remaining)  <b>${fmtClean(remainingUsdt)} USDT</b>  <i>(${fmtClean(remainingThb, 0)} THB)</i>`,
+        FOOTER_LINE,
+    ];
     const rows = [];
-    if (phase === "SETTLED" || settledItems.length === items.length) {
+    if (isAllSettled) {
         rows.push([
-            { text: "📊 สรุปรอบนี้", callback_data: "summary:show" },
+            { text: "📊 ยอดวันนี้", callback_data: "summary:show" },
             deskButton("🌐 ดูชุดใน Desk", deskUrl, batchId),
         ]);
     }
     else {
-        const firstRow = [];
+        const row1 = [];
         if (readyItems.length > 0) {
-            firstRow.push({
+            row1.push({
                 text: `💎 โอนที่ผ่าน (${readyItems.length} ใบ)`,
                 callback_data: safeCallback("batch:settle", batchId),
             });
         }
         if (alertItems.length > 0) {
-            firstRow.push({
+            row1.push({
                 text: "🔄 ตรวจซ้ำ PIN",
                 callback_data: safeCallback("batch:recheck", batchId),
             });
         }
         else if (reviewItems.length > 0) {
-            firstRow.push({
+            row1.push({
                 text: "✅ ยืนยันทั้งชุด",
                 callback_data: safeCallback("batch:confirm", batchId),
             });
         }
-        if (firstRow.length > 0)
-            rows.push(firstRow);
+        if (row1.length > 0)
+            rows.push(row1);
         rows.push([
             deskButton("🌐 จัดการทั้งชุดใน Desk", deskUrl, batchId),
         ]);
@@ -187,14 +153,10 @@ export function formatBatchCard(input) {
     return {
         media,
         parse_mode: "HTML",
-        text,
+        text: lines.join("\n"),
         reply_markup: { inline_keyboard: rows },
     };
 }
-/**
- * ตัวช่วยรวมสลิปที่ถูกส่งรัวติดกัน (Batch Window ~3 วินาที) ก่อนยิงเข้าแชท
- * ป้องกันกรณีลูกค้าโยน 5-10 รูปพร้อมกันแล้วบอทยิงการ์ดท่วมห้อง
- */
 export class SlipBatchCollector {
     buckets = new Map();
     windowMs;

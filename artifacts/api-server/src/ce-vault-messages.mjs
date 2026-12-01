@@ -1,387 +1,527 @@
 /**
- * CE VAULT · Modern Telegram HTML Message Templates (v2.3 — Node ESM Runtime)
- * ออกแบบสำหรับ Telegram Mobile (parse_mode: "HTML")
+ * CE VAULT · Telegram HTML Message Templates (v3.1 — Secure Ledger Layout)
+ * รูปแบบมาตรฐาน CE VAULT:
+ * - กรอบหัว 🔷 ━━━━━━━━━━━━━ / ⬢ CE VAULT · <หัวข้อ> · <ห้อง> / 🔷 ━━━━━━━━━━━━━
+ * - เส้นคั่นหมวดหมู่แบบบางสะอาดตา ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+ * - แบ่งโซนชัดเจน: เวลา → เข้าบัญชี → ส่งออก → ยอดรับรวม/เรท → ต้องส่ง/ส่งแล้ว/คงเหลือ → กำไรสุทธิ
+ * - ปิดท้ายด้วย ⬢ CE VAULT · secure ledger
+ * - ใช้ <b> เน้นตัวเลขและ <code> ให้เลขบัญชี/รหัสบิลแตะคัดลอกได้ทันทีบนมือถือ
  */
-
+const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
+const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
+const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+function headerBlock(title, room) {
+    const roomPart = room ? ` · ${escapeHtml(room)}` : "";
+    return [
+        HEADER_BAR,
+        `⬢ <b>CE VAULT · ${escapeHtml(title)}${roomPart}</b>`,
+        HEADER_BAR,
+    ];
+}
 export function escapeHtml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
 }
-
+/** แสดงตัวเลขแบบสะอาด: ถ้าเป็นจำนวนเต็มไม่แสดง .00 (เช่น 0, 33, 10,000, 232.56) */
+export function fmtClean(value, maxDecimals = 2) {
+    const n = Number(String(value ?? 0).replace(/,/g, ""));
+    if (!Number.isFinite(n))
+        return "0";
+    return n.toLocaleString("en-US", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: maxDecimals,
+    });
+}
 export function fmtNum(value, decimals = 2) {
-  const n = Number(String(value ?? 0).replace(/,/g, ""));
-  if (!Number.isFinite(n)) return decimals === 0 ? "0" : "0.00";
-  return n.toLocaleString("en-US", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+    const n = Number(String(value ?? 0).replace(/,/g, ""));
+    if (!Number.isFinite(n))
+        return decimals === 0 ? "0" : "0.00";
+    return n.toLocaleString("en-US", {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
 }
-
-function footerLine(bank, account, time) {
-  const b = escapeHtml(String(bank || "BANK").toUpperCase());
-  const acc = account ? ` · <code>${escapeHtml(account)}</code>` : "";
-  const t = time ? `\n🕒 ${escapeHtml(time)}` : "";
-  return `🏦 ${b}${acc}${t}`;
+export function pinMediaForBank(code) {
+    const c = String(code || "").trim().toLowerCase();
+    if (c === "kbank")
+        return "pin-kbank.mp4";
+    if (c === "scb")
+        return "pin-scb.mp4";
+    if (c === "bbl")
+        return "pin-bbl.mp4";
+    if (c === "ktb")
+        return "pin-ktb.mp4";
+    if (c === "bay")
+        return "pin-bay.mp4";
+    return "pin-pinned.mp4";
 }
-
 /**
- * แทนที่ va() เดิม — การ์ดปักหมุดบัญชีรับเงิน (Smart PIN)
+ * 1. การ์ดยอดวันนี้ (Today's Ledger Summary) — ตรงตามรูปแบบ Secure Ledger
+ */
+export function formatTodaySummaryCard(s) {
+    const inLines = s.incomingItems && s.incomingItems.length > 0
+        ? s.incomingItems.slice(0, 5).map((it) => {
+            const st = it.statusLabel ? ` · ${escapeHtml(it.statusLabel)}` : "";
+            const dur = it.duration ? ` · ${escapeHtml(it.duration)}` : "";
+            return `${escapeHtml(it.time)} · <b>${fmtClean(it.thb, 0)} THB</b> → <b>${fmtClean(it.usdt)} USDT</b>${st}${dur}`;
+        })
+        : ["— ยังไม่มี —"];
+    const outLines = s.outgoingItems && s.outgoingItems.length > 0
+        ? s.outgoingItems.slice(0, 5).map((it) => {
+            const st = it.statusLabel ? ` · ${escapeHtml(it.statusLabel)}` : "";
+            return `${escapeHtml(it.time)} · <b>${fmtClean(it.usdt)} USDT</b> (${fmtClean(it.thb, 0)} THB)${st}`;
+        })
+        : ["— ยังไม่มี —"];
+    const profitSign = s.netProfitThb >= 0 ? "+" : "-";
+    const lines = [
+        ...headerBlock("ยอดวันนี้", s.room),
+        `🕐 ${escapeHtml(s.timestamp)}`,
+        SUB_DIV,
+        `🟢 เข้าบัญชี (Incoming) · <b>${fmtClean(s.incomingCount, 0)} รายการ</b>`,
+        ...inLines,
+        SUB_DIV,
+        `🔴 ส่งออก (Outgoing) · <b>${fmtClean(s.outgoingCount, 0)} รายการ</b>`,
+        ...outLines,
+        SUB_DIV,
+        `📊 ยอดรับรวม (Total In)  <b>${fmtClean(s.totalInThb)} THB</b>`,
+        `💱 เรทห้อง (Sell Rate)  <b>${fmtClean(s.sellRate)}</b>`,
+        SUB_DIV,
+        `🎯 ต้องส่ง (Should Send)  <b>${fmtClean(s.shouldSendUsdt)} USDT</b>`,
+        `✅ ส่งไปแล้ว (Sent)  <b>${fmtClean(s.sentUsdt)} USDT</b>`,
+        `⏳ คงเหลือ (Remaining)  <b>${fmtClean(s.remainingUsdt)} USDT</b>  <i>(${fmtClean(s.remainingThb, 0)} THB)</i>`,
+        SUB_DIV,
+        `💰 กำไรสุทธิ (Net Profit)  <b>${profitSign}${fmtClean(Math.abs(s.netProfitThb))} THB</b>`,
+    ];
+    if (s.operators && s.operators.length > 0) {
+        const medals = ["🥇", "🥈", "🥉"];
+        lines.push(SUB_DIV);
+        s.operators.slice(0, 3).forEach((op, idx) => {
+            const sign = op.netThb >= 0 ? "+" : "-";
+            lines.push(`${medals[idx] || "🔹"} <b>${escapeHtml(op.name)}</b> · ${op.count} รายการ · <b>${sign}${fmtClean(Math.abs(op.netThb))} THB</b>`);
+        });
+    }
+    lines.push(FOOTER_LINE);
+    return {
+        media: "summary.mp4",
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+    };
+}
+/**
+ * 2. การ์ดปักหมุดบัญชีรับเงิน (Smart PIN) — รูปแบบ Secure Ledger
  */
 export function formatPinCard(s) {
-  const bankLabel = s.thaiBank
-    ? `${escapeHtml(s.thaiBank)} (${escapeHtml((s.code || "BANK").toUpperCase())})`
-    : escapeHtml((s.code || "BANK").toUpperCase());
-  const limit = fmtNum(s.limitThb ?? 0, 0);
-  const rateLine = s.rate ? `\n💱 เรทห้อง: <b>${fmtNum(s.rate)}</b> THB/USDT` : "";
-
-  const text = [
-    `💎 <b>CE VAULT · บัญชีรับเงินวันนี้</b>`,
-    `<blockquote>🏦 ธนาคาร: <b>${bankLabel}</b>`,
-    `🔢 เลขบัญชี: <code>${escapeHtml(s.account)}</code>`,
-    `👤 ชื่อบัญชี: <b>${escapeHtml(s.holder)}</b>`,
-    `📊 วงเงินรับ: <b>฿${limit}</b>${rateLine}</blockquote>`,
-    `<i>แตะที่เลขบัญชีเพื่อคัดลอก · ส่งสลิปในห้องนี้เพื่อตรวจอัตโนมัติ</i>`,
-  ].join("\n");
-
-  return { text, parse_mode: "HTML", media: "pin.mp4" };
+    const code = String(s.code || "BANK").toUpperCase();
+    const bankLabel = s.thaiBank ? `${escapeHtml(s.thaiBank)} (${escapeHtml(code)})` : escapeHtml(code);
+    const lines = [
+        ...headerBlock("บัญชีรับเงินวันนี้", s.room),
+        ...(s.timestamp ? [`🕐 ${escapeHtml(s.timestamp)}`, SUB_DIV] : []),
+        `🏦 ธนาคาร (Bank)  <b>${bankLabel}</b>`,
+        `🔢 เลขบัญชี (Account)  <code>${escapeHtml(s.account)}</code>`,
+        `👤 ชื่อบัญชี (Name)  <b>${escapeHtml(s.holder)}</b>`,
+        SUB_DIV,
+        `📊 วงเงินรับ (Limit)  <b>${fmtClean(s.limitThb ?? 0, 0)} THB</b>`,
+        ...(s.rate ? [`💱 เรทห้อง (Sell Rate)  <b>${fmtClean(s.rate)}</b>`] : []),
+        FOOTER_LINE,
+    ];
+    return {
+        media: pinMediaForBank(code),
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+    };
 }
-
 /**
- * แทนที่ ul() เดิม — การ์ดรายการสลิป & โอนเหรียญหลัก
+ * 3. การ์ดรายการสลิป & โอนเหรียญหลัก (Transaction Card)
  */
 export function formatTxCard(s) {
-  const thb = Number(String(s.thb ?? 0).replace(/,/g, ""));
-  const rate = Number(String(s.rate ?? 1).replace(/,/g, ""));
-  const expected =
-    s.usdtExpected !== undefined
-      ? Number(String(s.usdtExpected).replace(/,/g, ""))
-      : rate > 0
-      ? Number((thb / rate).toFixed(2))
-      : 0;
-  const sent = Number(String(s.usdtSent ?? 0).replace(/,/g, ""));
-  const remain = Math.max(0, Number((expected - sent).toFixed(2)));
-
-  const title = s.id
-    ? `💎 <b>CE VAULT</b> · <code>${escapeHtml(s.id)}</code>`
-    : `💎 <b>CE VAULT · TRANSACTION</b>`;
-
-  const outLine = s.blocked
-    ? `🪙 ยอดโอน: <b>${fmtNum(expected)} USDT</b> <i>(พักโอน)</i>`
-    : `🪙 ยอดโอน: <code>${fmtNum(expected)}</code> <b>USDT</b>`;
-
-  const progressLine = s.blocked
-    ? `📦 สถานะโอน: <i>รอตรวจสอบก่อนปลดล็อก</i>`
-    : `📦 ส่งแล้ว <b>${fmtNum(sent)}</b> · ค้าง <b>${fmtNum(remain)} USDT</b>`;
-
-  const lines = [
-    title,
-    `<b>${escapeHtml(s.statusLine)}</b>`,
-    `<blockquote>💵 รับเข้า: <b>฿${fmtNum(thb)}</b>  <i>(@ ${fmtNum(rate)})</i>`,
-    outLine,
-    progressLine + `</blockquote>`,
-    footerLine(s.bank, s.account, s.slipTime),
-  ];
-
-  if (s.alertLine) {
-    lines.push(`\n⚠️ <b>${escapeHtml(s.alertLine)}</b>`);
-  }
-
-  return { text: lines.join("\n"), parse_mode: "HTML", media: s.media };
+    const thb = Number(String(s.thb ?? 0).replace(/,/g, ""));
+    const rate = Number(String(s.rate ?? 1).replace(/,/g, ""));
+    const expected = s.usdtExpected !== undefined
+        ? Number(String(s.usdtExpected).replace(/,/g, ""))
+        : rate > 0
+            ? Number((thb / rate).toFixed(2))
+            : 0;
+    const sent = Number(String(s.usdtSent ?? 0).replace(/,/g, ""));
+    const remain = Math.max(0, Number((expected - sent).toFixed(2)));
+    const bank = escapeHtml(String(s.bank || "BANK").toUpperCase());
+    const lines = [
+        ...headerBlock(s.id ? `รายการ ${s.id}` : "รายการสลิป", s.room),
+        `<b>${escapeHtml(s.statusLine)}</b>`,
+        ...(s.slipTime ? [`🕐 ${escapeHtml(s.slipTime)}`] : []),
+        SUB_DIV,
+        `🟢 ยอดรับ (Total In)  <b>${fmtClean(thb)} THB</b>`,
+        `💱 เรทห้อง (Sell Rate)  <b>${fmtClean(rate)}</b>`,
+        SUB_DIV,
+        `🎯 ต้องส่ง (Should Send)  <b>${fmtClean(expected)} USDT</b>${s.blocked ? " <i>(พักโอน)</i>" : ""}`,
+        `✅ ส่งไปแล้ว (Sent)  <b>${s.blocked ? "—" : `${fmtClean(sent)} USDT`}</b>`,
+        `⏳ คงเหลือ (Remaining)  <b>${s.blocked ? "—" : `${fmtClean(remain)} USDT`}</b>`,
+        SUB_DIV,
+        `🏦 ธนาคาร (Bank)  <b>${bank}</b> · <code>${escapeHtml(s.account || "—")}</code>`,
+    ];
+    if (s.alertLine) {
+        lines.push(SUB_DIV, `⚠️ <b>${escapeHtml(s.alertLine)}</b>`);
+    }
+    lines.push(FOOTER_LINE);
+    return {
+        media: s.media,
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+    };
 }
-
+/**
+ * ชุดเทมเพลตครบทุกสถานะของ CE VAULT Operator Desk
+ */
 export const CE_TEMPLATES = {
-  PIN_CARD: (s) => formatPinCard(s),
-
-  LIVE_BOT_TEST: (s) => ({
-    media: "rate.mp4",
-    parse_mode: "HTML",
-    text: [
-      `💎 <b>CE VAULT · เชื่อมต่อบอทสำเร็จ</b>`,
-      `<blockquote>🏠 รอบงาน: <b>${escapeHtml(s.cycle)}</b>`,
-      `📌 บัญชี PIN: <b>${escapeHtml(s.bankCode)}</b> · <code>${escapeHtml(s.account)}</code>`,
-      `💱 เรทโต๊ะ: <b>${fmtNum(s.rate)}</b> THB/USDT</blockquote>`,
-      `🟢 พร้อมรับสลิปและแจ้งเตือนแบบเรียลไทม์`,
-    ].join("\n"),
-  }),
-
-  OCR_LOADING: () => ({
-    media: "ocr.mp4",
-    parse_mode: "HTML",
-    text: `🔍 <b>CE VISION · กำลังอ่านสลิป...</b>\n<i>กำลังตรวจยอด วันที่ และบัญชีรับเงินอัตโนมัติ</i>`,
-  }),
-
-  OCR_READY: (s) => ({
-    media: "in.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🟢 <b>สลิปผ่านการตรวจ · พร้อมโอน (READY)</b>`,
-      `<blockquote>💵 รับเข้า: <b>฿${fmtNum(s.thb)}</b>  <i>(@ ${fmtNum(s.rate)})</i>`,
-      `🪙 ยอดโอน: <code>+${fmtNum(s.usdt)}</code> <b>USDT</b>`,
-      `📦 ส่งแล้ว <b>${fmtNum(s.usdt_sent ?? 0)}</b> · ค้าง <b>${fmtNum(s.usdt_outstanding ?? s.usdt)} USDT</b></blockquote>`,
-      footerLine(s.bank, s.account, s.slip_time),
-    ].join("\n"),
-  }),
-
-  OCR_FAIL: () => ({
-    media: "alert.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🔴 <b>อ่านสลิปไม่สำเร็จ</b>`,
-      `<blockquote>⚠️ ภาพไม่ชัดเจนหรือข้อมูลไม่ครบถ้วน</blockquote>`,
-      `<i>กรุณาถ่ายหรือส่งรูปสลิปต้นฉบับใหม่อีกครั้ง</i>`,
-    ].join("\n"),
-  }),
-
-  OCR_LOW_CONFIDENCE: (s) => ({
-    media: "match.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🟡 <b>รอตรวจสอบก่อนบันทึก (REVIEW)</b>`,
-      `<blockquote>💵 รับเข้า: <b>฿${fmtNum(s.thb)}</b>  <i>(@ ${fmtNum(s.rate)})</i>`,
-      `🪙 ประเมินโอน: <b>${fmtNum(s.usdt)} USDT</b> <i>(พักโอน)</i></blockquote>`,
-      footerLine(s.bank, s.account, s.slip_time),
-      `\n⚠️ <i>ภาพสลิปไม่ชัดเจน กรุณาตรวจยอดและบัญชีก่อนกดยืนยัน</i>`,
-    ].join("\n"),
-  }),
-
-  SLIP_DATE_MISMATCH: (s) => ({
-    media: "alert.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🔴 <b>วันที่สลิปไม่ตรงกับวันนี้ (DATE HOLD)</b>`,
-      `<blockquote>💵 รับเข้า: <b>฿${fmtNum(s.thb)}</b>  <i>(@ ${fmtNum(s.rate)})</i>`,
-      `🪙 ประเมินโอน: <b>${fmtNum(s.usdt)} USDT</b> <i>(พักโอน)</i></blockquote>`,
-      footerLine(s.bank, s.account, s.slip_time),
-      `\n⚠️ <b>เวลาในสลิปไม่ตรงกับวันปัจจุบัน · พักรายการอัตโนมัติ</b>`,
-    ].join("\n"),
-  }),
-
-  BANK_MISMATCH: (s) => ({
-    media: "alert.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🚨 <b>BANK ALERT · บัญชีไม่ตรง PIN วันนี้</b>`,
-      `<blockquote>💵 รับเข้า: <b>฿${fmtNum(s.thb)}</b>  <i>(@ ${fmtNum(s.rate)})</i>`,
-      `🪙 ประเมินโอน: <b>${fmtNum(s.usdt)} USDT</b> <i>(พักโอน)</i>`,
-      `🏦 สลิป: <b>${escapeHtml(String(s.bank || "BANK").toUpperCase())}</b> · <code>${escapeHtml(s.account)}</code>`,
-      `📌 PIN: <b>${escapeHtml(s.pin_bank || "{{PIN_BANK}}")}</b> · <code>${escapeHtml(s.pin_account || "{{PIN_ACCOUNT}}")}</code></blockquote>`,
-      s.slip_time ? `🕒 ${escapeHtml(s.slip_time)}\n⚠️ <b>กรุณาตรวจสอบบัญชีรับเงินก่อนอนุมัติ</b>` : `⚠️ <b>กรุณาตรวจสอบบัญชีรับเงินก่อนอนุมัติ</b>`,
-    ].join("\n"),
-  }),
-
-  DUPLICATE: (s) => ({
-    media: "alert.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🟣 <b>พบสลิปซ้ำในระบบ · บล็อกอัตโนมัติ</b>`,
-      `<blockquote>🆔 รายการเดิม: <code>${escapeHtml(s.id)}</code>`,
-      `💵 ยอดเงิน: <b>฿${fmtNum(s.thb)}</b> <i>(${fmtNum(s.usdt)} USDT)</i></blockquote>`,
-      s.slip_time ? `🕒 ${escapeHtml(s.slip_time)}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  }),
-
-  LIMIT_EXCEEDED: (s) => ({
-    media: "alert.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🔴 <b>ยอดรับเกินวงเงินรอบนี้ (LIMIT HOLD)</b>`,
-      `<blockquote>💵 สลิปนี้: <b>+฿${fmtNum(s.thb)}</b>`,
-      `📊 ใช้ไปแล้ว: <b>฿${fmtNum(s.used, 0)}</b> / ฿${fmtNum(s.limit, 0)}</blockquote>`,
-      `<i>กรุณาเปิดรอบใหม่หรือปรับวงเงินก่อนดำเนินการ</i>`,
-    ].join("\n"),
-  }),
-
-  RATE_CHANGED: (s) => ({
-    media: "rate.mp4",
-    parse_mode: "HTML",
-    text: [
-      `💱 <b>อัปเดตเรทระหว่างทำรายการ</b>`,
-      `<blockquote>💵 ยอดรับ: <b>฿${fmtNum(s.thb)}</b>`,
-      `📈 เรทใหม่: <b>${fmtNum(s.rate)}</b> THB/USDT`,
-      `🪙 ยอดโอนใหม่: <code>${fmtNum(s.usdt)}</code> <b>USDT</b></blockquote>`,
-    ].join("\n"),
-  }),
-
-  TX_READY: (s) => ({
-    media: "in.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🟢 <b>พร้อมยืนยันโอน (READY)</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>💵 รับเข้า: <b>฿${fmtNum(s.thb)}</b>  <i>(@ ${fmtNum(s.rate)})</i>`,
-      `🪙 ต้องโอน: <code>${fmtNum(s.usdt)}</code> <b>USDT</b></blockquote>`,
-      footerLine(s.bank, s.account, s.slip_time),
-    ].join("\n"),
-  }),
-
-  TX_PENDING: (s) => ({
-    media: "wait.mp4",
-    parse_mode: "HTML",
-    text: [
-      `⏳ <b>อยู่ระหว่างรอโอน (WAIT)</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>💵 รับเข้า: <b>฿${fmtNum(s.thb)}</b>  <i>(@ ${fmtNum(s.rate)})</i>`,
-      `✅ ส่งแล้ว: <b>${fmtNum(s.usdt_sent ?? 0)} USDT</b>`,
-      `⏳ ค้างโอน: <code>${fmtNum(s.usdt_outstanding ?? s.usdt)}</code> <b>USDT</b></blockquote>`,
-      footerLine(s.bank, s.account, s.slip_time),
-    ].join("\n"),
-  }),
-
-  TX_QUEUED: (s) => ({
-    media: "wait.mp4",
-    parse_mode: "HTML",
-    text: [
-      `⏳ <b>เข้าคิวรอโอน USDT</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>💵 รับเข้า: <b>฿${fmtNum(s.thb)}</b>  <i>(@ ${fmtNum(s.rate)})</i>`,
-      `⏳ ค้างโอน: <code>${fmtNum(s.usdt_outstanding ?? s.usdt)}</code> <b>USDT</b></blockquote>`,
-      footerLine(s.bank, s.account, s.slip_time),
-    ].join("\n"),
-  }),
-
-  TX_SETTLED: (s) => ({
-    media: "settled.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🎉 <b>โอนเหรียญครบแล้ว (SETTLED)</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>💵 รับเข้า: <b>฿${fmtNum(s.thb)}</b>  <i>(@ ${fmtNum(s.rate)})</i>`,
-      `✅ โอนแล้ว: <code>${fmtNum(s.usdt)}</code> <b>USDT</b>`,
-      `📦 คงเหลือค้าง: <b>0.00 USDT</b></blockquote>`,
-      footerLine(s.bank, s.account, s.slip_time),
-    ].join("\n"),
-  }),
-
-  TX_SHORT: (s) => ({
-    media: "alert.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🔴 <b>โอนยังไม่ครบ (SHORT)</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>💵 รับเข้า: <b>฿${fmtNum(s.thb)}</b>  <i>(@ ${fmtNum(s.rate)})</i>`,
-      `🪙 ต้องโอนรวม: <b>${fmtNum(s.usdt_expected)} USDT</b>`,
-      `✅ โอนแล้ว: <b>${fmtNum(s.usdt_sent)} USDT</b>`,
-      `⚠️ ยอดขาด: <code>-${fmtNum(s.usdt_short)}</code> <b>USDT</b></blockquote>`,
-      footerLine(s.bank, s.account, s.slip_time),
-    ].join("\n"),
-  }),
-
-  TX_SHORT_RECOVERY: (s) => ({
-    media: "wait.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🔵 <b>คิวโอนชดเชยยอดขาด</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>🪙 ต้องโอนรวม: <b>${fmtNum(s.usdt_expected)} USDT</b>`,
-      `✅ โอนแล้ว: <b>${fmtNum(s.usdt_sent)} USDT</b>`,
-      `⏳ โอนเพิ่ม: <code>${fmtNum(s.usdt_short)}</code> <b>USDT</b></blockquote>`,
-    ].join("\n"),
-  }),
-
-  TX_SHORT_RESOLVED: (s) => ({
-    media: "settled.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🎉 <b>โอนชดเชยครบสมบูรณ์</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>✅ โอนครบแล้ว: <b>${fmtNum(s.usdt_sent ?? s.usdt_expected)} USDT</b> · ค้าง <b>0.00 USDT</b></blockquote>`,
-    ].join("\n"),
-  }),
-
-  TX_OVERRUN: (s) => ({
-    media: "alert.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🔴 <b>บล็อกยอดโอนเกินกำหนด</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>🪙 ต้องโอน: <b>${fmtNum(s.usdt_expected)} USDT</b>`,
-      `🚫 พยายามส่ง: <b>${fmtNum(s.usdt_sent)} USDT</b></blockquote>`,
-    ].join("\n"),
-  }),
-
-  TX_REJECTED: (s) => ({
-    parse_mode: "HTML",
-    text: [
-      `⚫ <b>ปฏิเสธรายการ (REJECTED)</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>💵 ยอดสลิป: <b>฿${fmtNum(s.thb)}</b>`,
-      `📝 เหตุผล: ${escapeHtml(s.reason || "ไม่ผ่านการตรวจสอบ")}</blockquote>`,
-    ].join("\n"),
-  }),
-
-  TX_REVERSED: (s) => ({
-    parse_mode: "HTML",
-    text: [
-      `🟤 <b>ย้อนกลับรายการ (REVERSED)</b> · <code>${escapeHtml(s.id)}</code>`,
-      `<blockquote>💵 ยอดสลิป: <b>฿${fmtNum(s.thb)}</b> · <b>${fmtNum(s.usdt)} USDT</b>`,
-      `👤 โดย: <b>${escapeHtml(s.operator || "ADMIN")}</b> (${escapeHtml(s.reason || "ปรับปรุงรายการ")})</blockquote>`,
-    ].join("\n"),
-  }),
-
-  MISMATCH_STILL: (s) => ({
-    media: "alert.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🟠 <b>บัญชีในสลิปยังไม่ตรง PIN ปัจจุบัน</b>`,
-      `<blockquote>🏦 สลิป: <b>${escapeHtml(String(s.bank || "BANK").toUpperCase())}</b> · <code>${escapeHtml(s.account)}</code>`,
-      `📌 PIN: <b>${escapeHtml(s.pin_bank || "{{PIN_BANK}}")}</b> · <code>${escapeHtml(s.pin_account || "{{PIN_ACCOUNT}}")}</code></blockquote>`,
-    ].join("\n"),
-  }),
-
-  MISMATCH_CLEARED: (s) => ({
-    media: "in.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🟢 <b>ตรวจสอบซ้ำผ่าน · บัญชีตรง PIN แล้ว</b>`,
-      `<blockquote>💵 ยอดรับ: <b>฿${fmtNum(s.thb)}</b> → 🪙 <code>${fmtNum(s.usdt)}</code> <b>USDT</b></blockquote>`,
-    ].join("\n"),
-  }),
-
-  OVERRIDE_SUCCESS: (s) => ({
-    media: "in.mp4",
-    parse_mode: "HTML",
-    text: [
-      `⚡ <b>อนุมัติพิเศษพร้อมโอน (OVERRIDE)</b>`,
-      `<blockquote>💵 ยอดรับ: <b>฿${fmtNum(s.thb)}</b> → 🪙 <code>${fmtNum(s.usdt)}</code> <b>USDT</b>`,
-      `👤 โดย: <b>${escapeHtml(s.operator || "OPERATOR")}</b>${s.time ? ` (${escapeHtml(s.time)})` : ""}`,
-      `📝 เหตุผล: ${escapeHtml(s.reason || "ยืนยันโดยเจ้าหน้าที่")}</blockquote>`,
-    ].join("\n"),
-  }),
-
-  SUMMARY: (s) => ({
-    media: "rate.mp4",
-    parse_mode: "HTML",
-    text: [
-      `📊 <b>CE VAULT · รอบ ${escapeHtml(s.cycle_current)}</b>`,
-      `<blockquote>💳 วงเงินรับ: <b>฿${fmtNum(s.limit, 0)}</b>`,
-      `📈 ใช้ไปแล้ว: <b>฿${fmtNum(s.used, 0)}</b> <i>(คงเหลือ ฿${fmtNum(s.remaining, 0)})</i>`,
-      `💱 เรทขาย: <b>${fmtNum(s.rate)}</b> THB/USDT</blockquote>`,
-    ].join("\n"),
-  }),
-
-  CYCLE_SUMMARY: (s) => ({
-    parse_mode: "HTML",
-    text: [
-      `📊 <b>สรุปรอบงาน · ${escapeHtml(s.cycle_current)}</b>`,
-      `<blockquote>💵 รับรวม: <b>฿${fmtNum(s.thb ?? s.used, 0)}</b> / ฿${fmtNum(s.limit, 0)}`,
-      `✅ โอนแล้ว: <b>${fmtNum(s.usdt)} USDT</b>`,
-      `⏳ ค้างโอน: <b>${fmtNum(s.usdt_expected)} USDT</b> <i>(ขาด ${fmtNum(s.usdt_short)} USDT)</i>`,
-      `✨ กำไรรอบนี้: <b>฿${fmtNum(s.profit ?? 0)}</b> <i>(@ ${fmtNum(s.rate)})</i></blockquote>`,
-    ].join("\n"),
-  }),
-
-  NEW_CYCLE_BLOCKED: (s) => ({
-    media: "alert.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🔴 <b>ปิดรอบไม่ได้ · ยังมีรายการค้าง</b>`,
-      `<blockquote>⏳ รอโอน: <b>${s.count_pending ?? 0}</b> · 🔴 ส่งขาด: <b>${s.count_short ?? 0}</b> · 🟡 พร้อมโอน: <b>${s.count_ready ?? 0}</b></blockquote>`,
-      `<i>กรุณาเคลียร์รายการค้างก่อนเปิดรอบใหม่</i>`,
-    ].join("\n"),
-  }),
-
-  NEW_CYCLE_OPENED: (s) => ({
-    media: "pin.mp4",
-    parse_mode: "HTML",
-    text: [
-      `🟢 <b>เปิดรอบใหม่สำเร็จ · ${escapeHtml(s.cycle_new)}</b>`,
-      `<blockquote>🔁 ปิดรอบเดิม: <b>${escapeHtml(s.cycle_current)}</b>`,
-      `💳 วงเงินรอบใหม่: <b>฿${fmtNum(s.limit, 0)}</b></blockquote>`,
-    ].join("\n"),
-  }),
+    PIN_CARD: (s) => formatPinCard(s),
+    TODAY_SUMMARY: (s) => formatTodaySummaryCard(s),
+    LIVE_BOT_TEST: (s) => ({
+        media: "rate.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("ทดสอบบอท", s.cycle),
+            `🟢 เชื่อมต่อระบบแจ้งเตือนสำเร็จ`,
+            SUB_DIV,
+            `📌 บัญชี PIN  <b>${escapeHtml(s.bankCode)}</b> · <code>${escapeHtml(s.account)}</code>`,
+            `💱 เรทห้อง (Sell Rate)  <b>${fmtClean(s.rate)}</b>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    OCR_LOADING: () => ({
+        media: "ocr.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("กำลังอ่านสลิป"),
+            `🔍 กำลังตรวจยอด วันที่ และบัญชีรับเงินอัตโนมัติ...`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    OCR_READY: (s) => formatTxCard({
+        id: s.id,
+        room: s.room,
+        statusLine: "🟢 สลิปผ่านการตรวจ · พร้อมโอน (READY)",
+        thb: s.thb,
+        rate: s.rate,
+        usdtExpected: s.usdt,
+        usdtSent: s.usdt_sent ?? 0,
+        bank: s.bank,
+        account: s.account,
+        slipTime: s.slip_time,
+        media: "in.mp4",
+    }),
+    OCR_FAIL: () => ({
+        media: "alert.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("อ่านสลิปไม่สำเร็จ"),
+            `🔴 ไม่สามารถอ่านข้อมูลจากรูปสลิปได้`,
+            SUB_DIV,
+            `⚠️ กรุณาถ่ายหรือส่งรูปสลิปต้นฉบับที่ชัดเจนอีกครั้ง`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    OCR_LOW_CONFIDENCE: (s) => formatTxCard({
+        id: s.id,
+        room: s.room,
+        statusLine: "🟡 รอตรวจสอบก่อนบันทึก (REVIEW)",
+        thb: s.thb,
+        rate: s.rate,
+        usdtExpected: s.usdt,
+        bank: s.bank,
+        account: s.account,
+        slipTime: s.slip_time,
+        blocked: true,
+        alertLine: "ภาพสลิปไม่ชัดเจน กรุณาตรวจสอบก่อนกดยืนยัน",
+        media: "match.mp4",
+    }),
+    SLIP_DATE_MISMATCH: (s) => formatTxCard({
+        id: s.id,
+        room: s.room,
+        statusLine: "🔴 วันที่สลิปไม่ตรงกับวันนี้ (DATE HOLD)",
+        thb: s.thb,
+        rate: s.rate,
+        usdtExpected: s.usdt,
+        bank: s.bank,
+        account: s.account,
+        slipTime: s.slip_time,
+        blocked: true,
+        alertLine: "เวลาในสลิปไม่ตรงกับวันปัจจุบัน · พักรายการอัตโนมัติ",
+        media: "alert.mp4",
+    }),
+    BANK_MISMATCH: (s) => ({
+        media: "alert.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("แจ้งเตือนบัญชีไม่ตรง", s.room),
+            `🚨 <b>บัญชีในสลิปไม่ตรง PIN วันนี้</b>`,
+            SUB_DIV,
+            `🟢 ยอดรับ (Total In)  <b>${fmtClean(s.thb)} THB</b>`,
+            `🎯 ประเมินโอน  <b>${fmtClean(s.usdt)} USDT</b> <i>(พักโอน)</i>`,
+            SUB_DIV,
+            `🏦 สลิป  <b>${escapeHtml(String(s.bank || "BANK").toUpperCase())}</b> · <code>${escapeHtml(s.account)}</code>`,
+            `📌 PIN วันนี้  <b>${escapeHtml(s.pin_bank || "NONE")}</b> · <code>${escapeHtml(s.pin_account || "-")}</code>`,
+            SUB_DIV,
+            `⚠️ <b>กรุณาตรวจสอบบัญชีรับเงินก่อนอนุมัติ</b>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    DUPLICATE: (s) => ({
+        media: "alert.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("พบสลิปซ้ำ", s.room),
+            `🟣 บล็อกสลิปซ้ำในระบบอัตโนมัติ`,
+            SUB_DIV,
+            `🆔 รายการเดิม  <code>${escapeHtml(s.id)}</code>`,
+            `💵 ยอดเงิน  <b>${fmtClean(s.thb)} THB</b> (${fmtClean(s.usdt)} USDT)`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    RATE_CHANGED: (s) => ({
+        media: "rate.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("อัปเดตเรทห้อง", s.room),
+            `💱 เรทขาย (Sell Rate)  <b>${fmtClean(s.rate)}</b>`,
+            ...(s.thb ? [`📊 ยอดรับ (Total In)  <b>${fmtClean(s.thb)} THB</b>`] : []),
+            ...(s.usdt ? [`🎯 ต้องส่ง (Should Send)  <b>${fmtClean(s.usdt)} USDT</b>`] : []),
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    TX_PENDING: (s) => formatTxCard({
+        id: s.id,
+        room: s.room,
+        statusLine: "⏳ อยู่ระหว่างรอโอน (WAIT)",
+        thb: s.thb,
+        rate: s.rate,
+        usdtExpected: s.usdt_expected ?? s.usdt,
+        usdtSent: s.usdt_sent ?? 0,
+        bank: s.bank,
+        account: s.account,
+        slipTime: s.slip_time,
+        media: "wait.mp4",
+    }),
+    TX_SETTLED: (s) => formatTxCard({
+        id: s.id,
+        room: s.room,
+        statusLine: "🎉 โอนเหรียญครบสมบูรณ์ (Settled)",
+        thb: s.thb,
+        rate: s.rate,
+        usdtExpected: s.usdt_expected ?? s.usdt,
+        usdtSent: s.usdt_sent ?? s.usdt,
+        bank: s.bank,
+        account: s.account,
+        slipTime: s.slip_time,
+        media: "settled.mp4",
+    }),
+    TX_SHORT: (s) => formatTxCard({
+        id: s.id,
+        room: s.room,
+        statusLine: "🔴 โอนเหรียญยังไม่ครบ (SHORT)",
+        thb: s.thb,
+        rate: s.rate,
+        usdtExpected: s.usdt_expected,
+        usdtSent: s.usdt_sent,
+        bank: s.bank,
+        account: s.account,
+        slipTime: s.slip_time,
+        alertLine: `ยอดขาด ${fmtClean(s.usdt_short)} USDT · รอส่งชดเชย`,
+        media: "alert.mp4",
+    }),
+    LIMIT_EXCEEDED: (s) => ({
+        media: "alert.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("ยอดรับเกินวงเงิน", s.room),
+            `🔴 <b>ยอดรับเกินวงเงินรอบนี้ (LIMIT HOLD)</b>`,
+            SUB_DIV,
+            `💵 สลิปนี้  <b>+${fmtClean(s.thb)} THB</b>`,
+            `📊 ใช้ไปแล้ว  <b>${fmtClean(s.used, 0)}</b> / ${fmtClean(s.limit, 0)} THB`,
+            SUB_DIV,
+            `⚠️ <b>กรุณาเปิดรอบใหม่หรือสลับบัญชี PIN</b>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    TX_READY: (s) => formatTxCard({
+        id: s.id,
+        room: s.room,
+        statusLine: "🟢 ยืนยันสลิป · พร้อมโอน (READY)",
+        thb: s.thb,
+        rate: s.rate,
+        usdtExpected: s.usdt,
+        usdtSent: 0,
+        bank: s.bank,
+        account: s.account,
+        slipTime: s.slip_time,
+        media: "in.mp4",
+    }),
+    TX_QUEUED: (s) => formatTxCard({
+        id: s.id,
+        room: s.room,
+        statusLine: "⏳ เข้าคิวรอโอน (PENDING)",
+        thb: s.thb,
+        rate: s.rate,
+        usdtExpected: s.usdt,
+        usdtSent: s.usdt_sent ?? 0,
+        bank: s.bank,
+        account: s.account,
+        slipTime: s.slip_time,
+        media: "wait.mp4",
+    }),
+    TX_SHORT_RECOVERY: (s) => ({
+        media: "wait.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock(s.id ? `โอนชดเชย ${s.id}` : "โอนชดเชย", s.room),
+            `🟡 รับโอนชดเชยแล้วบางส่วน`,
+            SUB_DIV,
+            `✅ รอบนี้ส่งเพิ่ม  <b>+${fmtClean(s.usdt_recovery)} USDT</b>`,
+            `⚠️ คงเหลือขาด  <b>${fmtClean(s.usdt_short)} USDT</b>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    TX_SHORT_RESOLVED: (s) => ({
+        media: "settled.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock(s.id ? `ชดเชยครบ ${s.id}` : "ชดเชยครบ", s.room),
+            `🎉 <b>โอนชดเชยครบสมบูรณ์ (Settled)</b>`,
+            SUB_DIV,
+            `✅ ส่งรวม  <b>${fmtClean(s.usdt_sent)}</b> / ${fmtClean(s.usdt_expected)} USDT`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    TX_OVERRUN: (s) => ({
+        media: "alert.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock(s.id ? `แจ้งเตือนโอนเกิน ${s.id}` : "แจ้งเตือนโอนเกิน", s.room),
+            `🚨 <b>บล็อกการโอนเกินยอด (OVERRUN)</b>`,
+            SUB_DIV,
+            `🚫 พยายามส่ง  <b>${fmtClean(s.attempt_usdt)} USDT</b>`,
+            `⏳ ค้างจริง  <b>${fmtClean(s.remaining_usdt)} USDT</b>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    TX_REJECTED: (s) => ({
+        media: "alert.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock(s.id ? `ปฏิเสธรายการ ${s.id}` : "ปฏิเสธรายการ", s.room),
+            `🚫 <b>ปฏิเสธสลิป (REJECTED)</b>`,
+            SUB_DIV,
+            `💵 ยอดเงิน  <b>${fmtClean(s.thb)} THB</b>`,
+            ...(s.reason ? [`⚠️ เหตุผล  <i>${escapeHtml(s.reason)}</i>`] : []),
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    TX_REVERSED: (s) => ({
+        media: "alert.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock(s.id ? `ย้อนรายการ ${s.id}` : "ย้อนรายการ", s.room),
+            `↩️ <b>ย้อนสถานะ (REVERSED)</b>`,
+            SUB_DIV,
+            `💵 ยอดเงิน  <b>${fmtClean(s.thb)} THB</b>`,
+            `⚠️ เหตุผล  <i>${escapeHtml(s.reason || "ยกเลิกรายการ")}</i>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    MISMATCH_STILL: (s) => ({
+        media: "alert.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("ตรวจซ้ำบัญชีไม่ตรง", s.room),
+            `🚨 <b>บัญชียังไม่ตรง PIN ปัจจุบัน</b>`,
+            SUB_DIV,
+            `🏦 สลิป  <b>${escapeHtml(String(s.bank || "BANK").toUpperCase())}</b> · <code>${escapeHtml(s.account)}</code>`,
+            `📌 PIN วันนี้  <b>${escapeHtml(s.pin_bank || "NONE")}</b> · <code>${escapeHtml(s.pin_account || "-")}</code>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    MISMATCH_CLEARED: (s) => ({
+        media: "in.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("ตรวจซ้ำผ่าน", s.room),
+            `🟢 <b>ตรงกับบัญชี PIN แล้ว · พร้อมโอน (READY)</b>`,
+            SUB_DIV,
+            `🟢 ยอดรับ (Total In)  <b>${fmtClean(s.thb)} THB</b>`,
+            `🎯 ต้องส่ง (Should Send)  <b>${fmtClean(s.usdt)} USDT</b>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    OVERRIDE_SUCCESS: (s) => ({
+        media: "in.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("อนุมัติพิเศษ", s.room),
+            `⚡ <b>อนุมัติพิเศษ (OVERRIDE) · พร้อมโอน</b>`,
+            SUB_DIV,
+            `🟢 ยอดรับ (Total In)  <b>${fmtClean(s.thb)} THB</b>`,
+            `🎯 ต้องส่ง (Should Send)  <b>${fmtClean(s.usdt)} USDT</b>`,
+            ...(s.operator ? [`👤 โดย  <b>${escapeHtml(s.operator)}</b>${s.time ? ` · ${escapeHtml(s.time)}` : ""}`] : []),
+            ...(s.reason ? [`📝 <i>${escapeHtml(s.reason)}</i>`] : []),
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    SUMMARY: (s) => ({
+        media: "summary.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("สรุปยอดรอบ", s.cycle_current),
+            `📊 วงเงินรอบ (Limit)  <b>${fmtClean(s.limit, 0)} THB</b>`,
+            `🟢 ใช้ไปแล้ว (Used)  <b>${fmtClean(s.used, 0)} THB</b>`,
+            `⏳ คงเหลือ (Remaining)  <b>${fmtClean(s.remaining, 0)} THB</b>`,
+            SUB_DIV,
+            `💱 เรทห้อง (Sell Rate)  <b>${fmtClean(s.rate)}</b>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    CYCLE_SUMMARY: (s) => {
+        const shortVal = Number(s.usdt_short ?? 0);
+        const pendingVal = Number(s.usdt_expected ?? 0);
+        const remainUsdt = Math.max(0, pendingVal);
+        const remainThb = Math.round(remainUsdt * Number(s.rate || 0));
+        return {
+            media: "summary.mp4",
+            parse_mode: "HTML",
+            text: [
+                ...headerBlock("สรุปยอดรอบ", s.cycle_current),
+                `📊 ยอดรับรวม (Total In)  <b>${fmtClean(s.thb, 0)}</b> / ${fmtClean(s.limit, 0)} THB`,
+                `💱 เรทห้อง (Sell Rate)  <b>${fmtClean(s.rate)}</b>`,
+                SUB_DIV,
+                `✅ ส่งไปแล้ว (Sent)  <b>${fmtClean(s.usdt)} USDT</b>`,
+                `⏳ คงเหลือ (Remaining)  <b>${fmtClean(remainUsdt)} USDT</b>${shortVal > 0 ? ` <i>(ขาด ${fmtClean(shortVal)})</i>` : remainThb > 0 ? ` <i>(${fmtClean(remainThb, 0)} THB)</i>` : ""}`,
+                SUB_DIV,
+                `💰 กำไรสุทธิ (Net Profit)  <b>+${fmtClean(s.profit)} THB</b>`,
+                FOOTER_LINE,
+            ].join("\n"),
+        };
+    },
+    NEW_CYCLE_BLOCKED: (s) => ({
+        media: "alert.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("เปิดรอบใหม่ไม่สำเร็จ", s.cycle_current),
+            `🚫 <b>ยังมีรายการค้างไม่สามารถเปิดรอบใหม่ได้</b>`,
+            SUB_DIV,
+            `⏳ ค้างโอน  <b>${fmtClean(s.pending_count ?? 0, 0)} รายการ</b>`,
+            `🔴 ยอดขาด  <b>${fmtClean(s.short_count ?? 0, 0)} รายการ</b>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
+    NEW_CYCLE_OPENED: (s) => ({
+        media: "pin.mp4",
+        parse_mode: "HTML",
+        text: [
+            ...headerBlock("เปิดรอบใหม่สำเร็จ", s.cycle_next),
+            `🚀 <b>พร้อมรับยอดรอบ ${escapeHtml(s.cycle_next)}</b>`,
+            SUB_DIV,
+            `📊 วงเงินรอบ (Limit)  <b>${fmtClean(s.limit, 0)} THB</b>`,
+            `💱 เรทห้อง (Sell Rate)  <b>${fmtClean(s.rate)}</b>`,
+            FOOTER_LINE,
+        ].join("\n"),
+    }),
 };
