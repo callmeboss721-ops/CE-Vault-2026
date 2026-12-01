@@ -366,7 +366,9 @@ function buildRoomSummaryPayload(state, chatId, mode = 'summary') {
     totalOutUsdt: Number(sentUsdt.toFixed(2)),
     netProfitThb: Math.round(profitThb),
     remainingUsdt: Math.max(0, Number((ledgerShould - sentUsdt).toFixed(2))),
+    sellRate,
     txCount: ledgerActive.length,
+    updatedAt: nowHHMM(),
   };
 
   if (mode === 'summary') {
@@ -1145,6 +1147,7 @@ async function analyzeSlip({ fileId, chatId, operator }) {
       kind: 'ok',
       handled: 'slip-ocr',
       tx: newTx,
+      imgBuf,
       parsed,
       card: slipCardPayload,
       event: 'webhook-slip-ocr',
@@ -1247,8 +1250,8 @@ async function flushSlipBatch(chatId, slips) {
       }
     }
     if (o.kind === 'ok' && o.tx && o.tx.status === 'READY') {
-      // อ่านสลิปสำเร็จ → OCR_RESULT Live Data Banner (ตัวเลขจริงจากรายการ)
-      await sendLiveBannerCard(liveTxData('OCR_RESULT', o.tx, liveRoomLabelFor(chatId)), o.card, {
+      // อ่านสลิปสำเร็จ → OCR_RESULT Giant Hero-Number + ภาพสลิปจริงบน Cinema MP4
+      await sendLiveBannerCard({ ...liveTxData('OCR_RESULT', o.tx, liveRoomLabelFor(chatId)), slipImageBuffer: o.imgBuf }, o.card, {
         chatId,
         replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
         event: o.event,
