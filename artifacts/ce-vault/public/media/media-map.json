@@ -1,0 +1,38 @@
+{
+  "brand": "CE EMPIRE BOT / CE VAULT",
+  "edition": "Dribbble / Behance Cinema Motion Edition v5.0",
+  "total_clips": 19,
+  "telegram_method": "sendAnimation",
+  "media": {
+    "ocr": "media/ocr.mp4",
+    "ocr-match": "media/ocr-match.mp4",
+    "batch": "media/batch.mp4",
+    "match": "media/match.mp4",
+    "in": "media/in.mp4",
+    "alert": "media/alert.mp4",
+    "wait": "media/wait.mp4",
+    "outgoing": "media/outgoing.mp4",
+    "settled": "media/settled.mp4",
+    "ledger": "media/ledger.mp4",
+    "summary": "media/summary.mp4",
+    "rate": "media/rate.mp4",
+    "pin": "media/pin.mp4",
+    "pin-pinned": "media/pin-pinned.mp4",
+    "pin-kbank": "media/pin-kbank.mp4",
+    "pin-scb": "media/pin-scb.mp4",
+    "pin-bbl": "media/pin-bbl.mp4",
+    "pin-ktb": "media/pin-ktb.mp4",
+    "pin-bay": "media/pin-bay.mp4"
+  },
+  "cinema_bases": {
+    "alert": "bases/cinema-alert.jpg",
+    "in": "bases/cinema-in.jpg",
+    "ledger": "bases/cinema-ledger.jpg",
+    "ocr": "bases/cinema-ocr.jpg",
+    "outgoing": "bases/cinema-outgoing.jpg",
+    "pin": "bases/cinema-pin.jpg",
+    "review": "bases/cinema-review.jpg",
+    "settled": "bases/cinema-settled.jpg",
+    "wait": "bases/cinema-wait.jpg"
+  }
+}

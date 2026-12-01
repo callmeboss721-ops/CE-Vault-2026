@@ -30,6 +30,7 @@ import {
 } from './autoconfig.mjs';
 import {
   renderPinnedAccountCard,
+  renderPinnedAccountMp4,
   getSummaryBannerPath,
 } from './render-pin-card.mjs';
 import {
@@ -50,6 +51,8 @@ import { formatBatchCard, SlipBatchCollector } from './ce-vault-batch-cards.mjs'
 import {
   renderLiveBannerMp4,
   renderLiveBannerPng,
+  renderGiantTxBannerMp4,
+  renderGiantTxBannerPng,
   renderUsdtSlipOcrMp4,
   renderUsdtSlipOcrBanner,
   liveBannerCache,
@@ -593,6 +596,90 @@ async function sendLiveBannerCard(data, payload, { chatId, replyMarkup, event = 
 }
 
 // อัปเดตการ์ดเดิม (message_id เดิม) ด้วย Live Data Banner — ไม่สร้างข้อความใหม่
+const STEP_POSTER_FOR = {
+  OCR: 'cinema-ocr.jpg',
+  REVIEW: 'cinema-review.jpg',
+  IN: 'cinema-in.jpg',
+  ALERT: 'cinema-alert.jpg',
+  WAIT: 'cinema-wait.jpg',
+  OUTGOING: 'cinema-outgoing.jpg',
+  SETTLED: 'cinema-settled.jpg',
+};
+
+function stepPosterPath(step) {
+  const p = path.join(LIVE_POSTER_DIR, STEP_POSTER_FOR[step] || '');
+  return STEP_POSTER_FOR[step] && fs.existsSync(p) ? p : getSummaryBannerPath();
+}
+
+async function prepareGiantStepBanner(step, tx, roomLabel, slipImageBuffer) {
+  if (!tx || LIVE_BANNER_MODE === 'off') return null;
+  const input = {
+    step,
+    txId: tx.id,
+    room: liveRoomTag(roomLabel),
+    thb: Number(tx.thb || 0),
+    usdt: Number((step === 'SETTLED' ? tx.usdtSent || tx.usdtExpected : tx.usdtExpected) || 0),
+    rate: Number(tx.rate || 0),
+    bankCode: String(tx.bank || 'BANK'),
+    slipImageBuffer,
+  };
+  const poster = stepPosterPath(step);
+  if (LIVE_BANNER_MODE === 'png') {
+    const buffer = await renderGiantTxBannerPng(input, poster);
+    return { buffer, format: 'png', cacheKey: `step-png-${step}-${tx.id}-${tx.thb}` };
+  }
+  const rendered = await renderGiantTxBannerMp4(input, LIVE_MEDIA_DIR, poster);
+  return { ...rendered, fileId: liveBannerCache.get(rendered.cacheKey)?.fileId || null };
+}
+
+async function sendGiantStepCard(step, tx, payload, { chatId, replyMarkup, event = 'step-banner', semantic = 'none', slipImageBuffer } = {}) {
+  let prepared = null;
+  try {
+    prepared = await prepareGiantStepBanner(step, tx, liveRoomLabelFor(chatId), slipImageBuffer);
+  } catch (err) {
+    console.warn('[giant-step] render failed:', err?.message || err);
+  }
+  if (!prepared) {
+    return sendTelegramPayload(CFG, payload, { event, overrideChatId: chatId, replyMarkup, semantic });
+  }
+  const res = await sendTelegramLiveBanner(CFG, {
+    buffer: prepared.buffer,
+    fileId: prepared.fileId,
+    format: prepared.format,
+    caption: payload.text,
+    event: `${event}:${step}`,
+    overrideChatId: chatId,
+    replyMarkup,
+    semantic,
+  });
+  rememberLiveBanner(prepared, res);
+  return res;
+}
+
+async function editGiantStepCard(step, tx, caption, { chatId, messageId, replyMarkup } = {}) {
+  let prepared = null;
+  try {
+    prepared = await prepareGiantStepBanner(step, tx, liveRoomLabelFor(chatId));
+  } catch (err) {
+    console.warn('[giant-step] edit render failed:', err?.message || err);
+  }
+  if (!prepared) {
+    const stepMedia = { REVIEW: 'match.mp4', IN: 'in.mp4', ALERT: 'alert.mp4', WAIT: 'wait.mp4', OUTGOING: 'outgoing.mp4', SETTLED: 'settled.mp4' }[step] || 'in.mp4';
+    return editTelegramMedia(CFG, { chatId, messageId, media: stepMedia, caption, replyMarkup });
+  }
+  const res = await editTelegramLiveBanner(CFG, {
+    chatId,
+    messageId,
+    buffer: prepared.buffer,
+    fileId: prepared.fileId,
+    format: prepared.format,
+    caption,
+    replyMarkup,
+  });
+  rememberLiveBanner(prepared, res);
+  return res;
+}
+
 async function editLiveBannerCard(data, caption, { chatId, messageId, replyMarkup, fast = false } = {}) {
   let prepared = null;
   try {
@@ -685,29 +772,43 @@ async function sendAndPinAccountCard({
 
   let sent;
   try {
-    const imgBuffer = await renderPinnedAccountCard({
+    const pinInput = {
       bankCode: resolvedCode,
       bankNameTh: meta?.fullThai ? `ธนาคาร${meta.fullThai.replace(/^ธนาคาร/, '')}` : thaiBank,
       account,
       holder,
       limitThb,
       rate,
-    });
-    sent = await sendTelegramPhoto(CFG, {
-      photoBuffer: imgBuffer,
-      filename: `pin-${resolvedCode.toLowerCase()}.png`,
-      caption: pinPayload.text,
-      event,
-      overrideChatId: chatId || undefined,
-      replyMarkup: kb,
-      effectId: TG_EFFECTS.fire,
-    });
+    };
+    if (LIVE_BANNER_MODE !== 'off' && LIVE_BANNER_MODE !== 'png') {
+      const animPin = await renderPinnedAccountMp4(pinInput);
+      sent = await sendTelegramLiveBanner(CFG, {
+        buffer: animPin.buffer,
+        format: animPin.format,
+        caption: pinPayload.text,
+        event,
+        overrideChatId: chatId || undefined,
+        replyMarkup: kb,
+        semantic: 'pin',
+      });
+    } else {
+      const imgBuffer = await renderPinnedAccountCard(pinInput);
+      sent = await sendTelegramPhoto(CFG, {
+        photoBuffer: imgBuffer,
+        filename: `pin-${resolvedCode.toLowerCase()}.png`,
+        caption: pinPayload.text,
+        event,
+        overrideChatId: chatId || undefined,
+        replyMarkup: kb,
+        semantic: 'pin',
+      });
+    }
   } catch {
     sent = await sendTelegramPayload(CFG, pinPayload, {
       event,
       overrideChatId: chatId || undefined,
       replyMarkup: kb,
-      effectId: TG_EFFECTS.fire,
+      semantic: 'pin',
     });
   }
 
@@ -1359,6 +1460,17 @@ async function flushSlipBatch(chatId, slips) {
         replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
         event: o.event,
         semantic: 'ocr_ready',
+      });
+      return;
+    }
+    if (o.kind === 'ok' && o.tx && LIVE_BANNER_MODE !== 'off') {
+      const stepKind = o.tx.status === 'MISMATCH' ? 'ALERT' : 'REVIEW';
+      await sendGiantStepCard(stepKind, o.tx, o.card, {
+        chatId,
+        replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
+        event: o.event,
+        semantic: 'none',
+        slipImageBuffer: o.imgBuf,
       });
       return;
     }
@@ -2467,29 +2579,43 @@ const server = http.createServer(async (req, res) => {
 
           let sent;
           try {
-            const imgBuffer = await renderPinnedAccountCard({
+            const rotInput = {
               bankCode: targetBank.code,
               bankNameTh: meta?.fullThai ? `ธนาคาร${meta.fullThai.replace(/^ธนาคาร/, '')}` : targetBank.thaiBank,
               account: targetBank.account,
               holder: targetBank.holder,
               limitThb: targetBank.dailyLimitThb,
               rate: room.rate || state.rate,
-            });
-            sent = await sendTelegramPhoto(CFG, {
-              photoBuffer: imgBuffer,
-              filename: `pin-${targetBank.code.toLowerCase()}.png`,
-              caption: pinPayload.text,
-              event: 'cb-bank-rotate',
-              overrideChatId: cbChatId,
-              replyMarkup: rateAndSummaryKeyboard(),
-              effectId: TG_EFFECTS.fire,
-            });
+            };
+            if (LIVE_BANNER_MODE !== 'off' && LIVE_BANNER_MODE !== 'png') {
+              const animPin = await renderPinnedAccountMp4(rotInput);
+              sent = await sendTelegramLiveBanner(CFG, {
+                buffer: animPin.buffer,
+                format: animPin.format,
+                caption: pinPayload.text,
+                event: 'cb-bank-rotate',
+                overrideChatId: cbChatId,
+                replyMarkup: rateAndSummaryKeyboard(),
+                semantic: 'pin',
+              });
+            } else {
+              const imgBuffer = await renderPinnedAccountCard(rotInput);
+              sent = await sendTelegramPhoto(CFG, {
+                photoBuffer: imgBuffer,
+                filename: `pin-${targetBank.code.toLowerCase()}.png`,
+                caption: pinPayload.text,
+                event: 'cb-bank-rotate',
+                overrideChatId: cbChatId,
+                replyMarkup: rateAndSummaryKeyboard(),
+                semantic: 'pin',
+              });
+            }
           } catch {
             sent = await sendTelegramPayload(CFG, pinPayload, {
               event: 'cb-bank-rotate',
               overrideChatId: cbChatId,
               replyMarkup: rateAndSummaryKeyboard(),
-              effectId: TG_EFFECTS.fire,
+              semantic: 'pin',
             });
           }
           let pinRes = null;
@@ -2764,7 +2890,10 @@ const server = http.createServer(async (req, res) => {
             matched ? `🟢 ${tx.id} ตรงกับ PIN ปัจจุบันแล้ว` : `🟠 บัญชียังไม่ตรง PIN (${pinCode || 'No PIN'})`
           );
           const kb = keyboardForStatus(tx.status, tx.id);
-          const edited = await updateCardInPlace(cbChatId, cbMsgId, cardPayload.text, kb);
+          const edited =
+            LIVE_BANNER_MODE !== 'off'
+              ? await editGiantStepCard(matched ? 'IN' : 'ALERT', tx, cardPayload.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
+              : await updateCardInPlace(cbChatId, cbMsgId, cardPayload.text, kb);
           return sendJson(res, 200, { ok: true, handled: 'cb-mismatch-recheck', matched, edited });
         }
 
@@ -2897,7 +3026,10 @@ const server = http.createServer(async (req, res) => {
             });
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `✅ ยืนยัน ${tx.id} พร้อมโอนแล้ว`);
-            const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
+            const edited =
+              LIVE_BANNER_MODE !== 'off'
+                ? await editGiantStepCard('IN', tx, card.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
+                : await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-confirm', edited });
           }
 
@@ -2916,7 +3048,10 @@ const server = http.createServer(async (req, res) => {
             });
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `⚡ อนุมัติพิเศษ ${tx.id} สำเร็จ`);
-            const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
+            const edited =
+              LIVE_BANNER_MODE !== 'off'
+                ? await editGiantStepCard('IN', tx, card.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
+                : await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-override', edited });
           }
 
@@ -2937,7 +3072,10 @@ const server = http.createServer(async (req, res) => {
             });
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `⏳ ${tx.id} อยู่ในคิวรอโอน USDT`);
-            const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
+            const edited =
+              LIVE_BANNER_MODE !== 'off'
+                ? await editGiantStepCard('WAIT', tx, card.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
+                : await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-queue', edited });
           }
 
@@ -2999,7 +3137,10 @@ const server = http.createServer(async (req, res) => {
             });
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `⚠️ บันทึกสถานะโอนขาด -${shortDiff.toFixed(2)} USDT`);
-            const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
+            const edited =
+              LIVE_BANNER_MODE !== 'off'
+                ? await editGiantStepCard('WAIT', tx, card.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
+                : await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-short', shortDiff, edited });
           }
 
@@ -3056,7 +3197,10 @@ const server = http.createServer(async (req, res) => {
             });
             const kb = keyboardForStatus(tx.status, tx.id);
             await answerCallbackQuery(CFG, cb.id, `🚫 ปฏิเสธ ${tx.id} แล้ว`);
-            const edited = await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
+            const edited =
+              LIVE_BANNER_MODE !== 'off'
+                ? await editGiantStepCard('ALERT', tx, card.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
+                : await updateCardInPlace(cbChatId, cbMsgId, card.text, kb);
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-reject', edited });
           }
         }
@@ -3881,12 +4025,21 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
       saveState(state);
       if (CFG.notifyEvents.onNewCycle) {
         void (async () => {
-          await sendTelegramPhoto(CFG, {
-            photoPath: getSummaryBannerPath(),
-            caption: closedCyclePayload.text,
-            event: 'cycle-summary',
-            replyMarkup: rateAndSummaryKeyboard(),
-          });
+          await sendLiveBannerCard(
+            {
+              kind: 'TODAY_LEDGER',
+              room: oldCycle,
+              totalInThb: Math.round(summary.receivedThb),
+              totalOutUsdt: Number(summary.sentUsdt.toFixed(2)),
+              remainingUsdt: Number(summary.pendingUsdt.toFixed(2)),
+              netProfitThb: Math.round(summary.profitThb),
+              sellRate: state.rate,
+              txCount: summary.counts.SETTLED,
+              updatedAt: nowHHMM(),
+            },
+            closedCyclePayload,
+            { replyMarkup: rateAndSummaryKeyboard(), event: 'cycle-summary', semantic: 'summary' }
+          );
           await sendTelegramPayload(
             CFG,
             CE_TEMPLATES.NEW_CYCLE_OPENED({
