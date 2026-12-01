@@ -405,6 +405,24 @@ export default function App() {
     }
   }
 
+  async function submitSlipPayload(payload: {
+    thb: number;
+    bank: string;
+    account: string;
+    sender: string;
+    confidence: number;
+    slipDate: string;
+    forceDuplicate?: boolean;
+  }) {
+    const res = await fetch('/api/transactions/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    return { res, data };
+  }
+
   async function handleSlipImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -424,17 +442,42 @@ export default function App() {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        showToast(`❌ OCR ไม่สำเร็จ: ${data.message || data.error || 'Error'}`);
+        showToast(`❌ อ่านสลิปไม่สำเร็จ: ${data.message || data.error || 'Error'}`);
         return;
       }
       const p = data.parsed || {};
+      const conf = Number(data.ocr?.confidence ?? p.confidence ?? 0);
       if (p.thb > 0) setScanThb(String(p.thb));
       if (p.bank) setScanBank(String(p.bank));
       if (p.account) setScanAccount(String(p.account));
       if (p.sender) setScanSender(String(p.sender));
       if (p.slipDate) setScanSlipDate(String(p.slipDate));
-      if (typeof p.confidence === 'number') setScanConfidence(String(p.confidence));
-      showToast(`🧠 OpenThai 2.1 OCR อ่านสลิปแล้ว (${data.ocr?.confidence ?? p.confidence}% · ${p.bank || ''} ฿${p.thb || 0}) — ตรวจข้อมูลแล้วกดรับสลิป`);
+      setScanConfidence(String(conf));
+
+      // Auto-confirm into queue immediately when confidence >= 90% and amount + PIN exist
+      if (conf >= 90 && Number(p.thb) > 0 && summary?.pinnedBank?.account) {
+        const sub = await submitSlipPayload({
+          thb: Number(p.thb),
+          bank: String(p.bank || scanBank),
+          account: String(p.account || scanAccount),
+          sender: String(p.sender || scanSender || 'ลูกค้า'),
+          confidence: conf,
+          slipDate: String(p.slipDate || scanSlipDate),
+        });
+        if (sub.res.ok && sub.data.tx) {
+          setSummary(sub.data.summary);
+          setTransactions(sub.data.transactions);
+          setSelectedTxId(sub.data.tx.id);
+          fetchSettings();
+          showToast(`🐇 ซิมเน็ตกระต่าย รับสลิป ${sub.data.tx.id} เรียบร้อย (${sub.data.tx.status})`);
+          return;
+        }
+      }
+      showToast(
+        conf >= 90
+          ? `🐇 ซิมเน็ตกระต่าย อ่านสลิปเรียบร้อย (${p.bank || ''} ฿${p.thb || 0}) — พร้อมยืนยันได้เลย`
+          : `🐇 ซิมเน็ตกระต่าย อ่านสลิปแล้ว — กรุณาตรวจข้อมูลก่อนกดยืนยัน`
+      );
     } catch (err) {
       showToast(`❌ อ่านรูปสลิปไม่สำเร็จ: ${String(err)}`);
     } finally {
@@ -445,20 +488,15 @@ export default function App() {
   async function handleScanSubmit(forceDuplicate = false) {
     setLoadingAction('scan');
     try {
-      const res = await fetch('/api/transactions/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          thb: Number(scanThb),
-          bank: scanBank,
-          account: scanAccount,
-          sender: scanSender,
-          confidence: Number(scanConfidence),
-          slipDate: scanSlipDate,
-          forceDuplicate,
-        }),
+      const { res, data } = await submitSlipPayload({
+        thb: Number(scanThb),
+        bank: scanBank,
+        account: scanAccount,
+        sender: scanSender,
+        confidence: Number(scanConfidence),
+        slipDate: scanSlipDate,
+        forceDuplicate,
       });
-      const data = await res.json();
       if (!res.ok) {
         setScanResultMsg(data.error === 'ocr_failed' ? MSG.OCR_FAIL() : `❌ ${data.message || data.error || 'รับสลิปไม่สำเร็จ'}`);
         showToast(`❌ ${data.message || 'อ่านสลิปล้มเหลว'}`);
@@ -2160,9 +2198,9 @@ export default function App() {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                 <div>
-                  <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--t1)' }}>📷 รับสลิปใหม่ (Scan Slip)</div>
+                  <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--t1)' }}>📷 รับสลิปใหม่ · 🐇 ซิมเน็ตกระต่าย</div>
                   <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
-                    รองรับอ่านรูปสลิปจริงด้วย OpenThai 2.1 OCR · ตรวจบัญชี PIN ({summary?.pinnedBank.code || 'ยังไม่ตั้ง'}) อัตโนมัติ
+                    ระบบอ่านรูปสลิปอัตโนมัติ (ซิมเน็ตกระต่าย) · สลิปชัดเจนยืนยันเข้าคิวให้อัตโนมัติ · PIN ({summary?.pinnedBank.code || 'ยังไม่ตั้ง'})
                   </div>
                 </div>
                 <label
@@ -2180,7 +2218,7 @@ export default function App() {
                     opacity: loadingAction === 'scan-ocr' ? 0.7 : 1,
                   }}
                 >
-                  {loadingAction === 'scan-ocr' ? '⏳ กำลังอ่านสลิป...' : '🧠 อัปโหลดรูปสลิป (OpenThai 2.1 OCR)'}
+                  {loadingAction === 'scan-ocr' ? '⏳ กำลังอ่านสลิป...' : '🐇 อัปโหลดรูปสลิป (ซิมเน็ตกระต่าย)'}
                   <input
                     type="file"
                     accept="image/*"

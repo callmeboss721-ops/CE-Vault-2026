@@ -698,12 +698,12 @@ const server = http.createServer(async (req, res) => {
       const ext = /\.png$/i.test(String(body.filename || '')) ? '.png' : '.jpg';
       const ocr = await runOpenThaiOcrBuffer(buf, ext);
       if (!ocr.ok) {
-        return sendJson(res, 503, { ok: false, error: ocr.error || 'ocr_unavailable', message: ocr.message || 'OpenThai 2.1 OCR ไม่พร้อมใช้งาน' });
+        return sendJson(res, 503, { ok: false, error: ocr.error || 'ocr_unavailable', message: 'ระบบอ่านสลิป ซิมเน็ตกระต่าย ไม่พร้อมใช้งานชั่วคราว' });
       }
       const parsed = parseThaiSlipText(ocr.text, ocr.confidence, state.pinnedBank?.code || '');
       return sendJson(res, 200, {
         ok: true,
-        ocr: { engine: ocr.engine, text: ocr.text, confidence: ocr.confidence, lineCount: ocr.lineCount },
+        ocr: { engine: 'rabbit-net', text: ocr.text, confidence: ocr.confidence, lineCount: ocr.lineCount },
         parsed,
       });
     }
@@ -747,20 +747,20 @@ const server = http.createServer(async (req, res) => {
       }
 
       let status = 'READY';
-      let notes = 'OCR ✓, Bank Match ✓, Limit ✓';
+      let notes = '🐇 ซิมเน็ตกระต่าย ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓';
 
       if (confidence < 60) {
         return sendJson(res, 422, {
           ok: false,
           error: 'ocr_failed',
-          message: 'อ่านสลิปไม่สำเร็จ ความแม่นยำต่ำกว่า 60% (OCR Confidence < 60%)',
+          message: 'อ่านสลิปไม่สำเร็จ กรุณาถ่ายรูปสลิปใหม่ให้ชัดเจน',
         });
       } else if (dateMismatch) {
         status = 'REVIEW';
         notes = `วันที่สลิปไม่ตรง (${slipDate}) — เวลาไม่ตรงกับปัจจุบัน (Slip Date Mismatch)`;
-      } else if (confidence < 80) {
+      } else if (confidence < 90) {
         status = 'REVIEW';
-        notes = `ความแม่นยำ OCR ต่ำ (${confidence}% · Low Confidence) — รอตรวจสอบ (Review Required)`;
+        notes = 'สลิปไม่ชัดเจน — รอตรวจสอบก่อนยืนยัน (Review Required)';
       } else if (!bankMatchesPin) {
         status = 'MISMATCH';
         notes = `บัญชีในสลิป (Slip) ${bank} (${account}) ≠ บัญชี PIN วันนี้ (${state.pinnedBank.code} · ${state.pinnedBank.account})`;
@@ -828,7 +828,7 @@ const server = http.createServer(async (req, res) => {
             })
           : status === 'REVIEW'
           ? formatCeTransactionCard({
-              statusLine: `🟡 รอตรวจสอบสลิป (REVIEW · OCR ${confidence}%)`,
+              statusLine: '🟡 รอตรวจสอบสลิปก่อนยืนยัน (REVIEW)',
               thb,
               rate: state.rate,
               usdtExpected,
@@ -840,7 +840,7 @@ const server = http.createServer(async (req, res) => {
               alertLine: 'กรุณาตรวจสอบสลิปก่อนยืนยัน',
             })
           : formatCeTransactionCard({
-              statusLine: '🟡 พร้อมยืนยันโอน (READY)',
+              statusLine: '🟢 สลิปผ่านการตรวจ พร้อมยืนยันโอน (READY)',
               thb,
               rate: state.rate,
               usdtExpected,
@@ -1212,7 +1212,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // 1b. Auto-OCR slip photo sent in Telegram group/chat via OpenThai 2.1 OCR Text
+      // 1b. Auto-OCR slip photo sent in Telegram group/chat (ซิมเน็ตกระต่าย)
       if (Array.isArray(msg?.photo) && msg.photo.length > 0 && CFG.integrations.telegram.botToken) {
         const bestPhoto = msg.photo[msg.photo.length - 1];
         try {
@@ -1226,15 +1226,16 @@ const server = http.createServer(async (req, res) => {
             if (ocr.ok) {
               const parsed = parseThaiSlipText(ocr.text, ocr.confidence, state.pinnedBank?.code || '');
               if (parsed.thb > 0) {
+                const autoReady = parsed.confidence >= 90;
                 const text = [
-                  '◈ CE VAULT · OpenThai 2.1 OCR',
-                  `💵 ยอดเงิน (THB): ฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
-                  `🏦 ธนาคาร: ${parsed.bank}${parsed.account ? ` · ${parsed.account}` : ''}`,
+                  '<b>◈ CE VAULT · 🐇 ซิมเน็ตกระต่าย</b>',
+                  autoReady ? '🟢 สลิปชัดเจน พร้อมยืนยันได้เลย' : '🟡 กรุณาตรวจสอบข้อมูลสลิปก่อนยืนยัน',
+                  `💵 ยอดเงิน (THB): <code>฿${parsed.thb.toLocaleString('en-US', { minimumFractionDigits: 2 })}</code>`,
+                  `🏦 ธนาคาร: <code>${parsed.bank}</code>${parsed.account ? ` · <code>${parsed.account}</code>` : ''}`,
                   `👤 ผู้โอน: ${parsed.sender}`,
-                  `🗓 วันที่สลิป: ${parsed.slipDate}`,
-                  `🎯 ความแม่นยำ OCR: ${parsed.confidence}%`,
+                  `🗓 วันที่สลิป: <code>${parsed.slipDate}</code>`,
                 ].join('\n');
-                const sent = await sendAnim('ocr', text, 'webhook-slip-ocr');
+                const sent = await sendAnim(autoReady ? 'ocr' : 'alert', text, 'webhook-slip-ocr');
                 return sendJson(res, 200, { ok: true, handled: 'slip-ocr', parsed, sent });
               }
             }

@@ -988,18 +988,18 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       return jsonRes(422, {
         ok: false,
         error: 'ocr_failed',
-        message: 'อ่านสลิปไม่สำเร็จ ความแม่นยำต่ำกว่า 60% (OCR Confidence < 60%)',
+        message: 'อ่านสลิปไม่สำเร็จ กรุณาถ่ายรูปสลิปใหม่ให้ชัดเจน',
       });
     }
 
     let status = 'READY';
-    let notes = 'OCR ✓, Bank Match ✓, Limit ✓';
+    let notes = '🐇 ซิมเน็ตกระต่าย ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓';
     if (dateMismatch) {
       status = 'REVIEW';
       notes = `วันที่สลิปไม่ตรง (${slipDate}) — เวลาไม่ตรงกับปัจจุบัน (Slip Date Mismatch)`;
-    } else if (confidence < 80) {
+    } else if (confidence < 90) {
       status = 'REVIEW';
-      notes = `ความแม่นยำ OCR ต่ำ (${confidence}% · Low Confidence) — รอตรวจสอบ (Review Required)`;
+      notes = 'สลิปไม่ชัดเจน — รอตรวจสอบก่อนยืนยัน (Review Required)';
     } else if (!bankMatchesPin) {
       status = 'MISMATCH';
       notes = `บัญชีในสลิป (Slip) ${bank} (${account}) ≠ บัญชี PIN วันนี้ (${state.pinnedBank.code} · ${state.pinnedBank.account})`;
@@ -1067,7 +1067,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
             alertLine: `บัญชีไม่ตรงกับ PIN วันนี้ (${state.pinnedBank.code})`,
           })
         : formatCeTransactionCard({
-            statusLine: status === 'REVIEW' ? `🟡 รอตรวจสอบสลิป (REVIEW · OCR ${confidence}%)` : '🟡 พร้อมยืนยันโอน (READY)',
+            statusLine: status === 'REVIEW' ? '🟡 รอตรวจสอบสลิปก่อนยืนยัน (REVIEW)' : '🟢 สลิปผ่านการตรวจ พร้อมยืนยันโอน (READY)',
             thb,
             rate: state.rate,
             usdtExpected,

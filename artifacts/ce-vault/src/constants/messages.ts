@@ -73,13 +73,13 @@ export const MSG = {
 
   // ══ INTAKE ══════════════════════════════════════════
   OCR_LOADING: (): string =>
-`◈ CE · 
+`◈ CE · 🐇 ซิมเน็ตกระต่าย
 🔄 กำลังอ่านสลิป... (Scanning Slip...)
-⏳ ระบบ OCR กำลังประมวลผล (Processing OCR)`,
+⏳ ระบบกำลังประมวลผลสลิป`,
 
   OCR_READY: (d: MsgData): string =>
-`◈ CE · 
-🟡 พร้อมยืนยันโอน (READY · OCR ${d.confidence ?? 99}%)
+`◈ CE · 🐇 ซิมเน็ตกระต่าย
+🟢 สลิปผ่านการตรวจ พร้อมยืนยันโอน (READY)
 💵 THB (รับ): ${d.thb || '0.00'}
 📈 RATE: ${d.rate || '43.00'}
 💎 USDT (ประเมิน): ${est6(d)}
@@ -90,8 +90,8 @@ ${bankLine(d)}
 🗓 สลิป: ${slipStamp(d)}`,
 
   OCR_FAIL: (): string =>
-`◈ CE · 
-🔴 อ่านสลิปไม่สำเร็จ (OCR Failed)
+`◈ CE · 🐇 ซิมเน็ตกระต่าย
+🔴 อ่านสลิปไม่สำเร็จ
 💵 THB (รับ): —
 📈 RATE: —
 💎 USDT (ประเมิน): —
@@ -102,8 +102,8 @@ ${bankLine(d)}
 💢 กรุณาถ่ายรูปสลิปใหม่ให้ชัดขึ้น 💢`,
 
   OCR_LOW_CONFIDENCE: (d: MsgData): string =>
-`◈ CE · 
-🟡 ความแม่นยำ OCR ต่ำ (${d.confidence ?? 72}% · Review)
+`◈ CE · 🐇 ซิมเน็ตกระต่าย
+🟡 รอตรวจสอบสลิปก่อนยืนยัน (Review)
 💵 THB (รับ): ${d.thb || '0.00'}
 📈 RATE: ${d.rate || '43.00'}
 💎 USDT (ประเมิน): ${est6(d)}
