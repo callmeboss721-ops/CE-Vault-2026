@@ -66,6 +66,12 @@ import {
   buildQuickAdjustCommittedText,
 } from './ce-vault-quick-commands.mjs';
 import {
+  PinLimitWatcher,
+  extractTronTxHash,
+  verifyTronTrc20Transfer,
+  StalledEscalationTracker,
+} from './ce-vault-auto-ops.mjs';
+import {
   loadBotFleet,
   saveBotFleet,
   sanitizeBot,
@@ -804,6 +810,38 @@ const stalledMonitor = new StalledBillMonitor(Number(process.env.CE_STALLED_MINU
 const crossRoomGuard = new CrossRoomSlipGuard(Array.isArray(state.slipGuardRecords) ? state.slipGuardRecords : []);
 const pendingThbEdits = new Map();
 const pendingQuickCommands = new Map();
+const pinLimitWatcher = new PinLimitWatcher();
+const stalledEscalator = new StalledEscalationTracker(Number(process.env.CE_ESCALATE_MINUTES || 15));
+
+function maybeAlertPinLimit(chatId) {
+  const key = String(chatId || '').trim();
+  if (!key || !CFG.integrations.telegram.token) return;
+  const room = getRoom(state, key);
+  const roomPin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
+  if (!roomPin?.account) return;
+  const isMainOps = key === String(CFG.integrations.telegram.chatId || '');
+  const roomLimit = Number(room.limitThb || state.limitThb || 500000);
+  const usedThb = state.transactions
+    .filter((t) => ['READY', 'PENDING', 'SETTLED', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === key : isMainOps))
+    .reduce((sum, t) => sum + Number(t.thb || 0), 0);
+  const alert = pinLimitWatcher.check({
+    roomKey: key,
+    roomLabel: liveRoomLabelFor(key),
+    cycle: state.cycle,
+    usedThb,
+    limitThb: roomLimit,
+    pinAccount: roomPin.account,
+    pinCode: roomPin.code || 'BANK',
+    backupPins: Array.isArray(state.backupPins) ? state.backupPins : [],
+  });
+  if (alert) {
+    void sendTelegramPayload(
+      CFG,
+      { text: alert.text, parse_mode: 'HTML', media: 'alert.mp4' },
+      { event: `pin-limit-${alert.level}`, overrideChatId: key, replyMarkup: alert.reply_markup }
+    );
+  }
+}
 
 function getRoomRemainingUsdt(chatId) {
   const key = String(chatId || '').trim();
@@ -984,6 +1022,7 @@ async function analyzeSlip({ fileId, chatId, operator }) {
     state.slipGuardRecords = crossRoomGuard.exportRecords(500);
     state.transactions.unshift(newTx);
     saveState(state);
+    maybeAlertPinLimit(chatId);
 
     const slipCardPayload = dateMismatch
       ? CE_TEMPLATES.SLIP_DATE_MISMATCH({
@@ -1957,6 +1996,7 @@ const server = http.createServer(async (req, res) => {
           tx.settledAtMs = Date.now();
           tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
           stalledMonitor.clearAlert(tx.id);
+          stalledEscalator.clear(tx.id);
           tx.notes = 'โอนเหรียญครบสมบูรณ์ (Settlement Completed)';
         } else {
           tx.status = 'SHORT';
@@ -2044,6 +2084,7 @@ const server = http.createServer(async (req, res) => {
           tx.settledAtMs = Date.now();
           tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
           stalledMonitor.clearAlert(tx.id);
+          stalledEscalator.clear(tx.id);
           tx.notes = 'ส่งเพิ่มครบจำนวนแล้ว (Short Resolved → SETTLED)';
         } else {
           tx.status = 'PENDING';
@@ -2179,6 +2220,38 @@ const server = http.createServer(async (req, res) => {
         const room = getRoom(state, cbChatId);
         const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
 
+        // 0-pin-rotate. Smart Limit Switch: pin:rotate:<account>
+        const pinRotateMatch = data.match(/^pin:rotate:(.+)$/);
+        if (pinRotateMatch) {
+          const targetAcct = pinRotateMatch[1].trim();
+          const backups = Array.isArray(state.backupPins) ? state.backupPins : [];
+          const found = backups.find((b) => String(b.account) === targetAcct);
+          if (!found) {
+            await answerCallbackQuery(CFG, cb.id, '⚠️ ไม่พบบัญชีสำรองนี้ในระบบ', true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-pin-rotate-missing' });
+          }
+          const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
+          room.pinnedBank = { code: found.code, account: found.account, holder: found.holder };
+          if (found.limitThb) room.limitThb = Number(found.limitThb);
+          if (isMainOpsCb) {
+            state.pinnedBank = { ...room.pinnedBank };
+            if (found.limitThb) state.limitThb = Number(found.limitThb);
+          }
+          saveState(state);
+          await answerCallbackQuery(CFG, cb.id, `🔄 สลับเป็น ${found.code} (${found.account.slice(-4)}) แล้ว`);
+          await sendAndPinAccountCard({
+            code: found.code,
+            thaiBank: findBankMeta(found.code)?.thai,
+            account: found.account,
+            holder: found.holder,
+            limitThb: room.limitThb || state.limitThb,
+            rate: room.rate || state.rate,
+            chatId: cbChatId,
+            event: 'cb-pin-rotate',
+          });
+          return sendJson(res, 200, { ok: true, handled: 'cb-pin-rotate', account: found.account });
+        }
+
         // 0-qcmd. Quick +/- THB & USDT & =rate confirmation: qcmd:(ok|cancel):<actionId>
         const qcmdMatch = data.match(/^qcmd:(ok|cancel):(.+)$/);
         if (qcmdMatch) {
@@ -2225,6 +2298,7 @@ const server = http.createServer(async (req, res) => {
                 tx.settledAtMs = Date.now();
                 tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
                 stalledMonitor.clearAlert(tx.id);
+          stalledEscalator.clear(tx.id);
                 tx.notes = `ตัดยอดด่วน (-${parsed.amount} USDT) · SETTLED`;
               } else {
                 tx.status = 'PENDING';
@@ -2297,6 +2371,7 @@ const server = http.createServer(async (req, res) => {
               tx.settledAtMs = Date.now();
               tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
               stalledMonitor.clearAlert(tx.id);
+          stalledEscalator.clear(tx.id);
               if (remain > 0 || !(tx.settlements && tx.settlements.length)) {
                 tx.settlements = [
                   ...(tx.settlements || []),
@@ -2543,6 +2618,7 @@ const server = http.createServer(async (req, res) => {
             tx.settledAtMs = Date.now();
             tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
             stalledMonitor.clearAlert(tx.id);
+          stalledEscalator.clear(tx.id);
             if (remain > 0 || !(tx.settlements && tx.settlements.length)) {
               tx.settlements = [
                 ...(tx.settlements || []),
@@ -2604,6 +2680,7 @@ const server = http.createServer(async (req, res) => {
             tx.settledAtMs = Date.now();
             tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
             stalledMonitor.clearAlert(tx.id);
+          stalledEscalator.clear(tx.id);
             if (diff > 0) {
               tx.settlements = [
                 ...(tx.settlements || []),
@@ -2984,6 +3061,93 @@ const server = http.createServer(async (req, res) => {
             { event: 'quick-cmd-preview', overrideChatId: chatId, replyMarkup: card.reply_markup }
           );
           return sendJson(res, 200, { ok: true, handled: 'quick-cmd-preview', actionId, type: quickParsed.type, sent });
+        }
+      }
+
+      // 1d. TRON (TRC20) TxID Auto-Settle: วาง TxID หรือลิงก์ TronScan ในห้อง
+      if (!msg?.from?.is_bot && rawText) {
+        const tronHash = extractTronTxHash(rawText);
+        if (tronHash) {
+          const v = await verifyTronTrc20Transfer(tronHash);
+          if (!v.ok || !v.amountUsdt) {
+            await sendTelegramPayload(
+              CFG,
+              {
+                text: `⚠️ <b>ตรวจสอบ TxID ไม่สำเร็จ</b>
+<code>${escapeHtml(tronHash.slice(0, 16))}…</code>
+${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
+                parse_mode: 'HTML',
+              },
+              { event: 'tron-verify-fail', overrideChatId: chatId }
+            );
+            return sendJson(res, 200, { ok: true, handled: 'tron-verify-fail', txHash: tronHash });
+          }
+
+          const isMainOpsChat = String(chatId) === String(CFG.integrations.telegram.chatId);
+          const openBills = state.transactions.filter(
+            (t) => ['READY', 'PENDING', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === String(chatId) : isMainOpsChat)
+          );
+          const exact = openBills.find((t) => Math.abs((t.usdtExpected - t.usdtSent) - v.amountUsdt) <= 0.5);
+          const targets = exact ? [exact] : [...openBills].reverse();
+          let left = v.amountUsdt;
+          const settledList = [];
+          for (const tx of targets) {
+            if (left <= 0.005) break;
+            const need = Math.max(0, Number((tx.usdtExpected - tx.usdtSent).toFixed(2)));
+            if (need <= 0) continue;
+            const take = exact ? need : Number(Math.min(left, need).toFixed(2));
+            tx.usdtSent = Number((tx.usdtSent + take).toFixed(2));
+            tx.settlements = [...(tx.settlements || []), { id: `TRON-${tronHash.slice(0, 6)}`, usdt: take, time: nowHHMM() }];
+            left = Number((left - take).toFixed(2));
+            if (tx.usdtExpected - tx.usdtSent <= 0.005) {
+              tx.usdtSent = tx.usdtExpected;
+              tx.status = 'SETTLED';
+              tx.settledAtMs = Date.now();
+              tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
+              stalledMonitor.clearAlert(tx.id);
+              stalledEscalator.clear(tx.id);
+              tx.notes = `Auto-Settle TRC20 (${tronHash.slice(0, 10)}…)`;
+              settledList.push(tx);
+            } else {
+              tx.status = 'PENDING';
+              tx.notes = `โอนบางส่วน TRC20 +${take} USDT (${tronHash.slice(0, 10)}…)`;
+            }
+          }
+          saveState(state);
+
+          const primaryTx = settledList[0] || targets[0];
+          const text = [
+            `🔷 ━━━━━━━━━━━━━`,
+            `⬢ <b>CE VAULT · ⚡ AUTO-SETTLE TRC20</b>`,
+            `🔷 ━━━━━━━━━━━━━`,
+            `💎 ยอดโอนจริง  <b>${fmtNum(v.amountUsdt)} USDT</b>`,
+            `🔗 TxID  <code>${escapeHtml(tronHash.slice(0, 18))}…</code>`,
+            settledList.length > 0
+              ? `✅ ปิดบิลสำเร็จ  <b>${settledList.map((t) => escapeHtml(t.id)).join(', ')}</b>`
+              : `ℹ️ บันทึกยอดเข้าบิลแล้ว (ไม่พบบิลที่ปิดครบอัตโนมัติ)`,
+            `⬢ <i>CE VAULT · secure ledger</i>`,
+          ].join('\n');
+
+          if (primaryTx && settledList.length > 0 && LIVE_BANNER_MODE !== 'off') {
+            await sendLiveBannerCard(
+              liveTxData('TX_SETTLED', primaryTx, liveRoomLabelFor(chatId)),
+              { text, parse_mode: 'HTML' },
+              { chatId, replyMarkup: rateAndSummaryKeyboard(), event: 'tron-auto-settle', effectId: TG_EFFECTS.party }
+            );
+          } else {
+            await sendTelegramPayload(
+              CFG,
+              { text, parse_mode: 'HTML', media: settledList.length > 0 ? 'settled.mp4' : 'in.mp4' },
+              { event: 'tron-auto-settle', overrideChatId: chatId, replyMarkup: rateAndSummaryKeyboard() }
+            );
+          }
+          return sendJson(res, 200, {
+            ok: true,
+            handled: 'tron-auto-settle',
+            txHash: tronHash,
+            amountUsdt: v.amountUsdt,
+            settledIds: settledList.map((t) => t.id),
+          });
         }
       }
 
@@ -3423,6 +3587,19 @@ const stalledTimer = setInterval(() => {
         event: 'stalled-bill-alert',
         overrideChatId: String(alert.chatId),
         replyMarkup: alert.reply_markup,
+      }
+    );
+  }
+  const escalateTarget = process.env.CE_ESCALATE_CHAT_ID || CFG.integrations.telegram.chatId;
+  const escalations = stalledEscalator.collectEscalations(bills, escalateTarget);
+  for (const esc of escalations) {
+    void sendTelegramPayload(
+      CFG,
+      { text: esc.text, parse_mode: 'HTML', media: 'alert.mp4' },
+      {
+        event: 'stalled-bill-escalation',
+        overrideChatId: String(esc.chatId),
+        replyMarkup: esc.reply_markup,
       }
     );
   }
