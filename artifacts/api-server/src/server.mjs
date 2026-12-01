@@ -14,10 +14,15 @@ import {
   sendTelegram,
   sendTelegramAnimation,
   sendTelegramPayload,
+  sendTelegramPhoto,
   answerCallbackQuery,
   TG_EFFECTS,
   pinTelegramMessage,
 } from './autoconfig.mjs';
+import {
+  renderPinnedAccountCard,
+  getSummaryBannerPath,
+} from './render-pin-card.mjs';
 import {
   findBankMeta,
   parseSmartPinText,
@@ -358,19 +363,16 @@ function formatRoomSummaryBanner(state, chatId, operatorHint = '') {
   });
 
   return [
-    `<b>◈ CE VAULT · SUMMARY (${roomLabel})</b>`,
-    '──────────────────',
-    `🟢 รับทั้งหมด (IN)      <code>${fmtNum(totalInThb)} THB</code>`,
-    `🔴 ต้องส่ง (OUT)        <code>${fmtNum(totalOutUsdt)} USDT</code>`,
-    `💹 ส่งแล้ว (Sent)       <code>${fmtNum(sentUsdt)} USDT</code>`,
-    `📊 ส่วนต่าง (Diff)       <code>${diffText}</code>`,
-    `📈 เรทขาย (Rate)       <code>${rateFmt} THB/USDT</code>`,
-    `📦 คงเหลือ (Balance)   <code>${fmtNum(balUsdt)} USDT</code> (${balBadge})`,
-    '──────────────────',
-    `🔄 รายการ ${totalCount} บิล · อัปเดต ${nowHHMM()} น.`,
+    `💎 <b>CE VAULT · SUMMARY (${roomLabel})</b>`,
+    `<blockquote>🟢 รับเข้า (IN): <b>฿${fmtNum(totalInThb)}</b>`,
+    `🔴 ต้องส่ง (OUT): <b>${fmtNum(totalOutUsdt)} USDT</b>`,
+    `💹 ส่งแล้ว (Sent): <b>${fmtNum(sentUsdt)} USDT</b>`,
+    `📊 ส่วนต่าง: <b>${diffText}</b>`,
+    `💱 เรทขาย: <b>${rateFmt}</b> THB/USDT`,
+    `📦 คงเหลือ: <code>${fmtNum(balUsdt)}</code> <b>USDT</b> <i>(${balBadge})</i></blockquote>`,
+    `🔄 รายการ <b>${totalCount}</b> บิล · อัปเดต <code>${nowHHMM()}</code> น.`,
     ...leaderLines,
-    '──────────────────',
-    ...(recentLines.length ? recentLines : [`<code>${nowHHMM()}</code> · ยังไม่มีรายการในรอบนี้`]),
+    `<blockquote>${recentLines.length ? recentLines.join('\n') : `🕒 <code>${nowHHMM()}</code> · <i>ยังไม่มีรายการในรอบนี้</i>`}</blockquote>`,
   ].join('\n');
 }
 
@@ -378,11 +380,74 @@ async function sendRoomBanner(state, chatId, event = 'room-banner', operatorHint
   const targetChat = String(chatId || CFG.integrations.telegram.chatId || '').trim();
   if (!targetChat || !CFG.integrations.telegram.token) return null;
   const text = formatRoomSummaryBanner(state, targetChat, operatorHint);
-  return sendTelegramAnimation(CFG, 'rate', text, {
+  return sendTelegramPhoto(CFG, {
+    photoPath: getSummaryBannerPath(),
+    caption: text,
     event,
     overrideChatId: targetChat,
     parseMode: 'HTML',
   });
+}
+
+async function sendAndPinAccountCard({
+  code,
+  thaiBank,
+  account,
+  holder,
+  limitThb,
+  rate,
+  chatId,
+  shouldPin = true,
+  replyMarkup,
+  event = 'smart-pin',
+}) {
+  const meta = findBankMeta(code || thaiBank);
+  const resolvedCode = (meta?.code || code || 'BANK').toUpperCase();
+  const pinPayload = formatPinCard({
+    code: resolvedCode,
+    thaiBank: thaiBank || meta?.thai,
+    account,
+    holder,
+    limitThb,
+    rate,
+  });
+
+  let sent;
+  try {
+    const imgBuffer = await renderPinnedAccountCard({
+      bankCode: resolvedCode,
+      bankNameTh: meta?.fullThai ? `ธนาคาร${meta.fullThai.replace(/^ธนาคาร/, '')}` : thaiBank,
+      account,
+      holder,
+      limitThb,
+      rate,
+    });
+    sent = await sendTelegramPhoto(CFG, {
+      photoBuffer: imgBuffer,
+      filename: `pin-${resolvedCode.toLowerCase()}.png`,
+      caption: pinPayload.text,
+      parseMode: 'HTML',
+      event,
+      overrideChatId: chatId || undefined,
+      replyMarkup,
+      effectId: TG_EFFECTS.fire,
+    });
+  } catch {
+    sent = await sendTelegramPayload(CFG, pinPayload, {
+      event,
+      overrideChatId: chatId || undefined,
+      replyMarkup,
+      effectId: TG_EFFECTS.fire,
+    });
+  }
+
+  let pinResult = null;
+  if (shouldPin && sent?.ok && sent?.messageId) {
+    pinResult = await pinTelegramMessage(CFG, sent.messageId, {
+      overrideChatId: chatId || undefined,
+    });
+  }
+  return { telegram: sent, pinResult };
 }
 
 // Per-room (Telegram chatId) rate & PIN isolation so each room uses its own rate and PIN!
@@ -1363,24 +1428,19 @@ const server = http.createServer(async (req, res) => {
       let telegram = null;
       let pinResult = null;
       if (body.sendToTelegram !== false && CFG.integrations.telegram.enabled) {
-        const pinPayload = formatPinCard({
+        const resPin = await sendAndPinAccountCard({
           code: parsed.code,
           thaiBank: parsed.thaiBank,
           account: parsed.account,
           holder: parsed.holder,
           limitThb: parsed.limitThb,
           rate: state.rate,
-        });
-        telegram = await sendTelegramPayload(CFG, pinPayload, {
+          chatId: body.chatId || undefined,
+          shouldPin: body.pinInTelegram !== false,
           event: 'smart-pin',
-          overrideChatId: body.chatId || undefined,
-          effectId: TG_EFFECTS.fire,
         });
-        if (telegram.ok && telegram.messageId && body.pinInTelegram !== false) {
-          pinResult = await pinTelegramMessage(CFG, telegram.messageId, {
-            overrideChatId: body.chatId || undefined,
-          });
-        }
+        telegram = resPin.telegram;
+        pinResult = resPin.pinResult;
       }
 
       return sendJson(res, 200, {
@@ -1626,19 +1686,18 @@ const server = http.createServer(async (req, res) => {
           else state.banks.unshift({ code: parsed.code, name: parsed.name, account: parsed.account, holder: parsed.holder });
           saveState(state);
 
-          const pinPayload = formatPinCard({
+          const { telegram: sent, pinResult: pinRes } = await sendAndPinAccountCard({
             code: parsed.code,
             thaiBank: parsed.thaiBank,
             account: parsed.account,
             holder: parsed.holder,
             limitThb: parsed.limitThb,
             rate: room.rate,
+            chatId,
+            shouldPin: true,
+            replyMarkup: QUICK_KB,
+            event: 'webhook-smart-pin',
           });
-          const sent = await sendCard(pinPayload, 'webhook-smart-pin');
-          let pinRes = null;
-          if (sent.ok && sent.messageId) {
-            pinRes = await pinTelegramMessage(CFG, sent.messageId, { overrideChatId: chatId });
-          }
           return sendJson(res, 200, { ok: true, handled: 'smart-pin', parsed, sent, pinned: Boolean(pinRes?.ok) });
         }
       }
@@ -1861,17 +1920,18 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 200, { ok: true, handled: 'pin-empty', sent });
           }
           const pinMeta = findBankMeta(activePin.code);
-          const sent = await sendCard(
-            formatPinCard({
-              code: activePin.code,
-              thaiBank: pinMeta?.thai,
-              account: activePin.account,
-              holder: activePin.holder,
-              limitThb: room.limitThb || state.limitThb,
-              rate: room.rate,
-            }),
-            'webhook-pin-show'
-          );
+          const { telegram: sent } = await sendAndPinAccountCard({
+            code: activePin.code,
+            thaiBank: pinMeta?.thai,
+            account: activePin.account,
+            holder: activePin.holder,
+            limitThb: room.limitThb || state.limitThb,
+            rate: room.rate,
+            chatId,
+            shouldPin: false,
+            replyMarkup: QUICK_KB,
+            event: 'webhook-pin-show',
+          });
           return sendJson(res, 200, { ok: true, handled: 'pin-show', sent });
         }
 
@@ -1909,21 +1969,18 @@ const server = http.createServer(async (req, res) => {
         else state.banks.unshift({ code: parsed.code, name: parsed.name, account: parsed.account, holder: parsed.holder });
         saveState(state);
 
-        const sent = await sendCard(
-          formatPinCard({
-            code: parsed.code,
-            thaiBank: parsed.thaiBank,
-            account: parsed.account,
-            holder: parsed.holder,
-            limitThb: parsed.limitThb,
-            rate: room.rate,
-          }),
-          'webhook-smart-pin'
-        );
-        let pinRes = null;
-        if (sent.ok && sent.messageId) {
-          pinRes = await pinTelegramMessage(CFG, sent.messageId, { overrideChatId: chatId });
-        }
+        const { telegram: sent, pinResult: pinRes } = await sendAndPinAccountCard({
+          code: parsed.code,
+          thaiBank: parsed.thaiBank,
+          account: parsed.account,
+          holder: parsed.holder,
+          limitThb: parsed.limitThb,
+          rate: room.rate,
+          chatId,
+          shouldPin: true,
+          replyMarkup: QUICK_KB,
+          event: 'webhook-smart-pin',
+        });
         return sendJson(res, 200, { ok: true, handled: 'smart-pin', parsed, sent, pinned: Boolean(pinRes?.ok) });
       }
 
@@ -2071,21 +2128,18 @@ const server = http.createServer(async (req, res) => {
       let pinResult = null;
       if (body.sendToTelegram && CFG.integrations.telegram.enabled) {
         const meta = findBankMeta(state.pinnedBank.code);
-        const pinPayload = formatPinCard({
+        const resPin = await sendAndPinAccountCard({
           code: state.pinnedBank.code,
           thaiBank: meta?.thai,
           account: state.pinnedBank.account,
           holder: state.pinnedBank.holder,
           limitThb: state.limitThb,
           rate: state.rate,
-        });
-        telegram = await sendTelegramPayload(CFG, pinPayload, {
+          shouldPin: body.pinInTelegram !== false,
           event: 'smart-pin',
-          effectId: TG_EFFECTS.fire,
         });
-        if (telegram.ok && telegram.messageId && body.pinInTelegram !== false) {
-          pinResult = await pinTelegramMessage(CFG, telegram.messageId);
-        }
+        telegram = resPin.telegram;
+        pinResult = resPin.pinResult;
       }
 
       return sendJson(res, 200, {

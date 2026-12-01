@@ -747,6 +747,135 @@ async function browserSendTelegramPayload(
   }
 }
 
+const BROWSER_BANK_STYLE: Record<string, { th: string; color: string; file: string }> = {
+  KBANK: { th: 'ธนาคารกสิกรไทย', color: '#44d895', file: 'assets/banks/kbank.png' },
+  SCB: { th: 'ธนาคารไทยพาณิชย์', color: '#c084fc', file: 'assets/banks/scb.png' },
+  BBL: { th: 'ธนาคารกรุงเทพ', color: '#60a5fa', file: 'assets/banks/bbl.png' },
+  KTB: { th: 'ธนาคารกรุงไทย', color: '#3fe0ff', file: 'assets/banks/ktb.png' },
+  BAY: { th: 'ธนาคารกรุงศรีอยุธยา', color: '#f0d77b', file: 'assets/banks/bay.png' },
+};
+
+function loadBrowserImg(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+async function browserSendDynamicPinPhoto(params: {
+  code: string;
+  thaiBank?: string;
+  account: string;
+  holder: string;
+  limitThb?: number;
+  rate?: number;
+  overrideChatId?: string;
+}) {
+  const pinPayload = formatPinCard({
+    code: params.code,
+    thaiBank: params.thaiBank,
+    account: params.account,
+    holder: params.holder,
+    limitThb: params.limitThb,
+    rate: params.rate,
+  });
+  const token = String(settings.botToken || '').trim();
+  const chatId = String(params.overrideChatId || settings.chatId || '').trim();
+  if (!token || !chatId) {
+    return browserSendTelegramPayload(pinPayload, 'smart-pin', undefined, params.overrideChatId);
+  }
+
+  const t0 = Date.now();
+  try {
+    const baseUrl = ((import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/').replace(/\/$/, '');
+    const tplImg = await loadBrowserImg(`${baseUrl}/assets/pin-template.png`);
+    const canvas = document.createElement('canvas');
+    canvas.width = 1376;
+    canvas.height = 768;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('no_2d_ctx');
+    ctx.drawImage(tplImg, 0, 0, 1376, 768);
+
+    const upperCode = String(params.code || 'BANK').toUpperCase();
+    const bMeta = BROWSER_BANK_STYLE[upperCode];
+    const cardX = 104;
+    const cardY = 470;
+    const iconSize = 120;
+    const iconX = cardX + 28;
+    const iconY = cardY + Math.round((195 - iconSize) / 2);
+    const textX = iconX + iconSize + 24;
+
+    if (bMeta) {
+      try {
+        const bImg = await loadBrowserImg(`${baseUrl}/${bMeta.file}`);
+        ctx.drawImage(bImg, iconX, iconY, iconSize, iconSize);
+      } catch {
+        /* ignore icon failure */
+      }
+    }
+
+    const bankTitle = bMeta ? `${bMeta.th} (${upperCode})` : `${params.thaiBank || upperCode} (${upperCode})`;
+    ctx.fillStyle = bMeta?.color || '#3fe0ff';
+    ctx.font = '700 25px "Noto Sans Thai", "Sarabun", sans-serif';
+    ctx.fillText(bankTitle, textX, cardY + 56);
+
+    ctx.fillStyle = '#f4f7fa';
+    ctx.font = '800 38px "Space Grotesk", "Noto Sans", sans-serif';
+    ctx.fillText(params.account, textX, cardY + 108);
+
+    const subParts = [params.holder];
+    if (params.limitThb) subParts.push(`วงเงิน ฿${Number(params.limitThb).toLocaleString('en-US', { maximumFractionDigits: 0 })}`);
+    if (params.rate) subParts.push(`เรท ${Number(params.rate).toFixed(2)}`);
+    ctx.fillStyle = '#f0d77b';
+    ctx.font = '600 22px "Noto Sans Thai", "Sarabun", sans-serif';
+    ctx.fillText(subParts.join('  ·  '), textX, cardY + 154);
+
+    const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!pngBlob) throw new Error('toBlob_failed');
+
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    form.append('caption', pinPayload.text.slice(0, 1024));
+    form.append('parse_mode', 'HTML');
+    form.append('photo', pngBlob, `pin-${upperCode.toLowerCase()}.png`);
+
+    const r = await origFetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) {
+      return browserSendTelegramPayload(pinPayload, 'smart-pin', undefined, params.overrideChatId);
+    }
+    const latencyMs = Date.now() - t0;
+    const entry: DeliveryEntry = {
+      id: `TG-${Date.now().toString(36).toUpperCase()}`,
+      timestamp: new Date().toISOString(),
+      event: `smart-pin:pin-${upperCode.toLowerCase()}.png`,
+      chatId,
+      ok: true,
+      messageId: j.result.message_id as number,
+      status: r.status,
+      latencyMs,
+      detail: `Photo #${j.result.message_id}`,
+    };
+    settings.deliveryLog = [entry, ...(settings.deliveryLog || [])].slice(0, 15);
+    saveSettings(settings);
+    return {
+      ok: true,
+      latencyMs,
+      messageId: j.result.message_id as number,
+      chatTitle: (j.result.chat?.title || j.result.chat?.first_name || chatId) as string,
+      entry,
+    };
+  } catch {
+    return browserSendTelegramPayload(pinPayload, 'smart-pin', undefined, params.overrideChatId);
+  }
+}
+
 function computeSummary(s: VaultState) {
   const activeStatuses = new Set(['READY', 'PENDING', 'SETTLED', 'SHORT']);
   let usedThb = 0;
@@ -1525,18 +1654,18 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     }
     saveState(state);
 
-    let telegram: Awaited<ReturnType<typeof browserSendTelegramPayload>> | null = null;
+    let telegram: Awaited<ReturnType<typeof browserSendDynamicPinPhoto>> | null = null;
     let pinned = false;
     if (body.sendToTelegram !== false && tgEnabled) {
-      const pinPayload = formatPinCard({
+      telegram = await browserSendDynamicPinPhoto({
         code: parsed.code,
         thaiBank: parsed.thaiBank,
         account: parsed.account,
         holder: parsed.holder,
         limitThb: parsed.limitThb,
         rate: state.rate,
+        overrideChatId: body.chatId || undefined,
       });
-      telegram = await browserSendTelegramPayload(pinPayload, 'smart-pin', undefined, body.chatId || undefined);
       if (telegram.ok && 'messageId' in telegram && telegram.messageId && body.pinInTelegram !== false) {
         try {
           const pinRes = await origFetch(`https://api.telegram.org/bot${settings.botToken}/pinChatMessage`, {
@@ -1578,11 +1707,11 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     }
     saveState(state);
 
-    let telegram: Awaited<ReturnType<typeof browserSendTelegramPayload>> | null = null;
+    let telegram: Awaited<ReturnType<typeof browserSendDynamicPinPhoto>> | null = null;
     let pinned = false;
     if (body.sendToTelegram && tgEnabled) {
       const meta = findBankMeta(state.pinnedBank.code);
-      const pinPayload = formatPinCard({
+      telegram = await browserSendDynamicPinPhoto({
         code: state.pinnedBank.code,
         thaiBank: meta?.thai,
         account: state.pinnedBank.account,
@@ -1590,7 +1719,6 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
         limitThb: state.limitThb,
         rate: state.rate,
       });
-      telegram = await browserSendTelegramPayload(pinPayload, 'smart-pin');
       if (telegram.ok && 'messageId' in telegram && telegram.messageId && body.pinInTelegram !== false) {
         try {
           const pinRes = await origFetch(`https://api.telegram.org/bot${settings.botToken}/pinChatMessage`, {

@@ -533,6 +533,149 @@ export async function sendTelegramPayload(cfg, payload, opts = {}) {
   return sendTelegramDetailed(cfg, card.text, { ...opts, parseMode });
 }
 
+// Cache Telegram photo file_ids for static banner images (e.g. summary-banner.png)
+const PHOTO_FILE_ID_CACHE = new Map();
+
+export async function sendTelegramPhoto(
+  cfg,
+  {
+    photoBuffer,
+    photoPath,
+    filename = 'ce-vault-card.png',
+    caption = '',
+    event = 'photo',
+    overrideToken,
+    overrideChatId,
+    parseMode = 'HTML',
+    replyMarkup,
+    effectId,
+  } = {}
+) {
+  const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
+  const chatId = String(overrideChatId || cfg.integrations.telegram.chatId || '').trim();
+  if (!token || !chatId) {
+    return { ok: false, description: 'ยังไม่ได้ตั้งค่า BOT_TOKEN หรือ OPS_CHAT_ID' };
+  }
+  const effectiveParseMode = parseMode || 'HTML';
+
+  const hasBuffer = Buffer.isBuffer(photoBuffer) && photoBuffer.length > 0;
+  const hasPath = !hasBuffer && photoPath && fs.existsSync(photoPath);
+  if (!hasBuffer && !hasPath) {
+    return sendTelegramDetailed(cfg, caption, {
+      event,
+      overrideToken,
+      overrideChatId,
+      parseMode: effectiveParseMode,
+      replyMarkup,
+    });
+  }
+
+  const statSize = hasPath ? fs.statSync(photoPath).size : 0;
+  const baseFileName = hasPath ? path.basename(photoPath) : filename;
+  const cacheKey = hasPath ? `${token.slice(-8)}:${baseFileName}:${statSize}` : '';
+  let cachedFileId = cacheKey ? PHOTO_FILE_ID_CACHE.get(cacheKey) : null;
+
+  const uploadPhotoOnce = async () => {
+    const rawBuf = hasBuffer ? photoBuffer : fs.readFileSync(photoPath);
+    const mime = /\.jpe?g$/i.test(baseFileName) ? 'image/jpeg' : 'image/png';
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    if (caption) form.append('caption', String(caption).slice(0, 1024));
+    form.append('parse_mode', effectiveParseMode);
+    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+    if (effectId && /^\d+$/.test(chatId)) form.append('message_effect_id', effectId);
+    form.append('photo', new Blob([rawBuf], { type: mime }), baseFileName);
+    return fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(15000),
+    });
+  };
+
+  const t0 = Date.now();
+  try {
+    let r;
+    let usedCache = false;
+    if (cachedFileId) {
+      const payload = {
+        chat_id: chatId,
+        photo: cachedFileId,
+        caption: String(caption || '').slice(0, 1024),
+        parse_mode: effectiveParseMode,
+      };
+      if (replyMarkup) payload.reply_markup = replyMarkup;
+      if (effectId && /^\d+$/.test(chatId)) payload.message_effect_id = effectId;
+      r = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000),
+      });
+      usedCache = true;
+    } else {
+      r = await uploadPhotoOnce();
+    }
+
+    let j = await r.json().catch(() => ({}));
+    if ((!r.ok || !j.ok) && usedCache) {
+      if (cacheKey) PHOTO_FILE_ID_CACHE.delete(cacheKey);
+      cachedFileId = null;
+      usedCache = false;
+      r = await uploadPhotoOnce();
+      j = await r.json().catch(() => ({}));
+    }
+
+    const latencyMs = Date.now() - t0;
+    if (!r.ok || !j.ok) {
+      if (cacheKey) PHOTO_FILE_ID_CACHE.delete(cacheKey);
+      return sendTelegramDetailed(cfg, caption, {
+        event,
+        overrideToken,
+        overrideChatId,
+        parseMode: effectiveParseMode,
+        replyMarkup,
+      });
+    }
+
+    const photos = Array.isArray(j.result?.photo) ? j.result.photo : [];
+    const returnedFileId = photos.length > 0 ? photos[photos.length - 1]?.file_id : null;
+    if (cacheKey && returnedFileId) {
+      PHOTO_FILE_ID_CACHE.set(cacheKey, returnedFileId);
+    }
+
+    const entry = {
+      id: `TG-${Date.now().toString(36).toUpperCase()}`,
+      timestamp: new Date().toISOString(),
+      event: `${event}:${baseFileName}`,
+      chatId,
+      ok: true,
+      messageId: j.result.message_id,
+      status: r.status,
+      latencyMs,
+      detail: `Photo #${j.result.message_id}${usedCache ? ' (cached)' : ''}`,
+    };
+    const nextLog = [entry, ...(cfg.deliveryLog || [])].slice(0, 15);
+    saveRuntimeSettings(cfg, { deliveryLog: nextLog });
+    return {
+      ok: true,
+      latencyMs,
+      messageId: j.result.message_id,
+      chatTitle: j.result.chat?.title || j.result.chat?.first_name || chatId,
+      photo: baseFileName,
+      cached: usedCache,
+      entry,
+    };
+  } catch {
+    return sendTelegramDetailed(cfg, caption, {
+      event,
+      overrideToken,
+      overrideChatId,
+      parseMode: effectiveParseMode,
+      replyMarkup,
+    });
+  }
+}
+
 export async function answerCallbackQuery(cfg, callbackQueryId, text = '✅ ดำเนินการแล้ว') {
   const token = String(cfg.integrations.telegram.token || '').trim();
   if (!token || !callbackQueryId) return { ok: false };
