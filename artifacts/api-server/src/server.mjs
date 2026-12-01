@@ -81,6 +81,11 @@ import {
   renderCustomerReceiptPng,
 } from './ce-vault-rotation-receipt.mjs';
 import {
+  detectWalletChain,
+  MultiChainWalletWatcher,
+  buildAutoWalletTransferCard,
+} from './ce-vault-wallet-watcher.mjs';
+import {
   loadBotFleet,
   saveBotFleet,
   sanitizeBot,
@@ -838,6 +843,33 @@ const crossRoomGuard = new CrossRoomSlipGuard(Array.isArray(state.slipGuardRecor
 const pendingThbEdits = new Map();
 const pendingQuickCommands = new Map();
 const bankRotationMonitor = new BankRotationMonitor(Number(process.env.CE_ROTATE_WARN_PCT || 85));
+const walletWatcher = new MultiChainWalletWatcher(Array.isArray(state.seenWalletHashes) ? state.seenWalletHashes : []);
+
+function getActiveWatchedWallets() {
+  const fromEnv = String(process.env.CE_WATCH_WALLETS || '')
+    .split(/[\s,]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const fromState = Array.isArray(state.watchedWallets) ? state.watchedWallets : [];
+  const merged = [];
+  const seen = new Set();
+  for (const w of fromState) {
+    if (!w?.address || !w?.chain) continue;
+    const k = `${w.chain}:${w.address.toLowerCase()}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    merged.push(w);
+  }
+  for (const raw of fromEnv) {
+    const ch = detectWalletChain(raw);
+    if (!ch) continue;
+    const k = `${ch}:${raw.toLowerCase()}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    merged.push({ chain: ch, address: raw });
+  }
+  return merged;
+}
 const stalledEscalator = new StalledEscalationTracker(Number(process.env.CE_ESCALATE_MINUTES || 15));
 
 function buildVaultBankAccounts(chatId) {
@@ -3638,6 +3670,58 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         return sendJson(res, 200, { ok: true, handled: cmd, sent: banner });
       }
 
+      if (cmd === 'wallet' || cmd === 'wallets') {
+        if (!Array.isArray(state.watchedWallets)) state.watchedWallets = [];
+        const parts = arg.split(/\s+/).filter(Boolean);
+        if (parts[0]?.toLowerCase() === 'del' || parts[0]?.toLowerCase() === 'remove') {
+          const target = String(parts[1] || '').trim().toLowerCase();
+          const before = state.watchedWallets.length;
+          state.watchedWallets = state.watchedWallets.filter((w) => !String(w.address).toLowerCase().includes(target));
+          saveState(state);
+          const sent = await sendReply(
+            before !== state.watchedWallets.length
+              ? `🗑 ลบกระเป๋าที่ผูกไว้เรียบร้อยแล้ว`
+              : `⚠️ ไม่พบกระเป๋าที่ต้องการลบ`,
+            'webhook-wallet-del'
+          );
+          return sendJson(res, 200, { ok: true, handled: 'wallet-del', sent });
+        }
+        if (parts.length > 0) {
+          let added = 0;
+          for (const raw of parts) {
+            const chain = detectWalletChain(raw);
+            if (!chain) continue;
+            const exists = state.watchedWallets.some((w) => w.chain === chain && w.address.toLowerCase() === raw.toLowerCase());
+            if (!exists) {
+              state.watchedWallets.push({ chain, address: raw, chatId });
+              added++;
+            }
+          }
+          if (added === 0) {
+            const sent = await sendReply(
+              `⚠️ <b>รูปแบบ Public Address ไม่ถูกต้องหรือผูกไว้แล้ว</b>\n<blockquote>รองรับเฉพาะ Public Address (ห้ามใส่ Private Key):\n• TRC20: <code>T...</code> (34 ตัว)\n• Solana: Base58 (43-44 ตัว)\n• BEP20: <code>0x...</code> (42 ตัว)</blockquote>`,
+              'webhook-wallet-invalid'
+            );
+            return sendJson(res, 200, { ok: true, handled: 'wallet-invalid', sent });
+          }
+          saveState(state);
+        }
+        const activeList = getActiveWatchedWallets();
+        const lines = [
+          `🔐 <b>CE VAULT · กระเป๋าแจ้งเตือนโอนออโต้ (${activeList.length})</b>`,
+          activeList.length > 0
+            ? `<blockquote>` +
+              activeList
+                .map((w, idx) => `${idx + 1}. <b>${escapeHtml(w.chain)}</b> · <code>${escapeHtml(w.address)}</code>`)
+                .join('\n') +
+              `</blockquote>`
+            : `<blockquote>ยังไม่ได้ผูกกระเป๋า พิมพ์ <code>/wallet &lt;Public_Address&gt;</code></blockquote>`,
+          `<i>เมื่อโอน USDT/USDC ออกจากกระเป๋านี้ บอทจะตัดบิลและส่งการ์ดยืนยันเข้ากลุ่มอัตโนมัติ</i>`,
+        ].join('\n');
+        const sent = await sendReply(lines, 'webhook-wallet-list');
+        return sendJson(res, 200, { ok: true, handled: 'wallet-list', count: activeList.length, sent });
+      }
+
       if (cmd === 'bots') {
         const fsSummary = summarizeFleet(botFleet);
         const text = [
@@ -3904,6 +3988,94 @@ const stalledTimer = setInterval(() => {
   }
 }, STALLED_CHECK_INTERVAL_MS);
 stalledTimer.unref();
+
+const WALLET_POLL_INTERVAL_MS = Number(process.env.CE_WALLET_POLL_MS || 20000);
+let walletPollingBusy = false;
+const walletTimer = setInterval(async () => {
+  if (walletPollingBusy || !CFG.integrations.telegram.token) return;
+  const wallets = getActiveWatchedWallets();
+  if (wallets.length === 0) return;
+  walletPollingBusy = true;
+  try {
+    const transfers = await walletWatcher.pollAll(wallets);
+    if (transfers.length === 0) return;
+    state.seenWalletHashes = walletWatcher.exportSeen(300);
+
+    for (const tr of transfers) {
+      const matchedWallet = wallets.find((w) => w.address.toLowerCase() === tr.fromAddress.toLowerCase());
+      const targetChat = String(matchedWallet?.chatId || CFG.integrations.telegram.chatId || '').trim();
+      if (!targetChat) continue;
+      const isMainOpsTarget = targetChat === String(CFG.integrations.telegram.chatId || '');
+
+      const openBills = state.transactions.filter(
+        (t) => ['READY', 'PENDING', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === targetChat : isMainOpsTarget)
+      );
+      const exact = openBills.find((t) => Math.abs((t.usdtExpected - t.usdtSent) - tr.amountUsdt) <= 0.5);
+      const targets = exact ? [exact] : [...openBills].reverse();
+      let left = tr.amountUsdt;
+      const settledList = [];
+
+      for (const tx of targets) {
+        if (left <= 0.005) break;
+        const need = Math.max(0, Number((tx.usdtExpected - tx.usdtSent).toFixed(2)));
+        if (need <= 0) continue;
+        const take = exact ? need : Number(Math.min(left, need).toFixed(2));
+        tx.usdtSent = Number((tx.usdtSent + take).toFixed(2));
+        tx.txHash = tr.txHash;
+        tx.settlements = [...(tx.settlements || []), { id: `${tr.chain}-${tr.txHash.slice(0, 6)}`, usdt: take, time: nowHHMM() }];
+        left = Number((left - take).toFixed(2));
+        if (tx.usdtExpected - tx.usdtSent <= 0.005) {
+          tx.usdtSent = tx.usdtExpected;
+          tx.status = 'SETTLED';
+          tx.settledAtMs = Date.now();
+          tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
+          stalledMonitor.clearAlert(tx.id);
+          stalledEscalator.clear(tx.id);
+          tx.notes = `Auto-Wallet (${tr.chain}) ${tr.txHash.slice(0, 10)}…`;
+          settledList.push(tx);
+        } else {
+          tx.status = 'PENDING';
+          tx.notes = `Auto-Wallet บางส่วน +${take} ${tr.symbol} (${tr.txHash.slice(0, 10)}…)`;
+        }
+      }
+      saveState(state);
+
+      const roomLabel = liveRoomLabelFor(targetChat);
+      const card = buildAutoWalletTransferCard({
+        transfer: tr,
+        settledTxIds: settledList.map((t) => t.id),
+        room: roomLabel,
+      });
+      const primaryTx = settledList[0] || {
+        id: `#${tr.chain}`,
+        bank: tr.chain,
+        thb: Math.round(tr.amountUsdt * Number(state.rate || 34)),
+        usdtSent: tr.amountUsdt,
+        usdtExpected: tr.amountUsdt,
+        rate: Number(state.rate || 34),
+      };
+
+      if (LIVE_BANNER_MODE !== 'off') {
+        await sendLiveBannerCard(
+          liveTxData('TX_SETTLED', primaryTx, roomLabel),
+          { text: card.text, parse_mode: 'HTML' },
+          { chatId: targetChat, replyMarkup: card.reply_markup, event: `wallet-auto-${tr.chain.toLowerCase()}`, semantic: 'settled' }
+        );
+      } else {
+        await sendTelegramPayload(
+          CFG,
+          { text: card.text, parse_mode: 'HTML', media: 'settled.mp4' },
+          { event: `wallet-auto-${tr.chain.toLowerCase()}`, overrideChatId: targetChat, replyMarkup: card.reply_markup, semantic: 'settled' }
+        );
+      }
+    }
+  } catch (err) {
+    console.warn('[wallet-watcher] poll error:', err?.message || err);
+  } finally {
+    walletPollingBusy = false;
+  }
+}, WALLET_POLL_INTERVAL_MS);
+walletTimer.unref();
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`✅ [CE-Vault API Server] listening on http://0.0.0.0:${PORT} (/api/healthz)`);
