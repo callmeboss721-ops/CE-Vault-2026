@@ -51,6 +51,7 @@ interface LocalSettings {
   botInfo: BotInfo | null;
   rateSpread: number;
   customApiBaseUrl: string;
+  customBotNotice: string;
   notifyEvents: {
     onScan: boolean;
     onSettle: boolean;
@@ -66,6 +67,7 @@ const DEFAULT_SETTINGS: LocalSettings = {
   botInfo: null,
   rateSpread: 0.3,
   customApiBaseUrl: '',
+  customBotNotice: '',
   notifyEvents: {
     onScan: true,
     onSettle: true,
@@ -1031,6 +1033,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       ok: true,
       engineMode: 'browser-standalone',
       customApiBaseUrl: settings.customApiBaseUrl,
+      customBotNotice: settings.customBotNotice || '',
       rateSpread: settings.rateSpread,
       rateMode: state.rateMode || 'auto',
       telegram: {
@@ -1039,6 +1042,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
         maskedToken: maskSecret(settings.botToken),
         chatId: settings.chatId,
         botInfo: settings.botInfo,
+        customBotNotice: settings.customBotNotice || '',
         notifyEvents: settings.notifyEvents,
         deliveryLog: settings.deliveryLog || [],
       },
@@ -1063,6 +1067,9 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     if (typeof body.chatId === 'string') {
       settings.chatId = body.chatId.trim();
     }
+    if (typeof body.customBotNotice === 'string') {
+      settings.customBotNotice = body.customBotNotice.trim().slice(0, 220);
+    }
     if (typeof body.customApiBaseUrl === 'string') {
       settings.customApiBaseUrl = body.customApiBaseUrl.trim().replace(/\/+$/, '');
       if (settings.customApiBaseUrl) staticMode = null;
@@ -1085,6 +1092,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     return jsonRes(200, {
       ok: true,
       customApiBaseUrl: settings.customApiBaseUrl,
+      customBotNotice: settings.customBotNotice || '',
       rateSpread: settings.rateSpread,
       telegram: {
         enabled: Boolean(settings.botToken && settings.chatId),
@@ -1092,6 +1100,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
         maskedToken: maskSecret(settings.botToken),
         chatId: settings.chatId,
         botInfo: settings.botInfo,
+        customBotNotice: settings.customBotNotice || '',
         notifyEvents: settings.notifyEvents,
         deliveryLog: settings.deliveryLog || [],
       },

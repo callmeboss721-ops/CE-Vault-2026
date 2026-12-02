@@ -602,6 +602,36 @@
         padding: 20px 16px 18px;
       }
     }
+
+    @keyframes vipMarquee {
+      0% { transform: translateX(0%); }
+      100% { transform: translateX(-50%); }
+    }
+    @keyframes vipGoldPulse {
+      0%, 100% { box-shadow: 0 22px 55px rgba(0, 0, 0, 0.85), 0 0 22px rgba(228, 190, 87, 0.16); }
+      50% { box-shadow: 0 22px 55px rgba(0, 0, 0, 0.85), 0 0 34px rgba(246, 224, 141, 0.34); }
+    }
+    .vip-modal-card {
+      animation: vipGoldPulse 4.5s ease-in-out infinite;
+    }
+    .vip-marquee-bar {
+      background: linear-gradient(90deg, #0b0904 0%, #1c1507 50%, #0b0904 100%);
+      border-bottom: 1px solid rgba(228, 190, 87, 0.38);
+      overflow: hidden;
+      white-space: nowrap;
+      padding: 6px 0;
+      font-size: 12px;
+      font-weight: 700;
+      color: #f6e08d;
+    }
+    .vip-marquee-track {
+      display: inline-block;
+      animation: vipMarquee 26s linear infinite;
+    }
+    .vip-marquee-track span {
+      display: inline-block;
+      padding-right: 56px;
+    }
   </style>
 </head>
 <body>
@@ -613,15 +643,23 @@
       <img src="/ui/ico-bot.webp" alt="CE EMPIRE Mascot" class="vip-mascot" />
       <div>
         <div class="vip-brand-title">CE EMPIRE 99</div>
-        <div class="vip-brand-sub">VIP AUTO VAULT · สมัครสมาชิกล่วงหน้า</div>
+        <div class="vip-brand-sub">VIP AUTO VAULT · สมัครสมาชิก & ผูกบัญชีรับยอด</div>
       </div>
     </a>
 
     <div class="vip-top-actions">
-      <button type="button" id="topPreviewCardBtn" class="btn-gold-pill">ดูบัตรสมาชิก</button>
+      <button type="button" id="topPreviewCardBtn" class="btn-gold-pill">👑 บัตรสมาชิก</button>
       <div class="th-flag-circle" title="ภาษาไทย (TH)"></div>
     </div>
   </header>
+
+  <!-- LIVE ROYAL GOLD ANNOUNCEMENT MARQUEE -->
+  <div class="vip-marquee-bar" aria-live="polite">
+    <div id="vipMarqueeTrack" class="vip-marquee-track">
+      <span>👑 ยินดีต้อนรับสู่ CE EMPIRE VIP · บริการแลกเปลี่ยน THB ⇄ USDT อัตโนมัติ 24 ชม. · เรทสดอ้างอิงตลาด Binance TH · สมัครง่ายใน 2 ขั้นตอน รับบัตรสมาชิก VIP ทันที</span>
+      <span>👑 ยินดีต้อนรับสู่ CE EMPIRE VIP · บริการแลกเปลี่ยน THB ⇄ USDT อัตโนมัติ 24 ชม. · เรทสดอ้างอิงตลาด Binance TH · สมัครง่ายใน 2 ขั้นตอน รับบัตรสมาชิก VIP ทันที</span>
+    </div>
+  </div>
 
   <main class="vip-stage">
     <!-- LEFT GOLD ILLUSTRATED MENU TILES -->
@@ -1065,13 +1103,35 @@
       ctx.strokeStyle = '#e4be57';
       ctx.stroke();
 
+      // Subtle Royal Crown Watermark
+      ctx.save();
+      ctx.globalAlpha = 0.05;
+      ctx.fillStyle = '#f6e08d';
+      ctx.font = '800 180px system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('👑', W - 46, H - 48);
+      ctx.restore();
+
+      // 24K Gold EMV Smart Chip (top-right next to Verified pill)
+      const chipX = W - 318, chipY = 44, chipW = 56, chipH = 38;
+      const chipGrad = ctx.createLinearGradient(chipX, chipY, chipX + chipW, chipY + chipH);
+      chipGrad.addColorStop(0, '#fff2b2');
+      chipGrad.addColorStop(0.5, '#d8af43');
+      chipGrad.addColorStop(1, '#9a6f14');
+      rrect(ctx, chipX, chipY, chipW, chipH, 8);
+      ctx.fillStyle = chipGrad;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(27,19,4,0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(chipX + 14, chipY + 8, chipW - 28, chipH - 16);
+
       ctx.textAlign = 'left';
       ctx.fillStyle = '#f6e08d';
       ctx.font = '800 30px "Space Grotesk", sans-serif';
-      ctx.fillText('CE EMPIRE · VIP MEMBER CARD', 54, 72);
+      ctx.fillText('CE EMPIRE · VIP BLACK PASS', 54, 72);
       ctx.fillStyle = '#3fe0ff';
       ctx.font = '700 13px "Space Grotesk", sans-serif';
-      ctx.fillText('OFFICIAL REGISTERED ACCOUNT  ·  ' + v.cardId, 54, 96);
+      ctx.fillText('OFFICIAL REGISTERED MEMBER  ·  ' + v.cardId, 54, 96);
 
       rrect(ctx, W - 248, 44, 196, 38, 19);
       ctx.fillStyle = 'rgba(46, 213, 115, 0.16)';
@@ -1341,7 +1401,7 @@
       const savedRaw = localStorage.getItem('ce_vip_last_signup_v1');
       if (savedRaw) {
         const saved = JSON.parse(savedRaw);
-        if (saved.name && !el('inpFullName').value) el('inpFullName').value = saved.name;
+        if (saved.name && !el('inpName').value) el('inpName').value = saved.name;
         if (saved.nationalId && !el('inpNationalId').value) el('inpNationalId').value = saved.nationalId;
         if (saved.phone && !el('inpPhone').value) el('inpPhone').value = saved.phone;
         if (saved.email && !el('inpEmail').value) el('inpEmail').value = saved.email;
@@ -1356,6 +1416,22 @@
         }
       }
     } catch {}
+
+    fetch('/api/settings')
+      .then((r) => r.json())
+      .then((d) => {
+        const notice = d && (d.customBotNotice || (d.telegram && d.telegram.customBotNotice));
+        if (notice && el('vipMarqueeTrack')) {
+          const text = '📢 ประกาศพิเศษ: ' + notice + '   ·   👑 CE EMPIRE VIP · บริการแลกเปลี่ยนอัตโนมัติ 24 ชม.';
+          el('vipMarqueeTrack').innerHTML = '';
+          for (let i = 0; i < 2; i++) {
+            const sp = document.createElement('span');
+            sp.textContent = text;
+            el('vipMarqueeTrack').appendChild(sp);
+          }
+        }
+      })
+      .catch(() => {});
 
     async function copyFullSummary() {
       try {

@@ -35,32 +35,41 @@ const PHOTO_FILE_ID_CACHE = new Map<string, string>();
 const DEFAULT_DESK_URL = "https://ce-vault-2026.vercel.app";
 
 export function rateAndSummaryKeyboard(deskUrl = DEFAULT_DESK_URL): InlineKeyboardMarkup {
+  const cleanBase = deskUrl.replace(/\/$/, "");
   return {
     inline_keyboard: [
       [
-        { text: "🔄 รีเฟรชเรท", callback_data: "rate:refresh" },
+        { text: "🔄 รีเฟรชเรทสด", callback_data: "rate:refresh" },
+        { text: "📌 ดูบัญชีโอนเงิน", callback_data: "pin:show" },
+      ],
+      [
+        { text: "📊 สรุปยอดห้องนี้", callback_data: "summary:show" },
         { text: "🤖 เรทออโต้ Binance", callback_data: "rate:auto" },
       ],
       [
-        { text: "📊 สรุปยอดรอบนี้", callback_data: "summary:show" },
-        { text: "📌 ดูบัญชี PIN", callback_data: "pin:show" },
+        { text: "👑 สมัครสมาชิก VIP", url: `${cleanBase}/register.html` },
+        { text: "🌐 เปิดโต๊ะ CE Desk", url: `${cleanBase}/` },
       ],
-      [{ text: "🌐 เปิด CE Vault Desk", url: deskUrl }],
     ],
   };
 }
 
 export function keyboardForStatus(status: string, txId: string): InlineKeyboardMarkup {
   const st = String(status || "").toUpperCase();
+  const cleanBase = DEFAULT_DESK_URL.replace(/\/$/, "");
+  const txUrl = `${cleanBase}/?tx=${encodeURIComponent(txId)}`;
 
-  if (st === "MISMATCH") {
+  if (st === "MISMATCH" || st === "DATE_HOLD") {
     return {
       inline_keyboard: [
         [
           { text: "🔄 ตรวจซ้ำกับ PIN", callback_data: `mismatch:recheck:${txId}` },
-          { text: "⚡ อนุมัติพิเศษ (Override)", callback_data: `tx:override:${txId}` },
+          { text: "⚡ อนุมัติพิเศษ", callback_data: `tx:override:${txId}` },
         ],
-        [{ text: "🚫 ปฏิเสธสลิป", callback_data: `tx:reject:${txId}` }],
+        [
+          { text: "❌ ปฏิเสธรายการ", callback_data: `tx:reject:${txId}` },
+          { text: "🌐 เปิดบิลใน Desk", url: txUrl },
+        ],
       ],
     };
   }
@@ -69,10 +78,13 @@ export function keyboardForStatus(status: string, txId: string): InlineKeyboardM
     return {
       inline_keyboard: [
         [
-          { text: "✅ ยืนยันสลิป (READY)", callback_data: `tx:confirm:${txId}` },
-          { text: "🚫 ปฏิเสธสลิป", callback_data: `tx:reject:${txId}` },
+          { text: "✅ ยืนยันยอดพร้อมโอน", callback_data: `tx:confirm:${txId}` },
+          { text: "❌ ปฏิเสธสลิป", callback_data: `tx:reject:${txId}` },
         ],
-        [{ text: "📊 สรุปยอดรอบนี้", callback_data: "summary:show" }],
+        [
+          { text: "📊 สรุปยอดห้องนี้", callback_data: "summary:show" },
+          { text: "🌐 เปิดบิลใน Desk", url: txUrl },
+        ],
       ],
     };
   }
@@ -81,10 +93,13 @@ export function keyboardForStatus(status: string, txId: string): InlineKeyboardM
     return {
       inline_keyboard: [
         [
-          { text: "✅ โอนครบแล้ว (SETTLED)", callback_data: `tx:settle:${txId}` },
-          { text: "⚠️ แจ้งโอนขาด (SHORT)", callback_data: `tx:short:${txId}` },
+          { text: "👑 โอนเหรียญครบแล้ว", callback_data: `tx:settle:${txId}` },
+          { text: "🟠 แจ้งโอนบางส่วน", callback_data: `tx:short:${txId}` },
         ],
-        [{ text: "🚫 ปฏิเสธรายการ", callback_data: `tx:reject:${txId}` }],
+        [
+          { text: "📌 ดูบัญชี PIN", callback_data: "pin:show" },
+          { text: "🌐 เปิดบิลใน Desk", url: txUrl },
+        ],
       ],
     };
   }
@@ -92,8 +107,10 @@ export function keyboardForStatus(status: string, txId: string): InlineKeyboardM
   if (st === "SHORT") {
     return {
       inline_keyboard: [
-        [{ text: "💎 โอนชดเชยครบแล้ว (Recover)", callback_data: `tx:recover:${txId}` }],
-        [{ text: "📊 สรุปยอดรอบนี้", callback_data: "summary:show" }],
+        [
+          { text: "💎 โอนยอดที่เหลือครบแล้ว", callback_data: `tx:recover:${txId}` },
+          { text: "🌐 เปิดบิลใน Desk", url: txUrl },
+        ],
       ],
     };
   }
@@ -101,8 +118,12 @@ export function keyboardForStatus(status: string, txId: string): InlineKeyboardM
   return {
     inline_keyboard: [
       [
+        { text: "🧾 ออกใบเสร็จลูกค้า", callback_data: `tx:receipt:${txId}` },
         { text: "📊 สรุปยอดรอบนี้", callback_data: "summary:show" },
-        { text: "📌 ดูบัญชี PIN", callback_data: "pin:show" },
+      ],
+      [
+        { text: "📌 บัญชีโอนเงิน", callback_data: "pin:show" },
+        { text: "🌐 ดูบิลใน Desk", url: txUrl },
       ],
     ],
   };

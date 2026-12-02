@@ -21,6 +21,7 @@ export const PRE_REG_BANKS: PreRegBankOption[] = [
 
 export interface PreRegistrationRecord {
   id: string;
+  cardId?: string;
   room: string;
   fullName: string;
   nationalId?: string;
@@ -360,6 +361,96 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     }
   }, []);
 
+  const [registrySearch, setRegistrySearch] = useState<string>('');
+
+  const filteredRegistry = useMemo(() => {
+    const q = registrySearch.trim().toLowerCase();
+    if (!q) return registry;
+    return registry.filter((rec) =>
+      [rec.fullName, rec.nationalId, rec.phone, rec.email, rec.accountNo, rec.bankCode, rec.room, rec.cardId]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [registry, registrySearch]);
+
+  const handleExportMembersCsv = useCallback(() => {
+    if (registry.length === 0) {
+      notify('⚠️ ยังไม่มีรายชื่อสมาชิกสำหรับส่งออก');
+      return;
+    }
+    const escCsv = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'รหัสบัตร',
+      'รหัสห้อง',
+      'ชื่อ-นามสกุล',
+      'เลขบัตรประชาชน',
+      'เบอร์โทรศัพท์',
+      'อีเมล',
+      'รหัส PIN',
+      'ธนาคาร',
+      'เลขที่บัญชี',
+      'เวลาที่ลงทะเบียน',
+    ];
+    const rows = registry.map((r) =>
+      [
+        r.cardId,
+        r.room,
+        r.fullName,
+        r.nationalId || '',
+        r.phone || '',
+        r.email || '',
+        r.pinCode || '',
+        `${r.bankCode} (${r.bankName || r.bankCode})`,
+        r.accountNo || '',
+        r.createdAt || '',
+      ]
+        .map(escCsv)
+        .join(',')
+    );
+    const csvContent = '\uFEFF' + [headers.map(escCsv).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ce-empire-members-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notify(`📥 ส่งออกรายชื่อสมาชิก ${registry.length} รายการเป็นไฟล์ CSV เรียบร้อย!`);
+  }, [registry, notify]);
+
+  const handleSetMemberAsPin = useCallback(
+    async (rec: PreRegistrationRecord) => {
+      if (!rec.accountNo) {
+        notify('⚠️ สมาชิกรายนี้ยังไม่มีเลขบัญชีสำหรับตั้ง PIN');
+        return;
+      }
+      try {
+        const res = await fetch('/api/dashboard/pin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code: rec.bankCode,
+            name: `${rec.bankName || rec.bankCode} (${rec.bankCode})`,
+            account: rec.accountNo,
+            holder: rec.fullName,
+            sendToTelegram: true,
+            pinInTelegram: true,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          if (onBanksUpdated) onBanksUpdated();
+          notify(`📌 ตั้งบัญชีของ ${rec.fullName} (${rec.bankCode} ${rec.accountNo}) เป็น PIN ห้องและปักหมุดใน Telegram แล้ว!`);
+        } else {
+          notify('❌ ไม่สามารถตั้งบัญชี PIN ได้ กรุณาลองอีกครั้ง');
+        }
+      } catch {
+        notify('❌ เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
+      }
+    },
+    [notify, onBanksUpdated]
+  );
+
   useEffect(() => {
     void fetchRegistry();
   }, [fetchRegistry]);
@@ -393,6 +484,15 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     ctx.strokeStyle = borderGrad;
     ctx.stroke();
 
+    // Subtle Royal Crown Watermark
+    ctx.save();
+    ctx.globalAlpha = 0.05;
+    ctx.fillStyle = '#f6e08d';
+    ctx.font = '800 180px system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('👑', W - 46, H - 48);
+    ctx.restore();
+
     // Header Bar
     drawCeEmpireCrest(ctx, 74, 72, 28);
 
@@ -400,11 +500,27 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#f0d77b';
     ctx.font = '800 28px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText('CE EMPIRE · VIP CARD', 116, 68);
+    ctx.fillText('CE EMPIRE · VIP BLACK PASS', 116, 68);
 
     ctx.fillStyle = '#3fe0ff';
     ctx.font = '700 12.5px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText(`OFFICIAL REGISTERED ACCOUNT  ·  ${cardSerial}`, 116, 90);
+    ctx.fillText(`OFFICIAL REGISTERED MEMBER  ·  ${cardSerial}`, 116, 90);
+
+    // 24K Gold EMV Smart Chip
+    const emvX = W - 320;
+    const emvY = 48;
+    const emvW = 54;
+    const emvH = 36;
+    const chipGrad = ctx.createLinearGradient(emvX, emvY, emvX + emvW, emvY + emvH);
+    chipGrad.addColorStop(0, '#fff2b2');
+    chipGrad.addColorStop(0.5, '#d8af43');
+    chipGrad.addColorStop(1, '#9a6f14');
+    drawRoundedRect(ctx, emvX, emvY, emvW, emvH, 8);
+    ctx.fillStyle = chipGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(27, 19, 4, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(emvX + 13, emvY + 8, emvW - 26, emvH - 16);
 
     // Top-Right Verified Badge
     const badgeW = 200;
@@ -421,7 +537,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     ctx.fillStyle = '#44d895';
     ctx.font = '700 13px "Space Grotesk", "Noto Sans Thai", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('● VERIFIED ACCOUNT', badgeX + badgeW / 2, badgeY + 23);
+    ctx.fillText('● VERIFIED VIP', badgeX + badgeW / 2, badgeY + 23);
 
     // Header Divider
     ctx.fillStyle = 'rgba(212, 175, 55, 0.48)';
@@ -1710,13 +1826,50 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
             padding: '18px 20px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
-            <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#f4f7fa' }}>
-              🗂️ รายชื่อที่ลงทะเบียนไว้แล้ว ({registry.length} รายการ)
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <div style={{ fontSize: '15px', fontWeight: 800, color: '#f4f7fa' }}>
+                🗂️ รายชื่อสมาชิก VIP ที่ลงทะเบียนแล้ว ({filteredRegistry.length}/{registry.length} รายการ)
+              </div>
+              <div style={{ fontSize: '11.5px', color: 'rgba(244, 247, 250, 0.55)', marginTop: '2px' }}>
+                คลิกที่รายชื่อเพื่อออกบัตรซ้ำ · กด <b>📌 ตั้ง PIN</b> เพื่อปักหมุดบัญชีรับยอดเข้า Telegram ทันที
+              </div>
             </div>
-            <span style={{ fontSize: '12px', color: 'rgba(244, 247, 250, 0.55)' }}>
-              คลิกที่รายชื่อเพื่อดึงข้อมูลกลับมาออกบัตร PNG ซ้ำได้ทันที
-            </span>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                type="search"
+                value={registrySearch}
+                onChange={(e) => setRegistrySearch(e.target.value)}
+                placeholder="🔍 ค้นหาชื่อ / บัญชี / เบอร์ / ปปช..."
+                style={{
+                  background: '#061020',
+                  border: '1px solid rgba(63, 224, 255, 0.32)',
+                  borderRadius: '10px',
+                  padding: '7px 12px',
+                  color: '#f4f7fa',
+                  fontSize: '12.5px',
+                  minWidth: '220px',
+                  outline: 'none',
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleExportMembersCsv}
+                style={{
+                  background: 'linear-gradient(135deg, #d4af37 0%, #f0d77b 100%)',
+                  border: '1px solid #fff2b2',
+                  color: '#061020',
+                  borderRadius: '10px',
+                  padding: '7px 13px',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                📥 ส่งออก CSV (Excel)
+              </button>
+            </div>
           </div>
 
           <div
@@ -1726,7 +1879,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
               gap: '10px',
             }}
           >
-            {registry.slice(0, 12).map((rec) => (
+            {filteredRegistry.slice(0, 24).map((rec) => (
               <div
                 key={rec.id}
                 style={{
@@ -1762,57 +1915,76 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                     📱 {rec.phone || '-'} · ✉️ {rec.email || '-'}
                   </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', borderTop: '1px solid rgba(63, 224, 255, 0.12)', paddingTop: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', borderTop: '1px solid rgba(63, 224, 255, 0.12)', paddingTop: '8px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    onClick={async () => {
-                      const copyBlock = [
-                        `ชื่อ-นามสกุล: ${rec.fullName}`,
-                        `เลขบัตร ปปช: ${rec.nationalId || '-'}`,
-                        `เบอร์โทร: ${rec.phone || '-'}`,
-                        `อีเมล: ${rec.email || '-'}`,
-                        `รหัส PIN: ${rec.pinCode || '-'}`,
-                        `ธนาคาร: ${rec.bankCode} (${rec.bankName || rec.bankCode})`,
-                        `เลขบัญชี: ${rec.accountNo || '-'}`,
-                        `รหัสห้อง: ${rec.room}`,
-                      ].join('\n');
-                      try {
-                        await navigator.clipboard.writeText(copyBlock);
-                        notify(`📋 คัดลอกข้อมูลของ ${rec.fullName} ครบทั้ง 6 ช่องแล้ว`);
-                      } catch {
-                        /* ignore */
-                      }
-                    }}
+                    onClick={() => void handleSetMemberAsPin(rec)}
                     style={{
-                      background: 'rgba(63, 224, 255, 0.12)',
-                      border: '1px solid rgba(63, 224, 255, 0.4)',
-                      color: '#3fe0ff',
+                      background: 'rgba(212, 175, 55, 0.16)',
+                      border: '1px solid rgba(240, 215, 123, 0.5)',
+                      color: '#f0d77b',
                       borderRadius: '8px',
                       padding: '4px 10px',
                       fontSize: '11.5px',
                       fontWeight: 700,
                       cursor: 'pointer',
                     }}
-                    title="คัดลอกข้อมูลสมาชิกครบทุกช่อง"
+                    title="ตั้งบัญชีนี้เป็น PIN รับเงินและปักหมุดใน Telegram ทันที"
                   >
-                    📋 คัดลอกครบ
+                    📌 ตั้ง PIN ห้อง
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteRecord(rec.id)}
-                    style={{
-                      background: 'transparent',
-                      border: '1px solid rgba(240, 110, 134, 0.3)',
-                      color: '#f06e86',
-                      borderRadius: '8px',
-                      padding: '4px 9px',
-                      fontSize: '11.5px',
-                      cursor: 'pointer',
-                    }}
-                    title="ลบรายการ"
-                  >
-                    ลบ
-                  </button>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const copyBlock = [
+                          `ชื่อ-นามสกุล: ${rec.fullName}`,
+                          `เลขบัตร ปปช: ${rec.nationalId || '-'}`,
+                          `เบอร์โทร: ${rec.phone || '-'}`,
+                          `อีเมล: ${rec.email || '-'}`,
+                          `รหัส PIN: ${rec.pinCode || '-'}`,
+                          `ธนาคาร: ${rec.bankCode} (${rec.bankName || rec.bankCode})`,
+                          `เลขบัญชี: ${rec.accountNo || '-'}`,
+                          `รหัสห้อง: ${rec.room}`,
+                        ].join('\n');
+                        try {
+                          await navigator.clipboard.writeText(copyBlock);
+                          notify(`📋 คัดลอกข้อมูลของ ${rec.fullName} ครบทั้ง 6 ช่องแล้ว`);
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                      style={{
+                        background: 'rgba(63, 224, 255, 0.12)',
+                        border: '1px solid rgba(63, 224, 255, 0.4)',
+                        color: '#3fe0ff',
+                        borderRadius: '8px',
+                        padding: '4px 10px',
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                      title="คัดลอกข้อมูลสมาชิกครบทุกช่อง"
+                    >
+                      📋 คัดลอกครบ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteRecord(rec.id)}
+                      style={{
+                        background: 'transparent',
+                        border: '1px solid rgba(240, 110, 134, 0.3)',
+                        color: '#f06e86',
+                        borderRadius: '8px',
+                        padding: '4px 9px',
+                        fontSize: '11.5px',
+                        cursor: 'pointer',
+                      }}
+                      title="ลบรายการ"
+                    >
+                      ลบ
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

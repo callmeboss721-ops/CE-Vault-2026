@@ -241,6 +241,7 @@ export default function App() {
   });
   const [spreadInput, setSpreadInput] = useState<string>('0.30');
   const [customApiUrlInput, setCustomApiUrlInput] = useState<string>('');
+  const [customBotNoticeInput, setCustomBotNoticeInput] = useState<string>('');
   const [customTestMsg, setCustomTestMsg] = useState<string>('');
   const [deliveryLog, setDeliveryLog] = useState<DeliveryLogItem[]>([]);
   const [tgStatusBanner, setTgStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
@@ -300,12 +301,16 @@ export default function App() {
       const data = await res.json();
       setEngineMode(data.engineMode || 'backend-api-server');
       if (data.customApiBaseUrl !== undefined) setCustomApiUrlInput(data.customApiBaseUrl || '');
+      if (data.customBotNotice !== undefined) setCustomBotNoticeInput(data.customBotNotice || '');
       if (data.rateSpread !== undefined) setSpreadInput(Number(data.rateSpread).toFixed(2));
       if (data.telegram) {
         setHasSavedToken(Boolean(data.telegram.hasToken));
         setMaskedToken(data.telegram.maskedToken || '');
         setChatIdInput((prev) => (prev ? prev : data.telegram.chatId || ''));
         setBotInfo(data.telegram.botInfo || null);
+        if (data.telegram.customBotNotice !== undefined && !data.customBotNotice) {
+          setCustomBotNoticeInput(data.telegram.customBotNotice || '');
+        }
         if (data.telegram.notifyEvents) setNotifyEvents(data.telegram.notifyEvents);
         if (Array.isArray(data.telegram.deliveryLog)) setDeliveryLog(data.telegram.deliveryLog);
       }
@@ -907,6 +912,56 @@ export default function App() {
     }
   }
 
+  function handleExportTransactionsCsv() {
+    if (transactions.length === 0) {
+      showToast('⚠️ ยังไม่มีรายการบิลในรอบนี้สำหรับส่งออก');
+      return;
+    }
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'รหัสบิล',
+      'เวลา',
+      'ผู้โอน',
+      'ธนาคาร',
+      'เลขบัญชี',
+      'ยอดเงิน (THB)',
+      'เรท (THB/USDT)',
+      'ต้องส่ง (USDT)',
+      'โอนแล้ว (USDT)',
+      'คงเหลือ (USDT)',
+      'สถานะ',
+      'หมายเหตุ',
+    ];
+    const rows = transactions.map((t) => {
+      const rem = Math.max(0, Number((t.usdtExpected - t.usdtSent).toFixed(2)));
+      return [
+        t.id,
+        t.slipDate || t.time,
+        t.sender,
+        t.bank,
+        t.account,
+        t.thb,
+        t.rate,
+        t.usdtExpected,
+        t.usdtSent,
+        rem,
+        t.status,
+        t.notes || '',
+      ]
+        .map(esc)
+        .join(',');
+    });
+    const csv = '\uFEFF' + [headers.map(esc).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ce-vault-bills-${summary?.cycle || 'CYCLE'}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`📥 ส่งออกรายการบิล ${transactions.length} รายการเป็นไฟล์ CSV สำเร็จ!`);
+  }
+
   async function handleSaveSettings(clearToken = false) {
     setLoadingAction('save-settings');
     try {
@@ -920,6 +975,7 @@ export default function App() {
           notifyEvents,
           rateSpread: Number(spreadInput),
           customApiBaseUrl: customApiUrlInput,
+          customBotNotice: customBotNoticeInput,
         }),
       });
       const data = await res.json();
@@ -1863,14 +1919,23 @@ export default function App() {
                     </div>
                     <div style={{ fontSize: '11.5px', color: 'var(--t3)' }}>แตะที่รายการเพื่อโอนเหรียญ ตรวจสอบ หรือส่งใบเสร็จ</div>
                   </div>
-                  <CeButton
-                    variant="primary"
-                    size="sm"
-                    onClick={() => setActiveTab('scan')}
-                    icon={<CeIcon name="scan" size={14} color="var(--on-c)" />}
-                  >
-                    + รับสลิปใหม่
-                  </CeButton>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <CeButton
+                      variant="outline"
+                      size="sm"
+                      onClick={handleExportTransactionsCsv}
+                    >
+                      📥 Export CSV
+                    </CeButton>
+                    <CeButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setActiveTab('scan')}
+                      icon={<CeIcon name="scan" size={14} color="var(--on-c)" />}
+                    >
+                      + รับสลิปใหม่
+                    </CeButton>
+                  </div>
                 </div>
 
                 {/* Instant Search Input */}
@@ -3288,6 +3353,57 @@ export default function App() {
 
             {settingsSubTab === 'messages' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div
+                  style={{
+                    background: 'var(--b2)',
+                    border: '1px solid var(--gb)',
+                    borderRadius: '16px',
+                    padding: '18px 20px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <div>
+                      <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--g)' }}>
+                        📢 ข้อความประกาศพิเศษท้ายการ์ดบอท & แถบวิ่งหน้าสมัคร VIP
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
+                        ข้อความนี้จะแสดงอัตโนมัติท้ายการ์ด <code>/pin</code>, <code>/rate</code>, <code>/welcome</code> ใน Telegram และแถบไฟวิ่งบนหน้า <code>/register.html</code>
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <input
+                      className="ce-input"
+                      placeholder="เช่น 🔥 โปรพิเศษวันนี้ ยอดโอน 100,000+ รับเรท VIP พิเศษ ทักแอดมินได้ตลอด 24 ชม."
+                      value={customBotNoticeInput}
+                      onChange={(e) => setCustomBotNoticeInput(e.target.value)}
+                      style={{ flex: '1 1 320px' }}
+                    />
+                    <CeButton
+                      variant="gold"
+                      size="sm"
+                      onClick={() => handleSaveSettings(false)}
+                      loading={loadingAction === 'save-settings'}
+                    >
+                      💾 บันทึกประกาศขึ้นบอท
+                    </CeButton>
+                    {customBotNoticeInput && (
+                      <CeButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setCustomBotNoticeInput('');
+                        }}
+                      >
+                        ล้างข้อความ
+                      </CeButton>
+                    )}
+                  </div>
+                </div>
+
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   {['ALL', 'PIN & Verify', 'Settlement', 'Cycle & Alerts'].map((g) => (
                     <button

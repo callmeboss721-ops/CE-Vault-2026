@@ -20,6 +20,7 @@ const PHOTO_FILE_ID_CACHE = new Map();
 export {
   DEFAULT_DESK_URL,
   safeCallback,
+  welcomeKeyboard,
   rateAndSummaryKeyboard,
   reviewKeyboard,
   alertMismatchKeyboard,

@@ -12,6 +12,7 @@ if (typeof net.setDefaultAutoSelectFamily === 'function') {
   net.setDefaultAutoSelectFamily(false);
 }
 import {
+  welcomeKeyboard,
   rateAndSummaryKeyboard,
   keyboardForStatus,
   sendMessage as tgSendMessage,
@@ -35,7 +36,7 @@ import {
 
 export { TG_EFFECTS, sendSmoothChatAction, enqueueSmoothChatTask };
 
-export { rateAndSummaryKeyboard, keyboardForStatus };
+export { welcomeKeyboard, rateAndSummaryKeyboard, keyboardForStatus };
 
 export function maskSecret(token) {
   const s = String(token || '').trim();
@@ -105,6 +106,7 @@ export function loadAutoConfig(dataDir) {
     rateSpread: Number.isFinite(rateSpread) ? rateSpread : 0.3,
     rateRefreshMs: Number(process.env.CE_RATE_REFRESH_MS || 60000),
     botInfo: runtime.botInfo || null,
+    customBotNotice: String(runtime.customBotNotice ?? '').trim().slice(0, 220),
     notifyEvents,
     deliveryLog: Array.isArray(runtime.deliveryLog) ? runtime.deliveryLog.slice(0, 15) : [],
     integrations: {
@@ -137,6 +139,11 @@ export function saveRuntimeSettings(cfg, updates = {}) {
   if (updates.botInfo !== undefined) {
     existing.botInfo = updates.botInfo;
     cfg.botInfo = updates.botInfo;
+  }
+  if (updates.customBotNotice !== undefined) {
+    const cleanNotice = String(updates.customBotNotice || '').trim().slice(0, 220);
+    existing.customBotNotice = cleanNotice;
+    cfg.customBotNotice = cleanNotice;
   }
   if (updates.rateSpread !== undefined && Number.isFinite(Number(updates.rateSpread))) {
     existing.rateSpread = Number(updates.rateSpread);

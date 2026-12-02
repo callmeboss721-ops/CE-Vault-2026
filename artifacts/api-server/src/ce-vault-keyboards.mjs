@@ -6,11 +6,22 @@
  * - ปุ่มเปิด CE Vault Desk อยู่แถวล่างสุดเต็มความกว้าง (ใช้ url เพื่อรองรับทั้งแชทกลุ่มและแชทส่วนตัว)
  * - callback_data ทุกตัวสั้นและคุมขนาด <= 64 bytes ตามมาตรฐาน Telegram
  */
-export const DEFAULT_DESK_URL = process.env.CE_DESK_URL || "https://ce-vault-operator-desk.onrender.com/";
+export const DEFAULT_DESK_URL = process.env.CE_WEB_URL || process.env.CE_DESK_URL || "https://ce-vault-2026.vercel.app";
 function deskButton(label, deskUrl = DEFAULT_DESK_URL, txId) {
-    const url = txId ? `${deskUrl.replace(/\/$/, "")}/?tx=${encodeURIComponent(txId)}` : deskUrl;
+    const cleanBase = deskUrl.replace(/\/$/, "");
+    const url = txId ? `${cleanBase}/?tx=${encodeURIComponent(txId)}` : `${cleanBase}/`;
     return {
         text: label,
+        url,
+    };
+}
+function registerButton(deskUrl = DEFAULT_DESK_URL, room) {
+    const cleanBase = deskUrl.replace(/\/$/, "");
+    const url = room
+        ? `${cleanBase}/register.html?room=${encodeURIComponent(room)}`
+        : `${cleanBase}/register.html`;
+    return {
+        text: "👑 สมัครสมาชิก VIP",
         url,
     };
 }
@@ -23,20 +34,41 @@ export function safeCallback(prefix, id) {
     return raw.slice(0, 60);
 }
 /**
+ * 0. การ์ดต้อนรับ /start /welcome /help
+ */
+export function welcomeKeyboard(deskUrl = DEFAULT_DESK_URL, room) {
+    return {
+        inline_keyboard: [
+            [
+                { text: "📌 ขอบัญชีโอนเงิน", callback_data: "pin:show" },
+                { text: "💱 เช็กเรท USDT สด", callback_data: "rate:refresh" },
+            ],
+            [
+                { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
+                registerButton(deskUrl, room),
+            ],
+            [deskButton("🌐 เข้าสู่ระบบ CE Vault Desk", deskUrl)],
+        ],
+    };
+}
+/**
  * 1. การ์ด RATE / PIN / สรุปรอบ
  */
 export function rateAndSummaryKeyboard(deskUrl = DEFAULT_DESK_URL) {
     return {
         inline_keyboard: [
             [
-                { text: "🔄 รีเฟรชเรท", callback_data: "rate:refresh" },
-                { text: "📊 สรุปยอด", callback_data: "summary:show" },
+                { text: "🔄 รีเฟรชเรทสด", callback_data: "rate:refresh" },
+                { text: "📌 ดูบัญชีโอนเงิน", callback_data: "pin:show" },
             ],
             [
-                { text: "🤖 ออโต้เรท", callback_data: "rate:auto" },
-                { text: "📌 บัญชี PIN", callback_data: "pin:show" },
+                { text: "📊 สรุปยอดห้องนี้", callback_data: "summary:show" },
+                { text: "🤖 เรทออโต้ Binance", callback_data: "rate:auto" },
             ],
-            [deskButton("🌐 เปิด CE Vault Desk", deskUrl)],
+            [
+                registerButton(deskUrl),
+                deskButton("🌐 เปิดโต๊ะ CE Desk", deskUrl),
+            ],
         ],
     };
 }
@@ -47,11 +79,11 @@ export function reviewKeyboard(txId, deskUrl = DEFAULT_DESK_URL) {
     return {
         inline_keyboard: [
             [
-                { text: "✅ ยืนยันพร้อมโอน", callback_data: safeCallback("tx:confirm", txId) },
-                { text: "✏️ แก้ยอด THB", callback_data: safeCallback("tx:edit_thb", txId) },
+                { text: "✅ ยืนยันยอดพร้อมโอน", callback_data: safeCallback("tx:confirm", txId) },
+                { text: "✏️ แก้ยอดเงิน THB", callback_data: safeCallback("tx:edit_thb", txId) },
             ],
             [
-                { text: "❌ ปฏิเสธ", callback_data: safeCallback("tx:reject", txId) },
+                { text: "❌ ปฏิเสธสลิป", callback_data: safeCallback("tx:reject", txId) },
                 deskButton("🌐 เปิดบิลใน Desk", deskUrl, txId),
             ],
         ],
@@ -64,12 +96,12 @@ export function alertMismatchKeyboard(txId, deskUrl = DEFAULT_DESK_URL) {
     return {
         inline_keyboard: [
             [
-                { text: "🔄 ตรวจซ้ำ PIN", callback_data: safeCallback("mismatch:recheck", txId) },
+                { text: "🔄 ตรวจซ้ำกับ PIN", callback_data: safeCallback("mismatch:recheck", txId) },
                 { text: "⚡ อนุมัติพิเศษ", callback_data: safeCallback("tx:override", txId) },
             ],
             [
                 { text: "❌ ปฏิเสธรายการ", callback_data: safeCallback("tx:reject", txId) },
-                deskButton("🌐 เปิด Desk", deskUrl, txId),
+                deskButton("🌐 เปิดบิลใน Desk", deskUrl, txId),
             ],
         ],
     };
@@ -81,10 +113,13 @@ export function readyOrWaitKeyboard(txId, deskUrl = DEFAULT_DESK_URL) {
     return {
         inline_keyboard: [
             [
-                { text: "💎 โอนครบแล้ว", callback_data: safeCallback("tx:settle", txId) },
-                { text: "⚠️ ส่งไม่ครบ", callback_data: safeCallback("tx:short", txId) },
+                { text: "👑 โอนเหรียญครบแล้ว", callback_data: safeCallback("tx:settle", txId) },
+                { text: "🟠 แจ้งโอนบางส่วน", callback_data: safeCallback("tx:short", txId) },
             ],
-            [deskButton("🌐 เปิดบิลใน Desk", deskUrl, txId)],
+            [
+                { text: "📌 ดูบัญชี PIN", callback_data: "pin:show" },
+                deskButton("🌐 เปิดบิลใน Desk", deskUrl, txId),
+            ],
         ],
     };
 }
@@ -95,7 +130,7 @@ export function shortRecoveryKeyboard(txId, deskUrl = DEFAULT_DESK_URL) {
     return {
         inline_keyboard: [
             [
-                { text: "🔵 โอนชดเชยครบ", callback_data: safeCallback("tx:recover", txId) },
+                { text: "💎 โอนยอดที่เหลือครบแล้ว", callback_data: safeCallback("tx:recover", txId) },
                 deskButton("🌐 เปิดบิลใน Desk", deskUrl, txId),
             ],
         ],
@@ -109,9 +144,12 @@ export function settledKeyboard(txId, deskUrl = DEFAULT_DESK_URL) {
         inline_keyboard: [
             [
                 { text: "🧾 ออกใบเสร็จลูกค้า", callback_data: safeCallback("tx:receipt", txId) },
-                { text: "📊 สรุปรอบนี้", callback_data: "summary:show" },
+                { text: "📊 สรุปยอดรอบนี้", callback_data: "summary:show" },
             ],
-            [deskButton("🌐 ดูรายการใน Desk", deskUrl, txId)],
+            [
+                { text: "📌 บัญชีโอนเงิน", callback_data: "pin:show" },
+                deskButton("🌐 ดูบิลใน Desk", deskUrl, txId),
+            ],
         ],
     };
 }
@@ -119,7 +157,7 @@ export function settledKeyboard(txId, deskUrl = DEFAULT_DESK_URL) {
  * Helper เลือกชุดปุ่มอัตโนมัติตามสถานะของรายการ (Transaction Status)
  */
 export function keyboardForStatus(status, txId, deskUrl = DEFAULT_DESK_URL) {
-    switch (status.toUpperCase()) {
+    switch (String(status || "").toUpperCase()) {
         case "REVIEW":
         case "OCR":
             return reviewKeyboard(txId, deskUrl);
