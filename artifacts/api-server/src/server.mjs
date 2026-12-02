@@ -4261,6 +4261,8 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         const rawAcc = String(body.accountNo || '').trim().slice(0, 32);
         const phone = String(body.phone || '').trim().slice(0, 24);
         const email = String(body.email || '').trim().slice(0, 80);
+        const tgUserId = String(body.tgUserId || '').trim().slice(0, 24);
+        const tgUsername = String(body.tgUsername || '').replace(/^@+/, '').trim().slice(0, 48);
         const cardId = String(body.cardId || `CE-${room}-${Date.now().toString().slice(-4)}`).trim().slice(0, 32);
 
         const record = {
@@ -4276,6 +4278,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
           accountNo: rawAcc,
           phone,
           email,
+          ...(tgUsername ? { tgUsername } : {}),
           createdAt: `${nowHHMM()} น.`,
         };
 
@@ -4300,7 +4303,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
 
         let telegram = null;
         if (body.sendToTelegram && CFG.integrations.telegram.token) {
-          const copyForm = [
+          const copyLines = [
             `ชื่อ-นามสกุล: ${fullName}`,
             `เลขบัตร ปปช: ${nationalId || '-'}`,
             `เบอร์โทร: ${phone || '-'}`,
@@ -4309,7 +4312,11 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
             `ธนาคาร: ${bankCode} (${bankName})`,
             `เลขบัญชี: ${rawAcc || '-'}`,
             `รหัสห้อง: ${room}`,
-          ].join('\n');
+          ];
+          if (tgUsername) {
+            copyLines.push(`Telegram: @${tgUsername}`);
+          }
+          const copyForm = copyLines.join('\n');
 
           const caption = [
             `👑 <b>CE EMPIRE · สมัครสมาชิก VIP สำเร็จ</b>`,
@@ -4329,11 +4336,26 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
               event: 'pre-register-card',
               overrideChatId: body.chatId || undefined,
             });
+            if (tgUserId && tgUserId !== String(body.chatId || CFG.integrations.telegram.chatId || '')) {
+              void sendTelegramPhoto(CFG, {
+                photoBuffer,
+                filename: `${cardId}.png`,
+                caption,
+                event: 'pre-register-customer-dm',
+                overrideChatId: tgUserId,
+              }).catch(() => null);
+            }
           } else {
             telegram = await sendTelegramDetailed(CFG, caption, {
               event: 'pre-register-text',
               overrideChatId: body.chatId || undefined,
             });
+            if (tgUserId && tgUserId !== String(body.chatId || CFG.integrations.telegram.chatId || '')) {
+              void sendTelegramDetailed(CFG, caption, {
+                event: 'pre-register-customer-dm',
+                overrideChatId: tgUserId,
+              }).catch(() => null);
+            }
           }
         }
 

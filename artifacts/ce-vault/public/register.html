@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#0d0b07" />
   <title>CE EMPIRE · สมัครสมาชิก & ลงทะเบียนบัญชี</title>
   <meta name="description" content="แบบฟอร์มสมัครสมาชิกและลงทะเบียนข้อมูลบัญชี CE EMPIRE อัตโนมัติ 2 ขั้นตอน" />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
@@ -812,6 +813,10 @@
             <button type="button" id="btnCopySummary" class="vip-secondary-btn">📋 คัดลอกข้อมูลทั้งชุด</button>
             <button type="button" id="btnEditAgain" class="vip-secondary-btn">✏️ แก้ไขข้อมูล</button>
           </div>
+
+          <button type="button" id="btnCloseMiniApp" class="vip-secondary-btn" style="display:none; width:100%; margin-top:10px; border-color:rgba(46,213,115,0.55); color:#7bed9f;">
+            ✓ รับบัตรในแชท & ปิดหน้าต่างกลับสู่ Telegram
+          </button>
         </div>
 
         <div class="vip-footer-help">
@@ -1222,6 +1227,9 @@
       btn.disabled = true;
       btn.textContent = 'กำลังบันทึกข้อมูล...';
 
+      const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      const tgUser = tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user ? tgApp.initDataUnsafe.user : null;
+
       try {
         await fetch('/api/dashboard/pre-register', {
           method: 'POST',
@@ -1238,11 +1246,16 @@
             accountNo: v.acc,
             phone: v.phone,
             email: v.email,
+            tgUserId: tgUser && tgUser.id ? String(tgUser.id) : undefined,
+            tgUsername: tgUser && tgUser.username ? String(tgUser.username) : undefined,
             syncBank: true,
             sendToTelegram: true,
             cardPngBase64: el('vipCardCanvas').toDataURL('image/png')
           })
         });
+        if (tgApp && tgApp.HapticFeedback) {
+          try { tgApp.HapticFeedback.notificationOccurred('success'); } catch {}
+        }
         toast('🎉 สมัครสมาชิกสำเร็จ! ออกบัตร VIP เรียบร้อย');
       } catch {
         toast('✅ ออกบัตรสมาชิก VIP เรียบร้อย');
@@ -1252,6 +1265,26 @@
         showStep(3);
       }
     });
+
+    (function initTelegramMiniApp() {
+      const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      if (!tgApp) return;
+      try {
+        tgApp.ready();
+        tgApp.expand();
+        if (typeof tgApp.setHeaderColor === 'function') tgApp.setHeaderColor('#0b0c10');
+        if (typeof tgApp.setBackgroundColor === 'function') tgApp.setBackgroundColor('#07080c');
+        if (tgApp.initDataUnsafe && tgApp.initDataUnsafe.user) {
+          const closeBtn = el('btnCloseMiniApp');
+          if (closeBtn) {
+            closeBtn.style.display = 'inline-flex';
+            closeBtn.addEventListener('click', () => {
+              try { tgApp.close(); } catch {}
+            });
+          }
+        }
+      } catch {}
+    })();
 
     el('btnDownloadCard').addEventListener('click', () => {
       renderVipCard();
