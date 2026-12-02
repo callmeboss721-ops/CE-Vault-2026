@@ -1,17 +1,23 @@
-// AUTO-GENERATED from render-pin-card.ts
 /**
- * CE VAULT · Dynamic PIN Card Image Renderer (v4.3 — Giant Account Cinema Edition)
- * สร้างภาพปักหมุดบัญชีสำเร็จพร้อมไอคอนธนาคารจริง + เลขบัญชีขนาดยักษ์ + ชื่อบัญชี + วงเงินแบบเรียลไทม์
- * ออกแบบให้อ่านเลขบัญชีบนจอมือถือ Telegram ได้ชัดเจนในเสี้ยววินาที (Giant Hero Account Number)
+ * CE VAULT · Dynamic PIN Card & Live Rate Renderer (v5.0 — Cinema 4D Robot Templates)
+ * รองรับการแปะข้อมูลจริงลงในช่องกระจกดำด้านของแบนเนอร์ใหม่:
+ * - `renderPinnedAccountCard()` / `renderNewPinnedAccountCard()` -> แปะโลโก้ธนาคารจริง + เลขบัญชีเด่นชัด + ชื่อบัญชี + วงเงินลงบน `templates/pin-new-blank.jpg` (1376x768)
+ * - `renderPinnedAccountMp4()` -> แปะข้อมูลชุดเดียวกันลงในกรอบกระจกดำด้านของ `media/pin-<bank>.mp4` (960x540) โดยไม่บังหัวข้อ 3D และหุ่นยนต์ CE
+ * - `renderNewLiveRateCard()` -> แปะเรทขายจริง + เรทตลาด Binance TH ลงบน `templates/rate-new.jpg` (1376x768)
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ASSETS_DIR = path.join(__dirname, "..", "assets");
-const ROOT_BASES_DIR = path.join(__dirname, "..", "..", "..", "bases");
+const ROOT_TEMPLATES_DIR = path.join(__dirname, "..", "..", "..", "templates");
+const ROOT_MEDIA_DIR = path.join(__dirname, "..", "..", "..", "media");
 const PUBLIC_BANKS_DIR = path.join(__dirname, "..", "..", "ce-vault", "public", "banks");
 function ensureFontConfig() {
     try {
@@ -73,18 +79,37 @@ function fmtThb(n) {
         return "";
     return Number(n).toLocaleString("en-US", { maximumFractionDigits: 0 });
 }
-async function loadBankIconBuffer(assetsDir, code, iconSize, accent) {
+function resolveTemplateFile(fileName, assetsDir = DEFAULT_ASSETS_DIR, baseDir) {
+    const candidates = [
+        baseDir ? path.join(baseDir, "templates", fileName) : "",
+        path.join(assetsDir, "templates", fileName),
+        path.join(ROOT_TEMPLATES_DIR, fileName),
+        path.join(assetsDir, "live-posters", fileName === "pin-new-blank.jpg" ? "cinema-pin.jpg" : "rate.jpg"),
+        path.join(assetsDir, "pin-template.png"),
+    ].filter(Boolean);
+    for (const p of candidates) {
+        if (fs.existsSync(p))
+            return p;
+    }
+    return candidates[0];
+}
+async function loadBankIconBuffer(assetsDir, code, iconSize, accent, baseDir) {
     const meta = BANK_META[code];
     if (meta?.file) {
-        const iconPath = path.join(assetsDir, "banks", meta.file);
-        if (fs.existsSync(iconPath)) {
-            return sharp(iconPath).resize(iconSize, iconSize).png().toBuffer();
+        const bankCandidates = [
+            baseDir ? path.join(baseDir, "banks", meta.file) : "",
+            path.join(assetsDir, "banks", meta.file),
+        ].filter(Boolean);
+        for (const iconPath of bankCandidates) {
+            if (fs.existsSync(iconPath)) {
+                return sharp(iconPath).resize(iconSize, iconSize).png().toBuffer();
+            }
         }
     }
     const pubFile = meta?.fallbackPublic || `${code}.png`;
     const pubPath = path.join(PUBLIC_BANKS_DIR, pubFile);
     if (fs.existsSync(pubPath)) {
-        const inner = iconSize - 12;
+        const inner = iconSize - 10;
         const circleMask = Buffer.from(`<svg width="${inner}" height="${inner}" xmlns="http://www.w3.org/2000/svg"><circle cx="${inner / 2}" cy="${inner / 2}" r="${inner / 2}" fill="#fff"/></svg>`);
         const roundedLogo = await sharp(pubPath)
             .resize(inner, inner, { fit: "cover" })
@@ -92,23 +117,21 @@ async function loadBankIconBuffer(assetsDir, code, iconSize, accent) {
             .png()
             .toBuffer();
         const ringSvg = Buffer.from(`<svg width="${iconSize}" height="${iconSize}" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="${iconSize / 2}" cy="${iconSize / 2}" r="${iconSize / 2 - 2}" fill="#0a1628" stroke="${accent}" stroke-width="3.5"/>
+        <circle cx="${iconSize / 2}" cy="${iconSize / 2}" r="${iconSize / 2 - 2}" fill="#0a1628" stroke="${accent}" stroke-width="3"/>
       </svg>`);
         return sharp(ringSvg)
-            .composite([{ input: roundedLogo, left: 6, top: 6 }])
+            .composite([{ input: roundedLogo, left: 5, top: 5 }])
             .png()
             .toBuffer();
     }
     return null;
 }
 /**
- * เรนเดอร์การ์ดปักหมุดบัญชีสำเร็จเป็น PNG Buffer (1376x768)
- * ขยายตัวเลขบัญชีให้ใหญ่ระดับ Hero (76px–88px) เด่นที่สุดบนการ์ด อ่านง่ายใน 1 วินาทีบนมือถือ
+ * เรนเดอร์การ์ดปักหมุดบัญชีสำเร็จลงในช่องกระจกดำด้านของ `templates/pin-new-blank.jpg` (1376x768)
+ * พิกัดกล่องกระจกดำด้าน: x=104..614, y=370..680 (ไม่ทับหัวข้อ ACCOUNT PINNED และไม่ทับหุ่นยนต์ 3D)
  */
-export async function renderPinnedAccountCard(input) {
+export async function renderNewPinnedAccountCard(input) {
     const assetsDir = input.assetsDir || DEFAULT_ASSETS_DIR;
-    const W = 1376;
-    const H = 768;
     const code = String(input.bankCode || "").trim().toUpperCase();
     const meta = BANK_META[code];
     const cleanBankTh = input.bankNameTh
@@ -116,132 +139,117 @@ export async function renderPinnedAccountCard(input) {
             ? String(input.bankNameTh)
             : meta?.th || `ธนาคาร${input.bankNameTh}`
         : meta?.th || "";
-    const bankTitle = cleanBankTh
-        ? `${cleanBankTh} (${code || "BANK"})`
-        : code || "ธนาคารรับเงิน";
+    const title = cleanBankTh ? `${cleanBankTh} (${code || "BANK"})` : code || "ธนาคารรับเงิน";
     const accent = meta?.color || "#3fe0ff";
     const acctStr = String(input.account || "-").trim();
     const holderStr = String(input.holder || "-").trim();
     const limitStr = fmtThb(input.limitThb);
-    const metaBadges = [];
+    const subParts = [];
     if (limitStr)
-        metaBadges.push(`วงเงินรับ ฿${limitStr}`);
-    if (input.rate && Number.isFinite(Number(input.rate))) {
-        metaBadges.push(`เรทห้อง ${Number(input.rate).toFixed(2)} THB/USDT`);
-    }
-    const metaFooter = metaBadges.length > 0 ? metaBadges.join("   ·   ") : "CE VAULT · SECURE RECEIVING ACCOUNT";
-    // ขนาดฟอนต์เลขบัญชีแบบยักษ์ ปรับอัตโนมัติตามความยาวเพื่อให้เต็มกรอบแต่ไม่ล้น
+        subParts.push(`วงเงิน ฿${limitStr}`);
+    if (input.room)
+        subParts.push(`ห้อง ${input.room}`);
+    else if (input.rate && Number.isFinite(Number(input.rate)))
+        subParts.push(`เรท ${Number(input.rate).toFixed(2)}`);
+    const metaLine = subParts.join("  ·  ") || "โอนเข้าบัญชีนี้เท่านั้น";
     const accLen = acctStr.length;
-    const accFontSize = accLen > 16 ? 66 : accLen > 13 ? 78 : 92;
-    const holderFontSize = holderStr.length > 28 ? 34 : 42;
-    const iconSize = 108;
-    const iconX = 76;
-    const iconY = 152;
-    const bankTextX = iconX + iconSize + 26;
-    // เลือกพื้นหลัง Cinema PIN (ถ้ามี) เพื่อเปิดพื้นที่ฝั่งซ้ายเต็มใบให้เลขบัญชีใหญ่สุด ๆ
-    const cinemaPinA = path.join(assetsDir, "live-posters", "cinema-pin.jpg");
-    const cinemaPinB = path.join(ROOT_BASES_DIR, "cinema-pin.jpg");
-    const baseTemplate = fs.existsSync(cinemaPinA)
-        ? cinemaPinA
-        : fs.existsSync(cinemaPinB)
-            ? cinemaPinB
-            : path.join(assetsDir, "pin-template.png");
-    const svgOverlay = Buffer.from(`
-    <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
+    const accFontSize = accLen > 16 ? 38 : accLen > 13 ? 44 : 50;
+    const holderFontSize = holderStr.length > 26 ? 23 : 27;
+    const svg = Buffer.from(`
+    <svg width="1376" height="768" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <linearGradient id="pinDarkLeft" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#050e1d" stop-opacity="0.95"/>
-          <stop offset="74%" stop-color="#061224" stop-opacity="0.90"/>
-          <stop offset="100%" stop-color="#061224" stop-opacity="0"/>
-        </linearGradient>
-        <linearGradient id="acctBoxGrad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#091930" stop-opacity="0.96"/>
-          <stop offset="100%" stop-color="#061020" stop-opacity="0.96"/>
-        </linearGradient>
-        <clipPath id="acctClip">
-          <rect x="64" y="290" width="760" height="215" rx="22"/>
-        </clipPath>
-        <clipPath id="holderClip">
-          <rect x="64" y="525" width="760" height="175" rx="18"/>
+        <clipPath id="pinGlassClip1376">
+          <rect x="114" y="378" width="490" height="294" rx="18"/>
         </clipPath>
       </defs>
       <style>
-        .pill   { font: 800 19px 'DejaVu Sans', 'Noto Sans Thai', sans-serif; fill: ${accent}; letter-spacing: 0.8px; }
-        .btitle { font: 800 38px 'Noto Sans Thai', 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
-        .bsub   { font: 700 22px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: ${accent}; }
-        .albl   { font: 700 20px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #9fb4cc; letter-spacing: 1.2px; }
-        .acc    { font: 800 ${accFontSize}px 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #f0d77b; letter-spacing: 2px; }
-        .hlbl   { font: 700 19px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
-        .holder { font: 800 ${holderFontSize}px 'Noto Sans Thai', 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #ffffff; }
-        .meta   { font: 700 23px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #44d895; }
+        .bank   { font: 700 23px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: ${accent}; }
+        .hint   { font: 600 16px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
+        .acc    { font: 800 ${accFontSize}px 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #f4f7fa; letter-spacing: 1px; }
+        .holder { font: 700 ${holderFontSize}px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #f0d77b; }
+        .meta   { font: 600 19px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #44d895; }
       </style>
-
-      <!-- ฉากไล่เฉดด้านซ้าย + กรอบทองหรู -->
-      <rect x="0" y="0" width="900" height="${H}" fill="url(#pinDarkLeft)"/>
-      <rect x="28" y="26" width="${W - 56}" height="${H - 52}" rx="26" fill="none" stroke="#d4af37" stroke-opacity="0.45" stroke-width="2"/>
-
-      <!-- Pill สถานะด้านบน -->
-      <rect x="64" y="58" width="430" height="46" rx="23" fill="${accent}" fill-opacity="0.16" stroke="${accent}" stroke-width="2"/>
-      <text x="279" y="88" text-anchor="middle" class="pill">ACCOUNT PINNED · บัญชีรับเงินวันนี้</text>
-
-      <!-- แถวโลโก้ + ชื่อธนาคาร -->
-      <text x="${bankTextX}" y="198" class="btitle">${escXml(bankTitle)}</text>
-      <text x="${bankTextX}" y="238" class="bsub">โอนเข้าบัญชีนี้เท่านั้น · ตรวจสอบชื่อก่อนโอน</text>
-
-      <!-- กล่องตัวเลขบัญชีขนาดยักษ์ (HERO ACCOUNT BOX) -->
-      <rect x="64" y="286" width="768" height="216" rx="24" fill="url(#acctBoxGrad)" stroke="${accent}" stroke-width="3"/>
-      <rect x="64" y="316" width="10" height="156" rx="5" fill="${accent}"/>
-      <text x="98" y="334" class="albl">ACCOUNT NUMBER · เลขที่บัญชี</text>
-      <g clip-path="url(#acctClip)">
-        <text x="98" y="446" class="acc">${escXml(acctStr)}</text>
-      </g>
-
-      <!-- กล่องชื่อบัญชี + วงเงิน/เรท -->
-      <rect x="64" y="524" width="768" height="176" rx="20" fill="#08162a" fill-opacity="0.92" stroke="#d4af37" stroke-opacity="0.55" stroke-width="2"/>
-      <g clip-path="url(#holderClip)">
-        <text x="96" y="564" class="hlbl">ACCOUNT NAME · ชื่อบัญชีผู้รับเงิน</text>
-        <text x="96" y="622" class="holder">${escXml(holderStr)}</text>
-        <text x="96" y="672" class="meta">${escXml(metaFooter)}</text>
+      <g clip-path="url(#pinGlassClip1376)">
+        <text x="234" y="428" class="bank">${escXml(title)}</text>
+        <text x="234" y="456" class="hint">ตรวจสอบชื่อบัญชีก่อนโอนทุกครั้ง</text>
+        <line x1="128" y1="486" x2="592" y2="486" stroke="${accent}" stroke-opacity="0.28" stroke-width="1.5"/>
+        <text x="128" y="552" class="acc">${escXml(acctStr)}</text>
+        <text x="128" y="606" class="holder">${escXml(holderStr)}</text>
+        <text x="128" y="646" class="meta">${escXml(metaLine)}</text>
       </g>
     </svg>
   `);
-    const layers = [{ input: svgOverlay, left: 0, top: 0 }];
-    const iconBuf = await loadBankIconBuffer(assetsDir, code, iconSize, accent);
+    const layers = [];
+    const iconBuf = await loadBankIconBuffer(assetsDir, code, 90, accent, input.baseDir);
     if (iconBuf) {
-        layers.push({ input: iconBuf, left: iconX, top: iconY });
+        layers.push({ input: iconBuf, left: 128, top: 386 });
     }
-    return sharp(baseTemplate)
-        .resize(W, H, { fit: "cover" })
+    layers.push({ input: svg, left: 0, top: 0 });
+    const tplPath = resolveTemplateFile("pin-new-blank.jpg", assetsDir, input.baseDir);
+    return sharp(tplPath)
+        .resize(1376, 768, { fit: "cover" })
         .composite(layers)
+        .png({ compressionLevel: 8 })
+        .toBuffer();
+}
+export async function renderPinnedAccountCard(input) {
+    return renderNewPinnedAccountCard(input);
+}
+/**
+ * เรนเดอร์การ์ดเรทแลกเปลี่ยนสดลงในช่องกระจกดำด้านของ `templates/rate-new.jpg` (1376x768)
+ * พิกัดกล่องกระจกดำด้าน: x=96..675, y=446..654
+ */
+export async function renderNewLiveRateCard(input) {
+    const assetsDir = input.assetsDir || DEFAULT_ASSETS_DIR;
+    const rateStr = Number(input.rate || 0).toFixed(2);
+    const mktLine = input.marketRate
+        ? `Binance TH: ${Number(input.marketRate).toFixed(2)}  ·  ${escXml(input.room || "CE VAULT")}`
+        : `${escXml(input.room || "CE VAULT")}  ·  ${escXml(input.updatedAt || "LIVE")}`;
+    const svg = Buffer.from(`
+    <svg width="1376" height="768" xmlns="http://www.w3.org/2000/svg">
+      <style>
+        .val  { font: 800 72px 'DejaVu Sans', sans-serif; fill: #f0d77b; }
+        .unit { font: 700 28px 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
+        .sub  { font: 600 22px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #cbd5e1; }
+      </style>
+      <text x="136" y="556" class="val">${rateStr} <tspan class="unit">THB / USDT</tspan></text>
+      <text x="136" y="612" class="sub">${mktLine}</text>
+    </svg>
+  `);
+    const tplPath = resolveTemplateFile("rate-new.jpg", assetsDir, input.baseDir);
+    return sharp(tplPath)
+        .resize(1376, 768, { fit: "cover" })
+        .composite([{ input: svg, left: 0, top: 0 }])
         .png({ compressionLevel: 8 })
         .toBuffer();
 }
 export function getSummaryBannerPath(assetsDir = DEFAULT_ASSETS_DIR) {
     return path.join(assetsDir, "summary-banner.png");
 }
-/**
- * เรนเดอร์การ์ดปักหมุดบัญชีสำเร็จเป็นคลิปแอนิเมชัน Cinema MP4 (ซ้อนตัวเลขบัญชี 92px + โลโก้ธนาคารจริงบน pin-<bank>.mp4)
- * หากเครื่องไม่มี ffmpeg จะ fallback คืนค่า PNG อัตโนมัติ
- */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import crypto from "node:crypto";
-const execFileAsync = promisify(execFile);
+export function getWelcomeBannerPath(assetsDir = DEFAULT_ASSETS_DIR) {
+    return resolveTemplateFile("welcome-new.jpg", assetsDir);
+}
 const PIN_MP4_CACHE = new Map();
+/**
+ * เรนเดอร์การ์ดปักหมุดบัญชีเป็นคลิปแอนิเมชัน Cinema 4D MP4 (960x540)
+ * วางข้อมูลบัญชีจริงลงในกรอบกระจกดำด้านซ้ายล่าง (x=72..426, y=260..474)
+ * คงหัวข้อ 3D `ACCOUNT PINNED / บัญชีรับเงินวันนี้` และหุ่นยนต์ 3D ด้านขวาไว้ครบ 100%
+ */
 export async function renderPinnedAccountMp4(input) {
     const assetsDir = input.assetsDir || DEFAULT_ASSETS_DIR;
-    const mediaDir = input.mediaDir || path.join(__dirname, "..", "..", "..", "media");
+    const mediaDir = input.mediaDir || ROOT_MEDIA_DIR;
     const code = String(input.bankCode || "").trim().toUpperCase();
     const meta = BANK_META[code];
     const cacheKey = crypto
         .createHash("sha1")
         .update(JSON.stringify({
-        v: "pinCinema1",
+        v: "pinCinemaV5Glass",
         code,
         account: input.account,
         holder: input.holder,
         limitThb: input.limitThb,
         rate: input.rate,
+        room: input.room,
     }))
         .digest("hex")
         .slice(0, 16);
@@ -257,14 +265,17 @@ export async function renderPinnedAccountMp4(input) {
         BAY: "pin-bay.mp4",
     };
     const clipName = bankClips[code] || "pin-pinned.mp4";
-    const srcVideo = fs.existsSync(path.join(mediaDir, clipName))
-        ? path.join(mediaDir, clipName)
-        : path.join(mediaDir, "pin.mp4");
-    if (!fs.existsSync(srcVideo)) {
-        const png = await renderPinnedAccountCard(input);
+    const srcCandidates = [
+        path.join(mediaDir, clipName),
+        path.join(assetsDir, "animations", clipName),
+        path.join(mediaDir, "pin-pinned.mp4"),
+        path.join(assetsDir, "animations", "pin-pinned.mp4"),
+    ];
+    const srcVideo = srcCandidates.find((p) => fs.existsSync(p));
+    if (!srcVideo) {
+        const png = await renderNewPinnedAccountCard(input);
         return { buffer: png, format: "png", cacheKey };
     }
-    // สร้าง Overlay 960x540 (ขนาดตรงกับคลิป Cinema MP4)
     const W = 960;
     const H = 540;
     const cleanBankTh = input.bankNameTh
@@ -272,70 +283,50 @@ export async function renderPinnedAccountMp4(input) {
             ? String(input.bankNameTh)
             : meta?.th || `ธนาคาร${input.bankNameTh}`
         : meta?.th || "";
-    const bankTitle = cleanBankTh ? `${cleanBankTh} (${code || "BANK"})` : code || "ธนาคารรับเงิน";
+    const title = cleanBankTh ? `${cleanBankTh} (${code || "BANK"})` : code || "ธนาคารรับเงิน";
     const accent = meta?.color || "#3fe0ff";
     const acctStr = String(input.account || "-").trim();
     const holderStr = String(input.holder || "-").trim();
     const limitStr = fmtThb(input.limitThb);
-    const metaBadges = [];
+    const subParts = [];
     if (limitStr)
-        metaBadges.push(`วงเงิน ฿${limitStr}`);
-    if (input.rate && Number.isFinite(Number(input.rate))) {
-        metaBadges.push(`เรท ${Number(input.rate).toFixed(2)}`);
-    }
-    const metaFooter = metaBadges.length > 0 ? metaBadges.join("  ·  ") : "CE VAULT · SECURE LEDGER";
+        subParts.push(`วงเงิน ฿${limitStr}`);
+    if (input.room)
+        subParts.push(`ห้อง ${input.room}`);
+    else if (input.rate && Number.isFinite(Number(input.rate)))
+        subParts.push(`เรท ${Number(input.rate).toFixed(2)}`);
+    const metaLine = subParts.join("  ·  ") || "โอนเข้าบัญชีนี้เท่านั้น";
     const accLen = acctStr.length;
-    const accFontSize = accLen > 16 ? 48 : accLen > 13 ? 56 : 66;
-    const holderFontSize = holderStr.length > 28 ? 24 : 30;
-    const iconSize = 76;
-    const iconX = 48;
-    const iconY = 104;
-    const bankTextX = iconX + iconSize + 18;
+    const accFontSize = accLen > 16 ? 27 : accLen > 13 ? 31 : 35;
+    const holderFontSize = holderStr.length > 26 ? 16.5 : 19.5;
+    // พิกัดด้านในของกรอบกระจกดำด้านในคลิป 960x540: x=73..425, y=260..474 (คงขอบทองเรืองแสงรอบนอกไว้)
     const svg960 = Buffer.from(`
     <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <linearGradient id="pinMp4Left" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#050e1d" stop-opacity="0.94"/>
-          <stop offset="76%" stop-color="#061224" stop-opacity="0.88"/>
-          <stop offset="100%" stop-color="#061224" stop-opacity="0"/>
+        <linearGradient id="glassMatteBg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#14212b" stop-opacity="0.98"/>
+          <stop offset="100%" stop-color="#0b141c" stop-opacity="0.98"/>
         </linearGradient>
-        <clipPath id="accClip960">
-          <rect x="44" y="200" width="545" height="152" rx="18"/>
-        </clipPath>
-        <clipPath id="hldClip960">
-          <rect x="44" y="368" width="545" height="126" rx="16"/>
+        <clipPath id="pinGlassClip960">
+          <rect x="76" y="262" width="346" height="208" rx="13"/>
         </clipPath>
       </defs>
       <style>
-        .pill   { font: 800 14px 'DejaVu Sans', 'Noto Sans Thai', sans-serif; fill: ${accent}; }
-        .btitle { font: 800 27px 'Noto Sans Thai', 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
-        .bsub   { font: 700 16px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: ${accent}; }
-        .albl   { font: 700 14px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #9fb4cc; letter-spacing: 0.8px; }
-        .acc    { font: 800 ${accFontSize}px 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #f0d77b; letter-spacing: 1.5px; }
-        .hlbl   { font: 700 14px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
-        .holder { font: 800 ${holderFontSize}px 'Noto Sans Thai', 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #ffffff; }
-        .meta   { font: 700 17px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #44d895; }
+        .bank   { font: 700 16px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: ${accent}; }
+        .hint   { font: 600 11.5px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
+        .acc    { font: 800 ${accFontSize}px 'Noto Sans', 'DejaVu Sans', sans-serif; fill: #f4f7fa; letter-spacing: 0.8px; }
+        .holder { font: 700 ${holderFontSize}px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #f0d77b; }
+        .meta   { font: 600 13.5px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #44d895; }
       </style>
 
-      <rect x="0" y="0" width="640" height="${H}" fill="url(#pinMp4Left)"/>
-      <rect x="44" y="38" width="315" height="34" rx="17" fill="${accent}" fill-opacity="0.16" stroke="${accent}" stroke-width="1.8"/>
-      <text x="201" y="60" text-anchor="middle" class="pill">ACCOUNT PINNED · บัญชีรับเงินวันนี้</text>
-
-      <text x="${bankTextX}" y="138" class="btitle">${escXml(bankTitle)}</text>
-      <text x="${bankTextX}" y="166" class="bsub">โอนเข้าบัญชีนี้เท่านั้น · ตรวจสอบชื่อก่อนโอน</text>
-
-      <rect x="44" y="198" width="552" height="154" rx="18" fill="#08162a" fill-opacity="0.95" stroke="${accent}" stroke-width="2.5"/>
-      <rect x="44" y="220" width="8" height="110" rx="4" fill="${accent}"/>
-      <text x="68" y="232" class="albl">ACCOUNT NUMBER · เลขที่บัญชี</text>
-      <g clip-path="url(#accClip960)">
-        <text x="68" y="316" class="acc">${escXml(acctStr)}</text>
-      </g>
-
-      <rect x="44" y="368" width="552" height="126" rx="16" fill="#08162a" fill-opacity="0.92" stroke="#d4af37" stroke-opacity="0.55" stroke-width="1.8"/>
-      <g clip-path="url(#hldClip960)">
-        <text x="68" y="398" class="hlbl">ACCOUNT NAME · ชื่อบัญชีผู้รับเงิน</text>
-        <text x="68" y="440" class="holder">${escXml(holderStr)}</text>
-        <text x="68" y="476" class="meta">${escXml(metaFooter)}</text>
+      <rect x="73" y="260" width="352" height="213" rx="14" fill="url(#glassMatteBg)"/>
+      <g clip-path="url(#pinGlassClip960)">
+        <text x="162" y="300" class="bank">${escXml(title)}</text>
+        <text x="162" y="320" class="hint">ตรวจสอบชื่อบัญชีก่อนโอนทุกครั้ง</text>
+        <line x1="88" y1="340" x2="412" y2="340" stroke="${accent}" stroke-opacity="0.28" stroke-width="1.2"/>
+        <text x="88" y="388" class="acc">${escXml(acctStr)}</text>
+        <text x="88" y="426" class="holder">${escXml(holderStr)}</text>
+        <text x="88" y="454" class="meta">${escXml(metaLine)}</text>
       </g>
     </svg>
   `);
@@ -344,9 +335,9 @@ export async function renderPinnedAccountMp4(input) {
     const tmpOut = path.join(os.tmpdir(), `pin_live_${tmpId}.mp4`);
     try {
         const layers = [{ input: svg960, left: 0, top: 0 }];
-        const iconBuf = await loadBankIconBuffer(assetsDir, code, iconSize, accent);
+        const iconBuf = await loadBankIconBuffer(assetsDir, code, 62, accent, input.baseDir);
         if (iconBuf) {
-            layers.push({ input: iconBuf, left: iconX, top: iconY });
+            layers.push({ input: iconBuf, left: 88, top: 270 });
         }
         const ovBuf = await sharp({
             create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
@@ -371,7 +362,7 @@ export async function renderPinnedAccountMp4(input) {
         return { buffer: mp4Buf, format: "mp4", cacheKey };
     }
     catch {
-        const png = await renderPinnedAccountCard(input);
+        const png = await renderNewPinnedAccountCard(input);
         return { buffer: png, format: "png", cacheKey };
     }
     finally {

@@ -824,6 +824,7 @@ async function sendAndPinAccountCard({
       holder,
       limitThb,
       rate,
+      room: liveRoomTag(liveRoomLabelFor(chatId || CFG.integrations.telegram.chatId)),
     };
     if (LIVE_BANNER_MODE !== 'off' && LIVE_BANNER_MODE !== 'png') {
       const animPin = await renderPinnedAccountMp4(pinInput);
@@ -2639,6 +2640,7 @@ const server = http.createServer(async (req, res) => {
               holder: targetBank.holder,
               limitThb: targetBank.dailyLimitThb,
               rate: room.rate || state.rate,
+              room: liveRoomTag(liveRoomLabelFor(cbChatId)),
             };
             if (LIVE_BANNER_MODE !== 'off' && LIVE_BANNER_MODE !== 'png') {
               const animPin = await renderPinnedAccountMp4(rotInput);
@@ -3446,6 +3448,30 @@ const server = http.createServer(async (req, res) => {
               : 'none'),
         });
 
+      // 0. Auto Welcome Banner when new members or the bot join a VIP Vault group
+      if (Array.isArray(msg?.new_chat_members) && msg.new_chat_members.length > 0) {
+        const names = msg.new_chat_members
+          .filter((m) => !m.is_bot || m.username === CFG.botInfo?.username)
+          .map((m) => [m.first_name, m.last_name].filter(Boolean).join(' ') || m.username || 'สมาชิกใหม่')
+          .slice(0, 4);
+        if (names.length > 0) {
+          const roomTag = liveRoomTag(liveRoomLabelFor(chatId));
+          const welcomeText = [
+            `👑 <b>WELCOME TO CE EMPIRE · VIP VAULT (${escapeHtml(roomTag)})</b>`,
+            `ยินดีต้อนรับ <b>${escapeHtml(names.join(', '))}</b> สู่ห้องปฏิบัติการแลกเปลี่ยนอัตโนมัติ`,
+            `<blockquote>📌 พิมพ์ <code>/pin</code> เพื่อดูบัญชีรับเงินปัจจุบัน`,
+            `💱 พิมพ์ <code>/rate</code> เพื่อเช็คเรท USDT ประจำห้อง`,
+            `🧾 ส่งรูปสลิปโอนเงินในแชทเพื่อคำนวณยอดอัตโนมัติ</blockquote>`,
+          ].join('\n');
+          const sent = await sendCard(
+            { media: 'pin.mp4', parse_mode: 'HTML', text: welcomeText },
+            'webhook-welcome-member',
+            { semantic: 'settled' }
+          );
+          return sendJson(res, 200, { ok: true, handled: 'welcome-member', sent });
+        }
+      }
+
       // 1. Auto-format & re-pin when someone pins a raw bank message in Telegram
       const pinnedRaw = msg?.pinned_message?.text || msg?.pinned_message?.caption || '';
       if (
@@ -3966,13 +3992,14 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         return sendJson(res, 200, { ok: true, handled: 'bots', sent });
       }
 
-      if (cmd === 'help' || cmd === 'start') {
+      if (cmd === 'help' || cmd === 'start' || cmd === 'welcome') {
+        const roomTag = liveRoomTag(liveRoomLabelFor(chatId));
         const sent = await sendCard(
           {
-            media: 'rate.mp4',
+            media: 'pin.mp4',
             parse_mode: 'HTML',
             text: [
-              `💎 <b>CE VAULT · คำสั่งใช้งานบอท</b>`,
+              `👑 <b>WELCOME TO CE VAULT · ${escapeHtml(roomTag)}</b>`,
               `<blockquote><code>/pin</code> — ดูบัญชีรับเงินของห้องนี้`,
               `<code>/pin &lt;ข้อมูล&gt;</code> — ตั้งบัญชี + ปักหมุดอัตโนมัติ`,
               `<code>/rate</code> หรือ <code>/price</code> — ดูเรทห้องนี้ + Binance TH`,
@@ -3984,9 +4011,10 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
               `<i>ส่งรูปสลิปในแชทเพื่อสแกนและคำนวณ USDT อัตโนมัติ</i>`,
             ].join('\n'),
           },
-          'webhook-help'
+          'webhook-welcome-help',
+          { semantic: cmd === 'welcome' || cmd === 'start' ? 'settled' : 'none' }
         );
-        return sendJson(res, 200, { ok: true, handled: 'help', sent });
+        return sendJson(res, 200, { ok: true, handled: 'welcome-help', sent });
       }
 
       return sendJson(res, 200, { ok: true, handled: 'unknown-command', cmd });

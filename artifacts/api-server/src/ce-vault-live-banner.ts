@@ -172,7 +172,7 @@ export function makeBannerCacheKey(data: LiveBannerData, mode: "png" | "mp4"): s
   const { slipImageBuffer: _omit, ...rest } = data;
   return crypto
     .createHash("sha1")
-    .update(JSON.stringify({ v: "cinema5", mode, hasSlip: Boolean(_omit), ...rest }))
+    .update(JSON.stringify({ v: "cinema5_glass", mode, hasSlip: Boolean(_omit), ...rest }))
     .digest("hex")
     .slice(0, 16);
 }
@@ -366,43 +366,30 @@ export function buildLiveHudSvg(data: LiveBannerData): Buffer {
 
   if (data.kind === "LIVE_RATE") {
     const rate = fmtClean(data.rate ?? 0, 2);
-    const mkt = data.marketRate ? fmtClean(data.marketRate, 2) : "—";
+    const mkt = data.marketRate ? fmtClean(data.marketRate, 2) : null;
     const spreadVal = data.rate && data.marketRate ? data.rate - data.marketRate : 0;
-    const spreadStr = data.marketRate ? `${spreadVal >= 0 ? "+" : ""}${fmtClean(spreadVal, 2)} THB` : "MANUAL";
+    const spreadStr = mkt ? ` (${spreadVal >= 0 ? "+" : ""}${fmtClean(spreadVal, 2)})` : "";
+    const mktLine = mkt
+      ? `Binance TH: ${mkt}${spreadStr}  ·  ${escXml(room)}`
+      : `${escXml(room)}  ·  ${escXml(data.updatedAt || "LIVE")}`;
 
+    // พิกัดกล่องกระจกดำด้านใน rate.mp4 / rate-new.jpg (สเกล 960x540): x=67..471, y=312..460
     return Buffer.from(`
       <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="rateLeft" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stop-color="#061020" stop-opacity="0.90"/>
-            <stop offset="76%" stop-color="#061020" stop-opacity="0.86"/>
-            <stop offset="100%" stop-color="#061020" stop-opacity="0"/>
-          </linearGradient>
+          <clipPath id="rateGlassClip960">
+            <rect x="74" y="318" width="390" height="136" rx="16"/>
+          </clipPath>
         </defs>
         <style>
-          .pill { font: 700 15px 'DejaVu Sans', 'Noto Sans Thai', sans-serif; fill: #f0d77b; }
-          .hero { font: 800 68px 'DejaVu Sans', sans-serif; fill: #f0d77b; }
-          .unit { font: 800 24px 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
-          .lbl  { font: 700 13px 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
-          .sec  { font: 800 34px 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
-          .spr  { font: 700 18px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #44d895; }
-          .foot { font: 700 17px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
+          .val  { font: 800 52px 'DejaVu Sans', sans-serif; fill: #f0d77b; }
+          .unit { font: 700 20px 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
+          .sub  { font: 600 16px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #cbd5e1; }
         </style>
-        <rect x="0" y="0" width="590" height="${H}" fill="url(#rateLeft)"/>
-        <rect x="40" y="40" width="260" height="34" rx="17" fill="#d4af37" fill-opacity="0.16" stroke="#d4af37" stroke-width="2"/>
-        <text x="170" y="62" text-anchor="middle" class="pill">LIVE SELL RATE · ${escXml(room)}</text>
-
-        <text x="40" y="160" class="hero">${rate}</text>
-        <text x="42" y="200" class="unit">THB / USDT</text>
-
-        <rect x="40" y="234" width="465" height="142" rx="18" fill="#08162a" fill-opacity="0.92" stroke="#d4af37" stroke-width="2"/>
-        <text x="62" y="264" class="lbl">MARKET BENCHMARK (BINANCE TH)</text>
-        <text x="62" y="312" class="sec">${mkt} THB</text>
-        <text x="62" y="352" class="spr">ส่วนต่างห้อง (Spread): ${spreadStr}</text>
-
-        <rect x="40" y="402" width="465" height="84" rx="14" fill="#08162a" fill-opacity="0.86" stroke="#3fe0ff" stroke-opacity="0.40" stroke-width="1.2"/>
-        <text x="62" y="430" class="lbl">CE VAULT · SECURE LEDGER</text>
-        <text x="62" y="464" class="foot">เรทอ้างอิงประจำห้อง ${escXml(room)}</text>
+        <g clip-path="url(#rateGlassClip960)">
+          <text x="96" y="390" class="val">${rate} <tspan class="unit">THB / USDT</tspan></text>
+          <text x="96" y="428" class="sub">${mktLine}</text>
+        </g>
       </svg>
     `);
   }
