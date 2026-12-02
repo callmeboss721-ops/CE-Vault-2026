@@ -252,6 +252,10 @@ export default function App() {
   const [pinCodeInput, setPinCodeInput] = useState<string>('KBANK');
   const [limitInput, setLimitInput] = useState<string>('500000');
   const [smartPinInput, setSmartPinInput] = useState<string>('');
+  const [txSearch, setTxSearch] = useState<string>('');
+  const [calcThb, setCalcThb] = useState<string>('10000');
+  const [calcUsdt, setCalcUsdt] = useState<string>('292.14');
+  const [calcSource, setCalcSource] = useState<'thb' | 'usdt'>('thb');
 
   // Scan form states
   const [scanThb, setScanThb] = useState<string>('');
@@ -1137,16 +1141,72 @@ export default function App() {
   const smartPinPreview = parseSmartPinText(smartPinInput, Number(limitInput) || summary?.limitThb || 500000);
   const tgConnected = Boolean((hasSavedToken || botTokenInput.trim()) && chatIdInput.trim());
 
+  const activeDeskRate = summary?.rate && summary.rate > 0 ? summary.rate : 34.23;
+
+  useEffect(() => {
+    if (calcSource === 'thb') {
+      const n = Number(String(calcThb).replace(/,/g, ''));
+      setCalcUsdt(Number.isFinite(n) && n > 0 ? (n / activeDeskRate).toFixed(2) : '');
+    } else {
+      const u = Number(String(calcUsdt).replace(/,/g, ''));
+      setCalcThb(Number.isFinite(u) && u > 0 ? Math.round(u * activeDeskRate).toString() : '');
+    }
+  }, [activeDeskRate, calcSource, calcThb, calcUsdt]);
+
+  function handleCalcThbInput(val: string) {
+    setCalcSource('thb');
+    setCalcThb(val);
+    const n = Number(val.replace(/,/g, ''));
+    setCalcUsdt(Number.isFinite(n) && n > 0 ? (n / activeDeskRate).toFixed(2) : '');
+  }
+
+  function handleCalcUsdtInput(val: string) {
+    setCalcSource('usdt');
+    setCalcUsdt(val);
+    const u = Number(val.replace(/,/g, ''));
+    setCalcThb(Number.isFinite(u) && u > 0 ? Math.round(u * activeDeskRate).toString() : '');
+  }
+
+  function copyFullPinForm() {
+    if (!summary?.pinnedBank?.account) {
+      focusPanel();
+      setPanelMode('pin');
+      showToast('⚠️ กรุณาตั้งบัญชีรับเงิน (Smart PIN) ก่อนคัดลอก');
+      return;
+    }
+    const asset = resolveBankAsset(summary.pinnedBank.code);
+    const fullForm = [
+      `ธนาคาร: ${asset.thai} (${summary.pinnedBank.code})`,
+      `เลขบัญชี: ${summary.pinnedBank.account}`,
+      `ชื่อบัญชี: ${summary.pinnedBank.holder || '-'}`,
+      `วงเงินรับ: ${fmtInt(summary.limitThb || 500000)} THB`,
+    ].join('\n');
+    void copyText(fullForm, 'คัดลอก ชื่อ / ธนาคาร / เลขบัญชี / วงเงิน ทั้งชุดแล้ว');
+  }
+
+  function copyCustomerQuote() {
+    const thbNum = Number(String(calcThb).replace(/,/g, '')) || 0;
+    const usdtNum = Number(String(calcUsdt).replace(/,/g, '')) || 0;
+    const pinLine = summary?.pinnedBank?.account
+      ? `\n🏦 ${resolveBankAsset(summary.pinnedBank.code).thai} · ${summary.pinnedBank.account} (${summary.pinnedBank.holder || ''})`
+      : '';
+    const quote = `💱 เรทวันนี้ ${activeDeskRate.toFixed(2)} THB/USDT\n💵 ยอดโอน ฿${fmtThb(thbNum)} ➔ รับ ${fmtUsdt(usdtNum)} USDT${pinLine}`;
+    void copyText(quote, 'คัดลอกเรทและยอดคำนวณสำหรับส่งลูกค้าแล้ว');
+  }
+
   const actionNeededCount = transactions.filter((t) =>
     ['READY', 'SHORT', 'MISMATCH', 'REVIEW', 'OCR'].includes(t.status)
   ).length;
 
+  const searchLower = txSearch.trim().toLowerCase();
   const filteredTransactions = transactions.filter((t) => {
-    if (queueFilter === 'ALL') return true;
-    if (queueFilter === 'ACTION') return ['READY', 'SHORT', 'MISMATCH', 'REVIEW', 'OCR'].includes(t.status);
-    if (queueFilter === 'PENDING') return t.status === 'PENDING';
-    if (queueFilter === 'SETTLED') return t.status === 'SETTLED';
-    return true;
+    if (queueFilter === 'ACTION' && !['READY', 'SHORT', 'MISMATCH', 'REVIEW', 'OCR'].includes(t.status)) return false;
+    if (queueFilter === 'PENDING' && t.status !== 'PENDING') return false;
+    if (queueFilter === 'SETTLED' && t.status !== 'SETTLED') return false;
+    if (!searchLower) return true;
+    const bankMeta = resolveBankAsset(t.bank);
+    const hay = `${t.id} ${t.sender || ''} ${t.bank} ${bankMeta.thai} ${t.account || ''} ${t.thb} ${t.usdtExpected}`.toLowerCase();
+    return hay.includes(searchLower);
   });
 
   const defaultScanPayload = MSG_PAYLOAD.OCR_READY({
@@ -1246,6 +1306,7 @@ export default function App() {
         }}
       >
         <div
+          className="ce-header-inner"
           style={{
             maxWidth: '1280px',
             margin: '0 auto',
@@ -1261,23 +1322,24 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div
               style={{
-                width: '34px',
-                height: '34px',
-                borderRadius: '10px',
+                width: '36px',
+                height: '36px',
+                borderRadius: '11px',
                 background: 'var(--ca)',
                 border: '1px solid var(--cb)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                flexShrink: 0,
               }}
             >
               <CeIcon name="gem" size={18} color="var(--c)" />
             </div>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '15px', fontWeight: 800, letterSpacing: '1.2px', color: 'var(--t1)' }}>
+                <h1 style={{ margin: 0, fontSize: '15px', fontWeight: 800, letterSpacing: '1.2px', color: 'var(--t1)', lineHeight: 1.2 }}>
                   CE VAULT
-                </span>
+                </h1>
                 <span
                   style={{
                     fontSize: '10px',
@@ -1292,11 +1354,11 @@ export default function App() {
                   {summary?.cycle || 'CE44'}
                 </span>
               </div>
-              <div style={{ fontSize: '10px', color: 'var(--t3)' }}>โต๊ะแลกเปลี่ยน (Operator Desk)</div>
+              <div style={{ fontSize: '10.5px', color: 'var(--t3)' }}>โต๊ะแลกเปลี่ยนอัตโนมัติ (Operator Desk)</div>
             </div>
           </div>
 
-          {/* 4 Clean Primary Navigation Tabs */}
+          {/* Primary Navigation Tabs (Top bar on desktop, stacked floating tab bar on mobile) */}
           <nav
             className="ce-main-nav"
             aria-label="เมนูหลัก (Main navigation)"
@@ -1314,7 +1376,7 @@ export default function App() {
               [
                 { id: 'desk', label: 'หน้าหลัก (Desk)', short: 'หน้าหลัก', icon: 'gem' },
                 { id: 'scan', label: 'รับสลิป (Scan)', short: 'รับสลิป', icon: 'scan' },
-                { id: 'register', label: 'ลงทะเบียนทีม (ID Card)', short: 'ลงทะเบียน', icon: 'user' },
+                { id: 'register', label: 'ลงทะเบียนทีม (ID Card)', short: 'บัตรทีมงาน', icon: 'user' },
                 { id: 'bots', label: `บอททั้งหมด (${fleetSummary?.total || 14})`, short: 'บอท', icon: 'bot' },
                 { id: 'settings', label: 'ตั้งค่า (Settings)', short: 'ตั้งค่า', icon: 'settings' },
               ] as { id: MainTab; label: string; short: string; icon: IconName }[]
@@ -1329,7 +1391,7 @@ export default function App() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '6px',
-                  padding: '7px 15px',
+                  padding: '7px 14px',
                   borderRadius: '9px',
                   fontSize: '12px',
                   fontWeight: 700,
@@ -1339,15 +1401,15 @@ export default function App() {
                   color: activeTab === t.id ? 'var(--on-c)' : 'var(--t2)',
                 }}
               >
-                <CeIcon name={t.icon} size={14} color={activeTab === t.id ? 'var(--on-c)' : 'currentColor'} />
+                <CeIcon name={t.icon} size={15} color={activeTab === t.id ? 'var(--on-c)' : 'currentColor'} />
                 <span className="ce-nav-long">{t.label}</span>
                 <span className="ce-nav-short">{t.short}</span>
               </button>
             ))}
           </nav>
 
-          {/* Theme switcher + Compact Live Binance TH + Status */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          {/* Theme switcher + Live Binance TH + API Health */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <div className="ce-theme-switch" role="radiogroup" aria-label="ธีม (Theme)">
               {THEMES.map((th) => (
                 <button
@@ -1365,8 +1427,9 @@ export default function App() {
               ))}
             </div>
             <button
+              id="btn-refresh-market"
               onClick={handleRefreshMarketNow}
-              title="คลิกเพื่ออัปเดตเรทตลาดสดจาก Binance TH"
+              title={`คลิกเพื่ออัปเดตเรทตลาดสดจาก Binance TH${apiLatencyMs !== null ? ` · API ${apiLatencyMs}ms` : ''}`}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1381,6 +1444,7 @@ export default function App() {
               }}
             >
               <span
+                className={apiHealthy ? 'ce-status-pulse' : ''}
                 style={{
                   width: '7px',
                   height: '7px',
@@ -1400,6 +1464,7 @@ export default function App() {
       {/* ── TOAST ── */}
       {toast && (
         <div
+          className="ce-toast-floating"
           style={{
             position: 'fixed',
             bottom: '22px',
@@ -1423,39 +1488,145 @@ export default function App() {
       {/* ── MAIN CONTAINER ── */}
       <main style={{ flex: 1, maxWidth: '1280px', width: '100%', margin: '0 auto', padding: '20px' }}>
         {/* ═══════════════════════════════════════════════════════ */}
-        {/* TAB 1: หน้าหลัก (SIMPLE & CLEAN OPERATOR DESK) */}
+        {/* TAB 1: หน้าหลัก (LUXURY & FAST OPERATOR DESK) */}
         {/* ═══════════════════════════════════════════════════════ */}
         {activeTab === 'desk' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            {/* KPI STRIP: the 4 numbers operators glance at most */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            {/* 1-TAP QUICK COMMAND STRIP (Thumb-friendly horizontal rail on mobile & desktop) */}
+            <div className="ce-quick-bar" role="toolbar" aria-label="ทางลัดสั่งงานด่วน (Quick operator actions)">
+              <button
+                type="button"
+                id="quick-scan-btn"
+                className="ce-quick-chip ce-quick-chip--cyan"
+                onClick={() => setActiveTab('scan')}
+              >
+                <CeIcon name="scan" size={14} color="currentColor" />
+                <span>+ รับสลิปใหม่</span>
+              </button>
+
+              <button
+                type="button"
+                id="quick-copy-pin-btn"
+                className="ce-quick-chip ce-quick-chip--gold"
+                onClick={copyFullPinForm}
+                title="คัดลอก ชื่อ / ธนาคาร / เลขบัญชี / วงเงิน ทั้งชุด"
+              >
+                <CeIcon name="copy" size={14} color="currentColor" />
+                <span>คัดลอกบัญชี PIN ทั้งชุด</span>
+              </button>
+
+              <button
+                type="button"
+                id="quick-smart-pin-btn"
+                className="ce-quick-chip"
+                onClick={() => {
+                  focusPanel();
+                  setPanelMode('pin');
+                }}
+              >
+                <CeIcon name="pin" size={14} color="var(--c)" />
+                <span>ตั้งบัญชีรับเงิน (Smart PIN)</span>
+              </button>
+
+              <button
+                type="button"
+                id="quick-send-summary-btn"
+                className="ce-quick-chip"
+                onClick={() => {
+                  const cyc = MSG_PAYLOAD.CYCLE_SUMMARY({
+                    cycle_current: summary?.cycle || 'CE44',
+                    limit: fmtInt(summary?.limitThb || 500000),
+                    used: fmtInt(summary?.usedThb || 0),
+                    remaining: fmtInt(summary?.remainingThb || 0),
+                    thb: fmtInt(summary?.receivedThb || 0),
+                    usdt: fmtUsdt(summary?.sentUsdt || 0),
+                    usdt_expected: fmtUsdt(summary?.pendingUsdt || 0),
+                    usdt_short: fmtUsdt(summary?.shortUsdt || 0),
+                    profit: fmtThb(summary?.profitThb || 0),
+                    rate: String(summary?.rate || 34.23),
+                  });
+                  void handleSendTelegramLive(cyc.text, 'quick-summary', cyc.media);
+                }}
+              >
+                <CeIcon name="send" size={14} color="var(--s)" />
+                <span>ส่งสรุปยอดเข้า Telegram</span>
+              </button>
+
+              <button
+                type="button"
+                id="quick-idcard-btn"
+                className="ce-quick-chip"
+                onClick={() => setActiveTab('register')}
+              >
+                <CeIcon name="user" size={14} color="var(--g)" />
+                <span>ออกบัตรทีมงาน (ID Card)</span>
+              </button>
+            </div>
+
+            {/* INTERACTIVE KPI STRIP: click any KPI to filter queue or adjust rate */}
             <section className="ce-kpi-strip" aria-label="สรุปยอดรอบนี้ (Cycle summary)">
-              <div className="ce-kpi">
-                <div className="ce-kpi__label">รับเงิน (THB Received)</div>
+              <button
+                type="button"
+                className={`ce-kpi ce-kpi--interactive ${queueFilter === 'ALL' && panelMode === 'tx' ? 'is-selected' : ''}`}
+                onClick={() => {
+                  setQueueFilter('ALL');
+                  setPanelMode('tx');
+                }}
+                title="คลิกเพื่อดูรายการทั้งหมดในรอบนี้"
+              >
+                <div className="ce-kpi__label">รับเงินวันนี้ (THB In)</div>
                 <div className="ce-kpi__value" style={{ color: 'var(--s)' }}>฿{fmtInt(summary?.receivedThb || 0)}</div>
-                <div className="ce-kpi__hint">รอบ {summary?.cycle || 'CE44'}</div>
-              </div>
-              <div className="ce-kpi">
-                <div className="ce-kpi__label">โอนแล้ว (USDT Sent)</div>
+                <div className="ce-kpi__hint">รอบ {summary?.cycle || 'CE44'} · {transactions.length} รายการ</div>
+              </button>
+
+              <button
+                type="button"
+                className={`ce-kpi ce-kpi--interactive ${queueFilter === 'SETTLED' ? 'is-selected' : ''}`}
+                onClick={() => {
+                  setQueueFilter('SETTLED');
+                  setPanelMode('tx');
+                }}
+                title="คลิกเพื่อกรองเฉพาะรายการที่โอนเหรียญครบแล้ว"
+              >
+                <div className="ce-kpi__label">ส่งเหรียญแล้ว (USDT Out)</div>
                 <div className="ce-kpi__value" style={{ color: 'var(--c)' }}>{fmtUsdt(summary?.sentUsdt || 0)}</div>
-                <div className="ce-kpi__hint">USDT</div>
-              </div>
-              <div className="ce-kpi">
-                <div className="ce-kpi__label">ค้างส่ง / ขาด (Outstanding)</div>
+                <div className="ce-kpi__hint">สำเร็จ {summary?.counts?.SETTLED || 0} บิล · USDT</div>
+              </button>
+
+              <button
+                type="button"
+                className={`ce-kpi ce-kpi--interactive ${queueFilter === 'ACTION' ? 'is-selected' : ''}`}
+                onClick={() => {
+                  setQueueFilter('ACTION');
+                  setPanelMode('tx');
+                }}
+                title="คลิกเพื่อกรองเฉพาะบิลที่ค้างส่งหรือต้องตรวจสอบ"
+              >
+                <div className="ce-kpi__label">ค้างส่ง / ส่งขาด (Pending)</div>
                 <div className="ce-kpi__value" style={{ color: (summary?.shortUsdt || 0) > 0 ? 'var(--al)' : 'var(--w)' }}>
                   {fmtUsdt((summary?.pendingUsdt || 0) + (summary?.shortUsdt || 0))}
                 </div>
                 <div className="ce-kpi__hint">{actionNeededCount} รายการต้องจัดการ</div>
-              </div>
-              <div className="ce-kpi">
-                <div className="ce-kpi__label">กำไรรอบนี้ (Profit)</div>
+              </button>
+
+              <button
+                type="button"
+                className={`ce-kpi ce-kpi--interactive ${panelMode === 'rate' ? 'is-selected' : ''}`}
+                onClick={() => {
+                  focusPanel();
+                  setPanelMode('rate');
+                }}
+                title="คลิกเพื่อปรับเรทโต๊ะหรือสลับโหมดเรทออโต้"
+              >
+                <div className="ce-kpi__label">กำไรรอบนี้ (Net Profit)</div>
                 <div className="ce-kpi__value" style={{ color: 'var(--g)' }}>฿{fmtInt(summary?.profitThb || 0)}</div>
-                <div className="ce-kpi__hint">เรท {summary ? summary.rate.toFixed(2) : '—'}</div>
-              </div>
+                <div className="ce-kpi__hint">เรทห้อง {summary ? summary.rate.toFixed(2) : '—'} THB/USDT</div>
+              </button>
             </section>
 
-            {/* HERO ROW: PINNED BANK + RATE */}
+            {/* HERO ROW: PINNED BANK + RATE WITH LIVE CALCULATOR */}
             <div className="ce-hero-grid">
-              {/* CARD A: บัญชีรับเงินวันนี้ (WITH REAL THAI BANK LOGO) */}
+              {/* CARD A: บัญชีรับเงินวันนี้ + 1-Tap Copy Full Form */}
               <div
                 className="ce-card"
                 style={{
@@ -1469,60 +1640,78 @@ export default function App() {
                   gap: '16px',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
                     {summary?.pinnedBank.account ? (
-                      <BankLogo code={summary.pinnedBank.code} size={52} />
+                      <BankLogo code={summary.pinnedBank.code} size={54} />
                     ) : (
-                      <div style={{ width: 52, height: 52, borderRadius: 14, display: 'grid', placeItems: 'center', fontSize: 26, background: 'var(--b1)', border: '1px dashed #ff6d35' }}>📌</div>
+                      <div style={{ width: 54, height: 54, borderRadius: 15, display: 'grid', placeItems: 'center', fontSize: 26, background: 'var(--b1)', border: '1px dashed #ff6d35', flexShrink: 0 }}>📌</div>
                     )}
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: '11px', color: 'var(--t3)', fontWeight: 600 }}>
                         📌 บัญชีรับเงินวันนี้ (Today's PIN)
                       </div>
                       {summary?.pinnedBank.account ? (
                         <>
-                          <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--t1)', marginTop: '2px' }}>
+                          <div style={{ fontSize: '17px', fontWeight: 800, color: 'var(--t1)', marginTop: '2px' }}>
                             {pinnedAsset.thai} ({summary.pinnedBank.code})
                           </div>
-                          <div style={{ fontSize: '13px', color: 'var(--c)', fontFamily: "'Space Mono', monospace", fontWeight: 700 }}>
-                            {summary.pinnedBank.account} · <span style={{ color: 'var(--t2)', fontFamily: 'inherit', fontWeight: 500 }}>{summary.pinnedBank.holder || ''}</span>
+                          <div style={{ fontSize: '16px', color: 'var(--c)', fontFamily: "'Space Mono', monospace", fontWeight: 700, letterSpacing: '0.5px', marginTop: '2px' }}>
+                            {summary.pinnedBank.account}
+                          </div>
+                          <div style={{ fontSize: '12.5px', color: 'var(--t2)', fontWeight: 600, marginTop: '1px' }}>
+                            {summary.pinnedBank.holder || '—'}
                           </div>
                         </>
                       ) : (
                         <>
-                          <div style={{ fontSize: '18px', fontWeight: 800, color: '#ff6d35', marginTop: '2px' }}>
+                          <div style={{ fontSize: '17px', fontWeight: 800, color: '#ff6d35', marginTop: '2px' }}>
                             ⚠️ ยังไม่ได้ตั้งบัญชี (No PIN)
                           </div>
-                          <div style={{ fontSize: '13px', color: 'var(--t2)' }}>กด "เปลี่ยนบัญชี" เพื่อตั้งก่อนรับสลิป</div>
+                          <div style={{ fontSize: '12.5px', color: 'var(--t2)', marginTop: '2px' }}>
+                            กด "เปลี่ยนบัญชี" เพื่อตั้งบัญชีหลักและปักหมุดเข้ากลุ่ม
+                          </div>
                         </>
                       )}
                     </div>
                   </div>
-                  <CeButton
-                    variant="primary"
-                    size="sm"
-                    onClick={() => {
-                      focusPanel();
-                      setPanelMode('pin');
-                    }}
-                    icon={<CeIcon name="pin" size={14} color="var(--on-c)" />}
-                  >
-                    เปลี่ยนบัญชี (Smart PIN)
-                  </CeButton>
+
+                  <div style={{ display: 'flex', gap: '7px', flexWrap: 'wrap' }}>
+                    {summary?.pinnedBank.account && (
+                      <CeButton
+                        variant="outline"
+                        size="sm"
+                        onClick={copyFullPinForm}
+                        icon={<CeIcon name="copy" size={13} color="var(--c)" />}
+                      >
+                        คัดลอกทั้งชุด
+                      </CeButton>
+                    )}
+                    <CeButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        focusPanel();
+                        setPanelMode('pin');
+                      }}
+                      icon={<CeIcon name="pin" size={14} color="var(--on-c)" />}
+                    >
+                      เปลี่ยนบัญชี
+                    </CeButton>
+                  </div>
                 </div>
 
                 {/* Clean Limit Progress Bar */}
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '6px' }}>
+                <div style={{ background: 'var(--b1)', borderRadius: '13px', padding: '12px 14px', border: '1px solid var(--br)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', fontSize: '12px', marginBottom: '7px' }}>
                     <span style={{ color: 'var(--t2)' }}>
                       ใช้ไป <strong style={{ color: 'var(--t1)', fontFamily: "'Space Mono', monospace" }}>฿{fmtInt(summary?.usedThb || 0)}</strong> / ฿{fmtInt(summary?.limitThb || 500000)}
                     </span>
-                    <span style={{ color: 'var(--s)', fontWeight: 700, fontFamily: "'Space Mono', monospace" }}>
+                    <span style={{ color: (summary?.usedPercent || 0) >= 85 ? 'var(--al)' : 'var(--s)', fontWeight: 700, fontFamily: "'Space Mono', monospace" }}>
                       เหลือ ฿{fmtInt(summary?.remainingThb || 0)} ({summary?.usedPercent || 0}%)
                     </span>
                   </div>
-                  <div style={{ height: '7px', background: 'var(--b1)', borderRadius: '9999px', overflow: 'hidden' }}>
+                  <div style={{ height: '8px', background: 'var(--b0)', borderRadius: '9999px', overflow: 'hidden' }}>
                     <div
                       style={{
                         width: `${Math.min(100, summary?.usedPercent || 0)}%`,
@@ -1536,7 +1725,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* CARD B: เรทโต๊ะ & สรุปยอดวันนี้ */}
+              {/* CARD B: เรทโต๊ะ & เครื่องคิดเลขคำนวณยอด THB ↔ USDT สด */}
               <div
                 className="ce-card"
                 style={{
@@ -1547,23 +1736,26 @@ export default function App() {
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  gap: '16px',
+                  gap: '14px',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: '14px', flexWrap: 'wrap' }}>
                     <div>
-                      <div style={{ fontSize: '11px', color: 'var(--t3)', fontWeight: 600 }}>💱 เรทโต๊ะ (Desk Rate)</div>
-                      <div style={{ fontSize: '26px', fontWeight: 800, color: 'var(--g)', fontFamily: "'Space Mono', monospace", lineHeight: 1.15 }}>
-                        {summary ? summary.rate.toFixed(2) : '34.23'} <span style={{ fontSize: '12px', fontWeight: 500 }}>THB</span>
+                      <div style={{ fontSize: '11px', color: 'var(--t3)', fontWeight: 600 }}>💱 เรทโต๊ะวันนี้ (Desk Rate)</div>
+                      <div style={{ fontSize: '27px', fontWeight: 800, color: 'var(--g)', fontFamily: "'Space Mono', monospace", lineHeight: 1.15 }}>
+                        {activeDeskRate.toFixed(2)} <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--t2)' }}>THB/USDT</span>
                       </div>
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
-                      ตลาด Binance TH: <strong style={{ color: 'var(--c)', fontFamily: "'Space Mono', monospace" }}>{market?.rate ? market.rate.toFixed(2) : '—'}</strong>
-                      <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--t3)' }}>({market?.rateMode === 'auto' ? 'AUTO' : 'MANUAL'})</span>
+                      Binance TH: <strong style={{ color: 'var(--c)', fontFamily: "'Space Mono', monospace" }}>{market?.rate ? market.rate.toFixed(2) : '—'}</strong>
+                      <span style={{ marginLeft: '6px', fontSize: '10.5px', color: 'var(--t3)' }}>
+                        ({market?.rateMode === 'auto' ? 'AUTO' : 'MANUAL'}
+                        {market?.changePercent !== undefined ? ` · ${market.changePercent >= 0 ? '+' : ''}${market.changePercent.toFixed(2)}%` : ''})
+                      </span>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={{ display: 'flex', gap: '7px' }}>
                     <CeButton variant="outline" size="sm" onClick={() => { focusPanel(); setPanelMode('rate'); }}>
                       ปรับเรท
                     </CeButton>
@@ -1573,29 +1765,69 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Binance TH 24h range */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '10px', paddingTop: '12px', borderTop: '1px solid var(--br)' }}>
-                  {[
-                    { label: 'ต่ำสุด 24 ชม. (Low)', value: market?.low24h ? market.low24h.toFixed(2) : '—', color: 'var(--t1)' },
-                    { label: 'สูงสุด 24 ชม. (High)', value: market?.high24h ? market.high24h.toFixed(2) : '—', color: 'var(--t1)' },
-                    {
-                      label: 'เปลี่ยนแปลง (24h)',
-                      value: market?.changePercent !== undefined ? `${market.changePercent >= 0 ? '+' : ''}${market.changePercent.toFixed(2)}%` : '—',
-                      color: (market?.changePercent || 0) >= 0 ? 'var(--s)' : 'var(--al)',
-                    },
-                  ].map((m) => (
-                    <div key={m.label}>
-                      <div style={{ fontSize: '11px', color: 'var(--t3)' }}>{m.label}</div>
-                      <div style={{ fontSize: '15px', fontWeight: 700, color: m.color, fontFamily: "'Space Mono', monospace", marginTop: '2px' }}>{m.value}</div>
+                {/* Live Two-Way THB ↔ USDT Calculator */}
+                <div className="ce-calc-box">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--t2)' }}>
+                      ⚡ คำนวณยอดด่วน (พิมพ์ฝั่งไหนก็ได้)
+                    </span>
+                    <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                      {[10000, 50000, 100000].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="ce-preset-pill"
+                          onClick={() => handleCalcThbInput(String(preset))}
+                        >
+                          ฿{(preset / 1000).toFixed(0)}k
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="ce-preset-pill"
+                        style={{ color: 'var(--c)', borderColor: 'var(--cb)' }}
+                        onClick={copyCustomerQuote}
+                        title="คัดลอกเรทพร้อมยอดคำนวณและเลขบัญชีส่งให้ลูกค้า"
+                      >
+                        📋 คัดลอกเรทแจ้งลูกค้า
+                      </button>
                     </div>
-                  ))}
+                  </div>
+
+                  <div className="ce-calc-row">
+                    <label className="ce-calc-field" aria-label="ยอดเงินบาท THB">
+                      <input
+                        id="desk-calc-thb"
+                        type="number"
+                        inputMode="decimal"
+                        value={calcThb}
+                        onChange={(e) => handleCalcThbInput(e.target.value)}
+                        placeholder="0"
+                      />
+                      <span className="ce-calc-unit">THB</span>
+                    </label>
+                    <span className="ce-calc-swap" style={{ color: 'var(--t3)', fontSize: '14px', fontWeight: 700 }}>⇄</span>
+                    <label className="ce-calc-field" aria-label="ยอดเหรียญ USDT">
+                      <input
+                        id="desk-calc-usdt"
+                        type="number"
+                        inputMode="decimal"
+                        step="0.01"
+                        value={calcUsdt}
+                        onChange={(e) => handleCalcUsdtInput(e.target.value)}
+                        placeholder="0.00"
+                        style={{ color: 'var(--c)' }}
+                      />
+                      <span className="ce-calc-unit" style={{ color: 'var(--c)' }}>USDT</span>
+                    </label>
+                  </div>
                 </div>
               </div>
             </div>
 
             {/* WORKSPACE ROW: LEFT QUEUE + RIGHT CLEAR ACTION PANEL */}
             <div className="ce-workspace-grid">
-              {/* LEFT: CLEAN TRANSACTION QUEUE */}
+              {/* LEFT: CLEAN TRANSACTION QUEUE WITH INSTANT SEARCH */}
               <div
                 className="ce-card"
                 style={{
@@ -1605,15 +1837,15 @@ export default function App() {
                   padding: '18px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '14px',
+                  gap: '13px',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
                   <div>
                     <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--t1)' }}>
-                      รายการวันนี้ ({filteredTransactions.length})
+                      คิวรายการวันนี้ ({filteredTransactions.length})
                     </div>
-                    <div style={{ fontSize: '11px', color: 'var(--t3)' }}>คลิกรายการเพื่อโอนเหรียญหรืออนุมัติ</div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--t3)' }}>แตะที่รายการเพื่อโอนเหรียญ ตรวจสอบ หรือส่งใบเสร็จ</div>
                   </div>
                   <CeButton
                     variant="primary"
@@ -1625,8 +1857,33 @@ export default function App() {
                   </CeButton>
                 </div>
 
-                {/* Simple 4 Filter Tabs */}
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {/* Instant Search Input */}
+                <div className="ce-search-wrap">
+                  <span className="ce-search-icon">
+                    <CeIcon name="search" size={15} color="currentColor" />
+                  </span>
+                  <input
+                    id="tx-queue-search"
+                    type="search"
+                    className="ce-search-input"
+                    value={txSearch}
+                    onChange={(e) => setTxSearch(e.target.value)}
+                    placeholder="ค้นหาชื่อผู้โอน, ยอดเงิน, ธนาคาร หรือรหัสบิล #TX..."
+                  />
+                  {txSearch && (
+                    <button
+                      type="button"
+                      className="ce-search-clear"
+                      onClick={() => setTxSearch('')}
+                      aria-label="ล้างคำค้นหา"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                {/* Single-Row Scrollable Filter Pills */}
+                <div className="ce-filter-scroll">
                   {(
                     [
                       { id: 'ALL', label: `ทั้งหมด (${transactions.length})` },
@@ -1637,12 +1894,14 @@ export default function App() {
                   ).map((f) => (
                     <button
                       key={f.id}
+                      type="button"
                       onClick={() => setQueueFilter(f.id)}
                       style={{
-                        padding: '6px 12px',
+                        padding: '6px 13px',
                         borderRadius: '9999px',
                         fontSize: '12px',
                         fontWeight: 700,
+                        whiteSpace: 'nowrap',
                         cursor: 'pointer',
                         border: queueFilter === f.id ? '1px solid var(--cb)' : '1px solid var(--br)',
                         background: queueFilter === f.id ? 'var(--ca)' : 'var(--b2)',
@@ -1675,8 +1934,40 @@ export default function App() {
                     />
                   ))}
                   {filteredTransactions.length === 0 && (
-                    <div style={{ padding: '36px', textAlign: 'center', color: 'var(--t3)', fontSize: '13px' }}>
-                      ไม่มีรายการในหมวดนี้ (Empty)
+                    <div
+                      style={{
+                        padding: '32px 20px',
+                        textAlign: 'center',
+                        borderRadius: '14px',
+                        background: 'var(--b2)',
+                        border: '1px dashed var(--br)',
+                        color: 'var(--t2)',
+                        fontSize: '13px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '10px',
+                      }}
+                    >
+                      <div>
+                        {txSearch
+                          ? `ไม่พบรายการที่ตรงกับ "${txSearch}"`
+                          : 'ยังไม่มีรายการธุรกรรมในหมวดนี้'}
+                      </div>
+                      {txSearch ? (
+                        <CeButton variant="ghost" size="sm" onClick={() => setTxSearch('')}>
+                          ล้างคำค้นหา
+                        </CeButton>
+                      ) : (
+                        <CeButton
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setActiveTab('scan')}
+                          icon={<CeIcon name="scan" size={14} color="var(--c)" />}
+                        >
+                          รับสลิปรายการแรกของรอบ
+                        </CeButton>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1699,6 +1990,83 @@ export default function App() {
                   top: '76px',
                 }}
               >
+                {/* ── MODE 1A: READY-FOR-OPS EMPTY STATE (NEVER BLANK!) ── */}
+                {panelMode === 'tx' && !selectedTx && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <div
+                        style={{
+                          width: '44px',
+                          height: '44px',
+                          borderRadius: '13px',
+                          background: 'var(--ca)',
+                          border: '1px solid var(--cb)',
+                          display: 'grid',
+                          placeItems: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <CeIcon name="ready" size={22} color="var(--c)" />
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--t1)' }}>
+                          พร้อมรับรายการรอบ {summary?.cycle || 'CE44'}
+                        </div>
+                        <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
+                          ส่งรูปสลิปในกลุ่ม Telegram หรือกดรับสลิปผ่านหน้าเว็บได้ทันที
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        background: 'var(--b1)',
+                        borderRadius: '14px',
+                        padding: '14px',
+                        border: '1px solid var(--br)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                        fontSize: '12.5px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                        <span style={{ color: 'var(--t3)' }}>สถานะบัญชี PIN วันนี้</span>
+                        <strong style={{ color: summary?.pinnedBank.account ? 'var(--s)' : 'var(--al)' }}>
+                          {summary?.pinnedBank.account
+                            ? `${summary.pinnedBank.code} · ${summary.pinnedBank.account}`
+                            : 'ยังไม่ได้ตั้งบัญชีหลัก'}
+                        </strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                        <span style={{ color: 'var(--t3)' }}>เรทคำนวณปัจจุบัน</span>
+                        <strong style={{ color: 'var(--g)', fontFamily: "'Space Mono', monospace" }}>
+                          {activeDeskRate.toFixed(2)} THB/USDT
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <CeButton
+                        variant="primary"
+                        fullWidth
+                        onClick={() => setActiveTab('scan')}
+                        icon={<CeIcon name="scan" size={14} color="var(--on-c)" />}
+                      >
+                        รับสลิปใหม่
+                      </CeButton>
+                      <CeButton
+                        variant="outline"
+                        fullWidth
+                        onClick={() => setPanelMode('pin')}
+                        icon={<CeIcon name="pin" size={14} color="var(--c)" />}
+                      >
+                        ตั้งบัญชี PIN
+                      </CeButton>
+                    </div>
+                  </div>
+                )}
+
                 {/* ── MODE 1: SELECTED TRANSACTION ── */}
                 {panelMode === 'tx' && selectedTx && (
                   <>
@@ -1858,22 +2226,37 @@ export default function App() {
                     {/* SETTLEMENT / SHORT RECOVERY */}
                     {(selectedTx.status === 'READY' || selectedTx.status === 'PENDING' || selectedTx.status === 'SHORT') && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '12px' }}>
                           <span style={{ color: selectedTx.status === 'SHORT' ? 'var(--al)' : 'var(--t2)', fontWeight: 700 }}>
                             {selectedTx.status === 'SHORT'
                               ? `ยอดส่งขาด (Shortfall): ${fmtUsdt(selectedTx.usdtExpected - selectedTx.usdtSent)} USDT`
                               : `ยอดโอนครั้งนี้ (Remaining: ${fmtUsdt(selectedTx.usdtExpected - selectedTx.usdtSent)} USDT)`}
                           </span>
-                          <button
-                            onClick={() =>
-                              setSettleAmount(
-                                String(Number(Math.max(1, selectedTx.usdtExpected - selectedTx.usdtSent - 2.56).toFixed(2)))
-                              )
-                            }
-                            style={{ background: 'none', border: 'none', color: 'var(--t3)', fontSize: '11px', cursor: 'pointer', textDecoration: 'underline' }}
-                          >
-                            จำลองส่งขาด (-2.56)
-                          </button>
+                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              className="ce-preset-pill"
+                              style={{ color: 'var(--s)', borderColor: 'var(--sb)' }}
+                              onClick={() =>
+                                setSettleAmount(
+                                  String(Number(Math.max(0, selectedTx.usdtExpected - selectedTx.usdtSent).toFixed(2)))
+                                )
+                              }
+                            >
+                              เต็มยอด 100%
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSettleAmount(
+                                  String(Number(Math.max(1, selectedTx.usdtExpected - selectedTx.usdtSent - 2.56).toFixed(2)))
+                                )
+                              }
+                              style={{ background: 'none', border: 'none', color: 'var(--t3)', fontSize: '11px', cursor: 'pointer', textDecoration: 'underline' }}
+                            >
+                              จำลองส่งขาด
+                            </button>
+                          </div>
                         </div>
 
                         <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
@@ -2986,6 +3369,7 @@ export default function App() {
       </main>
       {fxAnim && (
         <div
+          className="ce-fx-floating"
           style={{
             position: 'fixed',
             bottom: '84px',
