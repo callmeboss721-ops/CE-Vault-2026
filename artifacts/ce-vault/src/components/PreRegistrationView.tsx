@@ -15,21 +15,16 @@ export const PRE_REG_BANKS: PreRegBankOption[] = [
   { code: 'BAY', thaiName: 'ธนาคารกรุงศรีอยุธยา', label: 'BAY · กรุงศรี', accent: '#fec43b' },
   { code: 'TTB', thaiName: 'ธนาคารทหารไทยธนชาต', label: 'TTB · ทหารไทยธนชาต', accent: '#0050f0' },
   { code: 'GSB', thaiName: 'ธนาคารออมสิน', label: 'GSB · ออมสิน', accent: '#eb198d' },
-];
-
-export const PRE_REG_ROLES: string[] = [
-  'VIP MEMBER · CE EMPIRE',
-  'OPERATOR · CE VAULT',
-  'ACCOUNT OWNER · CE VAULT',
-  'PARTNER · CE EMPIRE',
-  'ADMIN LEAD · CE VAULT',
+  { code: 'TrueMoney', thaiName: 'ทรูมันนี่ วอลเล็ท', label: 'TrueMoney · ทรูมันนี่', accent: '#f97316' },
+  { code: 'PromptPay', thaiName: 'พร้อมเพย์', label: 'PromptPay · พร้อมเพย์', accent: '#38bdf8' },
 ];
 
 export interface PreRegistrationRecord {
   id: string;
   room: string;
   fullName: string;
-  role: string;
+  nationalId?: string;
+  pinCode?: string;
   startDate: string;
   bankCode: string;
   bankName: string;
@@ -53,6 +48,14 @@ function getTodayThaiBuddhistDate(): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+function formatNationalId(raw: string): string {
+  const d = raw.replace(/\D/g, '').slice(0, 13);
+  if (d.length === 13) {
+    return `${d.slice(0, 1)}-${d.slice(1, 5)}-${d.slice(5, 10)}-${d.slice(10, 12)}-${d.slice(12)}`;
+  }
+  return d || raw.trim();
+}
+
 function formatThaiPhone(raw: string): string {
   const digits = raw.replace(/\D/g, '');
   if (digits.length === 10 && digits.startsWith('0')) {
@@ -63,8 +66,6 @@ function formatThaiPhone(raw: string): string {
 
 function formatBankAccount(raw: string): string {
   const digits = raw.replace(/\D/g, '');
-  // Never format 13-digit national ID as bank account
-  if (digits.length === 13) return '';
   if (digits.length === 10) {
     return `${digits.slice(0, 3)}-${digits.slice(3, 4)}-${digits.slice(4, 9)}-${digits.slice(9)}`;
   }
@@ -76,65 +77,70 @@ function formatBankAccount(raw: string): string {
 
 export function autoParsePreRegText(raw: string): {
   fullName?: string;
+  nationalId?: string;
+  pinCode?: string;
   startDate?: string;
   phone?: string;
   email?: string;
   bankCode?: string;
   accountNo?: string;
   roomCode?: string;
-  roleLabel?: string;
-  redactedSensitive?: boolean;
 } {
   const out: {
     fullName?: string;
+    nationalId?: string;
+    pinCode?: string;
     startDate?: string;
     phone?: string;
     email?: string;
     bankCode?: string;
     accountNo?: string;
     roomCode?: string;
-    roleLabel?: string;
-    redactedSensitive?: boolean;
   } = {};
 
   if (!raw || !raw.trim()) return out;
+  const text = raw.trim();
 
-  // Strip 13-digit Thai national ID immediately for safety
-  let cleaned = raw;
-  if (/\b\d{1}[-\s]?\d{4}[-\s]?\d{5}[-\s]?\d{2}[-\s]?\d{1}\b/.test(cleaned) || /\b\d{13}\b/.test(cleaned)) {
-    out.redactedSensitive = true;
-    cleaned = cleaned
-      .replace(/\b\d{1}[-\s]?\d{4}[-\s]?\d{5}[-\s]?\d{2}[-\s]?\d{1}\b/g, ' ')
-      .replace(/\b\d{13}\b/g, ' ');
+  // 1. 13-digit Thai National ID (บัตร ปปช)
+  const nidFormatted = text.match(/\b(\d{1}[-\s]\d{4}[-\s]\d{5}[-\s]\d{2}[-\s]\d{1})\b/);
+  const nidPlain = text.match(/\b(\d{13})\b/);
+  let nidDigits = '';
+  if (nidFormatted) {
+    nidDigits = nidFormatted[1].replace(/\D/g, '');
+    out.nationalId = formatNationalId(nidDigits);
+  } else if (nidPlain) {
+    nidDigits = nidPlain[1];
+    out.nationalId = formatNationalId(nidDigits);
   }
 
-  // Room code (e.g. CE43, CE44)
-  const roomMatch = cleaned.match(/\b(CE\s*-?\s*\d{1,4})\b/i);
+  // 2. PIN (พิน / PIN / รหัสพิน 4-8 หลัก)
+  const pinMatch = text.match(/(?:pin|พิน|รหัสพิน|รหัส)\s*[:：=-]?\s*(\d{4,8})\b/i);
+  const pinDigits = pinMatch ? pinMatch[1] : '';
+  if (pinMatch) {
+    out.pinCode = pinMatch[1];
+  }
+
+  // 3. Room code (e.g. CE43, CE44)
+  const roomMatch = text.match(/\b(CE\s*-?\s*\d{1,4})\b/i);
   if (roomMatch) {
     out.roomCode = roomMatch[1].replace(/[\s-]+/g, '').toUpperCase();
   }
 
-  // Role match
-  if (/เจ้าของบัญชี|account\s*owner/i.test(cleaned)) out.roleLabel = 'ACCOUNT OWNER · CE VAULT';
-  else if (/พาร์ทเนอร์|partner/i.test(cleaned)) out.roleLabel = 'PARTNER · CE EMPIRE';
-  else if (/หัวหน้าแอดมิน|admin\s*lead/i.test(cleaned)) out.roleLabel = 'ADMIN LEAD · CE VAULT';
-  else if (/operator|แอดมิน|พนักงาน/i.test(cleaned)) out.roleLabel = 'OPERATOR · CE VAULT';
-
-  // Email
-  const emailMatch = cleaned.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  // 4. Email
+  const emailMatch = text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
   if (emailMatch) {
     out.email = emailMatch[0].toLowerCase();
   }
 
-  // Thai mobile / phone (06x, 08x, 09x, 02x)
-  const phoneMatch = cleaned.match(/\b(0[2689]\d[-\s]?\d{3}[-\s]?\d{4})\b/);
+  // 5. Thai mobile / phone (06x, 08x, 09x, 02x)
+  const phoneMatch = text.match(/\b(0[2689]\d[-\s]?\d{3}[-\s]?\d{4})\b/);
   const phoneDigits = phoneMatch ? phoneMatch[1].replace(/\D/g, '') : '';
   if (phoneMatch) {
     out.phone = formatThaiPhone(phoneMatch[1]);
   }
 
-  // Start date (DD/MM/YYYY or DD-MM-YYYY)
-  const dateMatch = cleaned.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/);
+  // 6. Start date
+  const dateMatch = text.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/);
   if (dateMatch) {
     const dd = dateMatch[1].padStart(2, '0');
     const mm = dateMatch[2].padStart(2, '0');
@@ -143,7 +149,7 @@ export function autoParsePreRegText(raw: string): {
     out.startDate = `${dd}/${mm}/${yr}`;
   }
 
-  // Bank code detection
+  // 7. Bank code detection
   const bankPatterns: Array<{ code: string; rx: RegExp }> = [
     { code: 'KBANK', rx: /กสิกร|kbank|kasikorn|k-plus|kplus/i },
     { code: 'SCB', rx: /ไทยพาณิชย์|\bscb\b|แม่มณี/i },
@@ -152,42 +158,44 @@ export function autoParsePreRegText(raw: string): {
     { code: 'BAY', rx: /กรุงศรี|\bbay\b|krungsri/i },
     { code: 'TTB', rx: /ทหารไทย|ธนชาต|\bttb\b|\btmb\b/i },
     { code: 'GSB', rx: /ออมสิน|\bgsb\b|mymo/i },
+    { code: 'TrueMoney', rx: /ทรูมันนี่|truemoney/i },
+    { code: 'PromptPay', rx: /พร้อมเพย์|promptpay/i },
   ];
   for (const bp of bankPatterns) {
-    if (bp.rx.test(cleaned)) {
+    if (bp.rx.test(text)) {
       out.bankCode = bp.code;
       break;
     }
   }
 
-  // Bank account number (10-12 digits, excluding matched phone number)
-  const accCandidates = cleaned.match(/\b\d{3}[-\s]?\d{1}[-\s]?\d{5}[-\s]?\d{1}\b|\b\d{10,12}\b/g) || [];
+  // 8. Bank account number (10-12 digits, excluding phone, nationalId, pin)
+  const accCandidates = text.match(/\b\d{3}[-\s]?\d{1}[-\s]?\d{5}[-\s]?\d{1}\b|\b\d{10,12}\b/g) || [];
   for (const cand of accCandidates) {
     const d = cand.replace(/\D/g, '');
-    if (d === phoneDigits) continue;
+    if (d === phoneDigits || d === nidDigits || d === pinDigits) continue;
     if (d.length >= 10 && d.length <= 12) {
       out.accountNo = formatBankAccount(d);
       break;
     }
   }
 
-  // Name extraction: explicit label or Thai honorific or first clean line
-  const labeledName = cleaned.match(/(?:ชื่อ(?:-นามสกุล)?|name|เจ้าของบัญชี)\s*[:：-]?\s*([^\n,|/0-9]{3,48})/i);
+  // 9. Name extraction
+  const labeledName = text.match(/(?:ชื่อ(?:-นามสกุล)?|name|เจ้าของบัญชี)\s*[:：-]?\s*([^\n,|/0-9]{3,48})/i);
   if (labeledName) {
     out.fullName = labeledName[1]
-      .replace(/\b(เริ่มงาน|โทร|เบอร์|อีเมล|ธนาคาร|เลขบัญชี|ห้อง)\b.*$/i, '')
+      .replace(/\b(บัตร|ปปช|พิน|pin|เริ่มงาน|โทร|เบอร์|อีเมล|ธนาคาร|เลขบัญชี|เลขบช|ห้อง)\b.*$/i, '')
       .trim();
   } else {
-    const honorificMatch = cleaned.match(/((?:นาย|นางสาว|นาง|น\.ส\.|คุณ)\s*[ก-๙A-Za-z]+\s+[ก-๙A-Za-z]+)/);
+    const honorificMatch = text.match(/((?:นาย|นางสาว|นาง|น\.ส\.|คุณ)\s*[ก-๙A-Za-z]+\s+[ก-๙A-Za-z]+)/);
     if (honorificMatch) {
       out.fullName = honorificMatch[1].trim();
     } else {
-      const lines = cleaned
+      const lines = text
         .split(/[\n,]+/)
         .map((s) => s.trim())
         .filter(Boolean);
       for (const ln of lines) {
-        if (/@|\d{4,}|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ออมสิน|ttb|scb|kbank|bbl|ktb/i.test(ln)) continue;
+        if (/@|\d{4,}|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ออมสิน|ttb|scb|kbank|bbl|ktb|พิน|pin/i.test(ln)) continue;
         if (/^[ก-๙A-Za-z.\s]{4,44}$/.test(ln) && ln.includes(' ')) {
           out.fullName = ln;
           break;
@@ -222,7 +230,6 @@ function drawRoundedRect(
 
 function drawCeEmpireCrest(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number) {
   ctx.save();
-  // Outer golden octagon/diamond glow
   const grad = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
   grad.addColorStop(0, '#f0d77b');
   grad.addColorStop(0.5, '#d4af37');
@@ -243,7 +250,6 @@ function drawCeEmpireCrest(ctx: CanvasRenderingContext2D, cx: number, cy: number
   ctx.strokeStyle = grad;
   ctx.stroke();
 
-  // Inner cyan hexagon
   const innerR = radius * 0.72;
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
@@ -260,7 +266,6 @@ function drawCeEmpireCrest(ctx: CanvasRenderingContext2D, cx: number, cy: number
   ctx.strokeStyle = 'rgba(63, 224, 255, 0.65)';
   ctx.stroke();
 
-  // CE Monogram
   ctx.fillStyle = '#f0d77b';
   ctx.font = `800 ${Math.round(radius * 0.56)}px "Space Grotesk", "Noto Sans Thai", sans-serif`;
   ctx.textAlign = 'center';
@@ -280,19 +285,22 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
 }
 
 export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
-  defaultRoom = 'CE43',
+  defaultRoom = 'CE44',
   onToast,
   onBanksUpdated,
 }) => {
   const [rawPaste, setRawPaste] = useState<string>('');
   const [fullName, setFullName] = useState<string>('');
-  const [roleLabel, setRoleLabel] = useState<string>(PRE_REG_ROLES[0]);
-  const [roomCode, setRoomCode] = useState<string>(defaultRoom || 'CE43');
-  const [startDate, setStartDate] = useState<string>(() => getTodayThaiBuddhistDate());
-  const [bankCode, setBankCode] = useState<string>('KBANK');
-  const [accountNo, setAccountNo] = useState<string>('');
+  const [nationalId, setNationalId] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
   const [email, setEmail] = useState<string>('');
+  const [pinCode, setPinCode] = useState<string>('');
+  const [showPin, setShowPin] = useState<boolean>(false);
+
+  const [bankCode, setBankCode] = useState<string>('KBANK');
+  const [accountNo, setAccountNo] = useState<string>('');
+  const [roomCode, setRoomCode] = useState<string>(defaultRoom || 'CE44');
+  const [startDate] = useState<string>(() => getTodayThaiBuddhistDate());
   const [syncToVaultBanks, setSyncToVaultBanks] = useState<boolean>(true);
 
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | null>(null);
@@ -318,7 +326,6 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     [onToast]
   );
 
-  // Sync defaultRoom only if user hasn't customized away from default
   useEffect(() => {
     if (defaultRoom && (!roomCode || roomCode === 'CE43' || roomCode === 'CE44')) {
       setRoomCode(defaultRoom);
@@ -332,7 +339,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
   );
 
   const cardSerial = useMemo(() => {
-    const seed = `${roomCode}-${fullName || 'TEAM'}-${accountNo || '0000'}`;
+    const seed = `${roomCode}-${fullName || 'VIP'}-${accountNo || '0000'}`;
     let hash = 0;
     for (let i = 0; i < seed.length; i++) {
       hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
@@ -357,7 +364,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     void fetchRegistry();
   }, [fetchRegistry]);
 
-  // Draw 960x580 Canvas ID Card whenever state changes
+  // Draw 960x580 Canvas VIP Member / Account Card (Name, National ID, Phone, Email, PIN, Bank + Account — No Role menu)
   const drawCard = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -368,69 +375,42 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     const H = 580;
     ctx.clearRect(0, 0, W, H);
 
-    // 1. Deep Luxury Navy Background
     const bgGrad = ctx.createRadialGradient(W * 0.82, H * 0.12, 40, W * 0.5, H * 0.5, W * 0.85);
-    bgGrad.addColorStop(0, '#112a4e');
+    bgGrad.addColorStop(0, '#1e190b');
     bgGrad.addColorStop(0.52, '#071326');
     bgGrad.addColorStop(1, '#040914');
     drawRoundedRect(ctx, 0, 0, W, H, 28);
     ctx.fillStyle = bgGrad;
     ctx.fill();
 
-    // Subtle Diagonal Cyber Grid
-    ctx.save();
-    drawRoundedRect(ctx, 0, 0, W, H, 28);
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(63, 224, 255, 0.045)';
-    ctx.lineWidth = 1;
-    for (let x = -H; x < W + H; x += 44) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x + H * 0.55, H);
-      ctx.stroke();
-    }
-
-    // Soft Gold Top-Left Glow
-    const goldGlow = ctx.createRadialGradient(140, 90, 10, 140, 90, 260);
-    goldGlow.addColorStop(0, 'rgba(212, 175, 55, 0.16)');
-    goldGlow.addColorStop(1, 'rgba(212, 175, 55, 0)');
-    ctx.fillStyle = goldGlow;
-    ctx.fillRect(0, 0, 440, 360);
-    ctx.restore();
-
-    // 2. Luxury Gold Outer Frame + Cyan Inner Hairline
+    // Luxury Gold Outer Frame
     drawRoundedRect(ctx, 16, 16, W - 32, H - 32, 22);
     const borderGrad = ctx.createLinearGradient(0, 0, W, H);
-    borderGrad.addColorStop(0, 'rgba(240, 215, 123, 0.85)');
+    borderGrad.addColorStop(0, 'rgba(240, 215, 123, 0.9)');
     borderGrad.addColorStop(0.5, 'rgba(63, 224, 255, 0.45)');
-    borderGrad.addColorStop(1, 'rgba(212, 175, 55, 0.85)');
+    borderGrad.addColorStop(1, 'rgba(212, 175, 55, 0.9)');
     ctx.lineWidth = 2.2;
     ctx.strokeStyle = borderGrad;
     ctx.stroke();
 
-    drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 18);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(63, 224, 255, 0.16)';
-    ctx.stroke();
-
-    // 3. Header Bar
+    // Header Bar
     drawCeEmpireCrest(ctx, 74, 72, 28);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#f0d77b';
     ctx.font = '800 28px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText('CE EMPIRE', 116, 68);
+    ctx.fillText('CE EMPIRE · VIP CARD', 116, 68);
 
     ctx.fillStyle = '#3fe0ff';
     ctx.font = '700 12.5px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText('OFFICIAL OPERATOR & PARTNER CARD', 116, 90);
+    ctx.fillText(`OFFICIAL REGISTERED ACCOUNT  ·  ${cardSerial}`, 116, 90);
 
     // Top-Right Verified Badge
-    const badgeW = 204;
+    const badgeW = 200;
     const badgeH = 36;
     const badgeX = W - 48 - badgeW;
-    const badgeY = 46;
+    const badgeY = 48;
     drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 18);
     ctx.fillStyle = 'rgba(68, 216, 149, 0.15)';
     ctx.fill();
@@ -441,48 +421,32 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     ctx.fillStyle = '#44d895';
     ctx.font = '700 13px "Space Grotesk", "Noto Sans Thai", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('● VERIFIED PROFILE', badgeX + badgeW / 2, badgeY + 23);
+    ctx.fillText('● VERIFIED ACCOUNT', badgeX + badgeW / 2, badgeY + 23);
 
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(244, 247, 250, 0.52)';
-    ctx.font = '600 11.5px "Space Mono", monospace';
-    ctx.fillText(`ID: ${cardSerial}`, W - 52, 102);
+    // Header Divider
+    ctx.fillStyle = 'rgba(212, 175, 55, 0.48)';
+    ctx.fillRect(48, 118, W - 96, 1.5);
 
-    // Header Divider Line
-    const divGrad = ctx.createLinearGradient(48, 118, W - 48, 118);
-    divGrad.addColorStop(0, 'rgba(212, 175, 55, 0.75)');
-    divGrad.addColorStop(0.6, 'rgba(63, 224, 255, 0.45)');
-    divGrad.addColorStop(1, 'rgba(212, 175, 55, 0.12)');
-    ctx.fillStyle = divGrad;
-    ctx.fillRect(48, 118, W - 96, 1.6);
-
-    // 4. Left Profile Avatar Panel
+    // Left Profile Avatar + Room + PIN Box
     const avatarBoxX = 52;
     const avatarBoxY = 144;
-    const avatarBoxW = 240;
+    const avatarBoxW = 236;
     const avatarBoxH = 356;
     drawRoundedRect(ctx, avatarBoxX, avatarBoxY, avatarBoxW, avatarBoxH, 20);
-    ctx.fillStyle = 'rgba(6, 16, 32, 0.86)';
+    ctx.fillStyle = 'rgba(6, 16, 32, 0.88)';
     ctx.fill();
     ctx.lineWidth = 1.4;
-    ctx.strokeStyle = 'rgba(212, 175, 55, 0.42)';
+    ctx.strokeStyle = 'rgba(212, 175, 55, 0.45)';
     ctx.stroke();
 
     const cx = avatarBoxX + avatarBoxW / 2;
-    const cy = avatarBoxY + 128;
-    const avatarR = 82;
-
-    // Outer Halo Ring
-    ctx.beginPath();
-    ctx.arc(cx, cy, avatarR + 7, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(240, 215, 123, 0.75)';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
+    const cy = avatarBoxY + 116;
+    const avatarR = 76;
 
     ctx.beginPath();
-    ctx.arc(cx, cy, avatarR + 13, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(63, 224, 255, 0.32)';
-    ctx.lineWidth = 1.2;
+    ctx.arc(cx, cy, avatarR + 6, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(240, 215, 123, 0.8)';
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
     if (avatarImgRef.current && avatarDataUrl) {
@@ -504,160 +468,139 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
       ctx.fillStyle = '#09182e';
       ctx.fill();
       ctx.restore();
-      drawCeEmpireCrest(ctx, cx, cy, 56);
+      drawCeEmpireCrest(ctx, cx, cy, 52);
     }
 
-    // Room Chip inside Avatar Panel
-    const roomChipW = 192;
-    const roomChipH = 36;
-    const roomChipX = cx - roomChipW / 2;
-    const roomChipY = avatarBoxY + 244;
-    drawRoundedRect(ctx, roomChipX, roomChipY, roomChipW, roomChipH, 12);
+    // Room Chip
+    const chipW = 190;
+    const chipX = cx - chipW / 2;
+    drawRoundedRect(ctx, chipX, avatarBoxY + 220, chipW, 36, 12);
     ctx.fillStyle = 'rgba(63, 224, 255, 0.14)';
     ctx.fill();
-    ctx.lineWidth = 1.2;
     ctx.strokeStyle = 'rgba(63, 224, 255, 0.5)';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
-
     ctx.textAlign = 'center';
     ctx.fillStyle = '#3fe0ff';
-    ctx.font = '700 14px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText(`ROOM · ${(roomCode || 'CE43').toUpperCase()}`, cx, roomChipY + 23);
+    ctx.font = '700 14px "Space Grotesk", sans-serif';
+    ctx.fillText(`ROOM · ${(roomCode || 'CE44').toUpperCase()}`, cx, avatarBoxY + 243);
 
-    // Bank Pill inside Avatar Panel
-    const bankChipY = avatarBoxY + 292;
-    drawRoundedRect(ctx, roomChipX, bankChipY, roomChipW, 40, 12);
-    ctx.fillStyle = 'rgba(212, 175, 55, 0.12)';
+    // PIN Box inside Left Panel
+    drawRoundedRect(ctx, chipX, avatarBoxY + 268, chipW, 66, 12);
+    ctx.fillStyle = 'rgba(8, 18, 34, 0.95)';
     ctx.fill();
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = 'rgba(212, 175, 55, 0.48)';
+    ctx.strokeStyle = 'rgba(212, 175, 55, 0.5)';
     ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(roomChipX + 22, bankChipY + 20, 6, 0, Math.PI * 2);
-    ctx.fillStyle = selectedBank.accent;
-    ctx.fill();
-
-    ctx.textAlign = 'left';
+    ctx.fillStyle = '#9fb4cc';
+    ctx.font = '600 11.5px "Noto Sans Thai", sans-serif';
+    ctx.fillText('รหัส PIN (PIN CODE)', cx, avatarBoxY + 291);
     ctx.fillStyle = '#f0d77b';
-    ctx.font = '700 13.5px "Noto Sans Thai", "Space Grotesk", sans-serif';
-    ctx.fillText(truncateText(ctx, `${selectedBank.code} · ${selectedBank.thaiName.replace('ธนาคาร', '')}`, 152), roomChipX + 36, bankChipY + 25);
+    ctx.font = '800 20px "Space Grotesk", monospace';
+    ctx.fillText(pinCode.trim() ? (showPin ? pinCode.trim() : '•'.repeat(pinCode.trim().length)) : '—', cx, avatarBoxY + 320);
 
-    // 5. Right Member Identity & Payout Details
-    const rightX = 320;
+    // Right Details Section (Name, Bank+Account, National ID, Phone, Email)
+    const rightX = 316;
     const rightW = W - rightX - 48;
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(244, 247, 250, 0.56)';
-    ctx.font = '600 12px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText('MEMBER / ACCOUNT HOLDER NAME', rightX, 164);
+    ctx.fillStyle = 'rgba(244, 247, 250, 0.58)';
+    ctx.font = '600 12px "Noto Sans Thai", "Space Grotesk", sans-serif';
+    ctx.fillText('ชื่อ - นามสกุล (FULL NAME)', rightX, 166);
 
-    const displayName = fullName.trim() || 'รอระบุชื่อ-นามสกุล (Full Name)';
+    const displayName = fullName.trim() || 'รอระบุชื่อ - นามสกุล';
     ctx.fillStyle = fullName.trim() ? '#f4f7fa' : 'rgba(244, 247, 250, 0.42)';
-    ctx.font = '800 33px "Noto Sans Thai", "Space Grotesk", sans-serif';
+    ctx.font = '800 31px "Noto Sans Thai", "Space Grotesk", sans-serif';
     ctx.fillText(truncateText(ctx, displayName, rightW), rightX, 204);
 
-    // Role Badge
-    const roleText = `${roleLabel}  ·  ${(roomCode || 'CE43').toUpperCase()}`;
-    ctx.font = '700 13.5px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    const rolePadW = Math.min(rightW, Math.max(240, ctx.measureText(roleText).width + 34));
-    drawRoundedRect(ctx, rightX, 220, rolePadW, 34, 10);
-    ctx.fillStyle = 'rgba(212, 175, 55, 0.16)';
-    ctx.fill();
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = 'rgba(240, 215, 123, 0.55)';
-    ctx.stroke();
-
-    ctx.fillStyle = '#f0d77b';
-    ctx.fillText(truncateText(ctx, roleText, rolePadW - 24), rightX + 16, 242);
-
-    // Payout Account Highlight Box
-    const payY = 270;
-    const payH = 88;
-    drawRoundedRect(ctx, rightX, payY, rightW, payH, 16);
-    ctx.fillStyle = 'rgba(6, 16, 32, 0.92)';
+    // Bank + Account Box
+    drawRoundedRect(ctx, rightX, 222, rightW, 86, 15);
+    ctx.fillStyle = 'rgba(6, 16, 32, 0.94)';
     ctx.fill();
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = 'rgba(63, 224, 255, 0.4)';
+    ctx.strokeStyle = 'rgba(63, 224, 255, 0.42)';
     ctx.stroke();
 
     ctx.fillStyle = '#9fb4cc';
     ctx.font = '600 12.5px "Noto Sans Thai", "Space Grotesk", sans-serif';
-    ctx.fillText(`บัญชีรับยอด (${selectedBank.thaiName})`, rightX + 20, payY + 28);
+    ctx.fillText(`ธนาคาร: ${selectedBank.thaiName} (${selectedBank.code})`, rightX + 18, 249);
 
     const displayAcc = accountNo.trim() || 'XXX-X-XXXXX-X';
     ctx.fillStyle = accountNo.trim() ? '#3fe0ff' : 'rgba(63, 224, 255, 0.45)';
-    ctx.font = '700 30px "Space Grotesk", monospace';
-    ctx.fillText(truncateText(ctx, displayAcc, rightW - 40), rightX + 20, payY + 68);
+    ctx.font = '800 29px "Space Grotesk", monospace';
+    ctx.fillText(truncateText(ctx, displayAcc, rightW - 36), rightX + 18, 290);
 
-    // Contact & Start Date Grid (Bottom Right)
-    const gridY = 374;
-    const colW = (rightW - 14) / 2;
-
-    // Phone Box
-    drawRoundedRect(ctx, rightX, gridY, colW, 60, 13);
-    ctx.fillStyle = 'rgba(6, 16, 32, 0.78)';
+    // National ID Row
+    drawRoundedRect(ctx, rightX, 320, rightW, 56, 13);
+    ctx.fillStyle = 'rgba(6, 16, 32, 0.82)';
     ctx.fill();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(63, 224, 255, 0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(212, 175, 55, 0.35)';
     ctx.stroke();
     ctx.fillStyle = '#8fa6c0';
     ctx.font = '600 11.5px "Noto Sans Thai", "Space Grotesk", sans-serif';
-    ctx.fillText('เบอร์โทรศัพท์ (PHONE)', rightX + 16, gridY + 22);
-    ctx.fillStyle = '#f4f7fa';
-    ctx.font = '700 17px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText(truncateText(ctx, phone.trim() || '-', colW - 30), rightX + 16, gridY + 46);
-
-    // Start Date Box
-    const col2X = rightX + colW + 14;
-    drawRoundedRect(ctx, col2X, gridY, colW, 60, 13);
-    ctx.fillStyle = 'rgba(6, 16, 32, 0.78)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(63, 224, 255, 0.22)';
-    ctx.stroke();
-    ctx.fillStyle = '#8fa6c0';
-    ctx.font = '600 11.5px "Noto Sans Thai", "Space Grotesk", sans-serif';
-    ctx.fillText('วันที่เริ่มงาน (START DATE)', col2X + 16, gridY + 22);
+    ctx.fillText('เลขบัตรประชาชน (NATIONAL ID)', rightX + 16, 341);
     ctx.fillStyle = '#f0d77b';
-    ctx.font = '700 17px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText(truncateText(ctx, startDate.trim() || '-', colW - 30), col2X + 16, gridY + 46);
+    ctx.font = '700 17.5px "Space Grotesk", monospace';
+    ctx.fillText(truncateText(ctx, nationalId.trim() || '-', rightW - 32), rightX + 16, 365);
+
+    // Phone + Date Grid
+    const colW = (rightW - 14) / 2;
+    drawRoundedRect(ctx, rightX, 388, colW, 54, 13);
+    ctx.fillStyle = 'rgba(6, 16, 32, 0.82)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(63, 224, 255, 0.22)';
+    ctx.stroke();
+    ctx.fillStyle = '#8fa6c0';
+    ctx.font = '600 11px "Noto Sans Thai", sans-serif';
+    ctx.fillText('เบอร์โทรศัพท์ (PHONE)', rightX + 16, 408);
+    ctx.fillStyle = '#f4f7fa';
+    ctx.font = '700 16px "Space Grotesk", sans-serif';
+    ctx.fillText(truncateText(ctx, phone.trim() || '-', colW - 28), rightX + 16, 431);
+
+    const col2X = rightX + colW + 14;
+    drawRoundedRect(ctx, col2X, 388, colW, 54, 13);
+    ctx.fillStyle = 'rgba(6, 16, 32, 0.82)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(63, 224, 255, 0.22)';
+    ctx.stroke();
+    ctx.fillStyle = '#8fa6c0';
+    ctx.font = '600 11px "Noto Sans Thai", sans-serif';
+    ctx.fillText('วันที่ลงทะเบียน', col2X + 16, 408);
+    ctx.fillStyle = '#f4f7fa';
+    ctx.font = '700 16px "Space Grotesk", sans-serif';
+    ctx.fillText(truncateText(ctx, startDate, colW - 28), col2X + 16, 431);
 
     // Email Full-Width Row
-    const emailY = 446;
-    drawRoundedRect(ctx, rightX, emailY, rightW, 54, 13);
-    ctx.fillStyle = 'rgba(6, 16, 32, 0.78)';
+    drawRoundedRect(ctx, rightX, 452, rightW, 48, 13);
+    ctx.fillStyle = 'rgba(6, 16, 32, 0.82)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(63, 224, 255, 0.22)';
     ctx.stroke();
     ctx.fillStyle = '#8fa6c0';
-    ctx.font = '600 11.5px "Noto Sans Thai", "Space Grotesk", sans-serif';
-    ctx.fillText('อีเมลประสานงาน (OFFICIAL EMAIL)', rightX + 16, emailY + 20);
+    ctx.font = '600 11px "Noto Sans Thai", sans-serif';
+    ctx.fillText('อีเมล (EMAIL)', rightX + 16, 470);
     ctx.fillStyle = '#f4f7fa';
-    ctx.font = '600 15.5px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText(truncateText(ctx, email.trim() || '-', rightW - 32), rightX + 16, emailY + 42);
+    ctx.font = '600 14.5px "Space Grotesk", sans-serif';
+    ctx.fillText(truncateText(ctx, email.trim() || '-', rightW - 32), rightX + 16, 490);
 
-    // 6. Footer Security Bar
+    // Footer
     ctx.fillStyle = 'rgba(63, 224, 255, 0.16)';
     ctx.fillRect(48, 518, W - 96, 1);
-
     ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(244, 247, 250, 0.52)';
-    ctx.font = '600 11.5px "Space Grotesk", "Noto Sans Thai", sans-serif';
-    ctx.fillText('CE EMPIRE VAULT · PRE-REGISTRATION & PAYOUT IDENTITY', 52, 542);
-
-    ctx.textAlign = 'right';
     ctx.fillStyle = '#44d895';
-    ctx.font = '600 11.5px "Noto Sans Thai", "Space Grotesk", sans-serif';
-    ctx.fillText('SAFE PORTAL · NO PIN / NO NATIONAL ID STORED', W - 52, 542);
+    ctx.font = '600 11.5px "Space Grotesk", sans-serif';
+    ctx.fillText('CE EMPIRE VAULT · VERIFIED MEMBER & ACCOUNT REGISTRY', 52, 542);
   }, [
     fullName,
-    roleLabel,
+    nationalId,
+    phone,
+    email,
+    pinCode,
+    showPin,
     roomCode,
     startDate,
     selectedBank,
     accountNo,
-    phone,
-    email,
     avatarDataUrl,
     cardSerial,
   ]);
@@ -689,7 +632,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
 
   const handleSmartParse = () => {
     if (!rawPaste.trim()) {
-      notify('⚠️ กรุณาวางข้อความข้อมูลทีมงานในช่องก่อนกดแกะข้อมูล');
+      notify('⚠️ กรุณาวางข้อความในช่องก่อนกดแกะข้อมูล');
       return;
     }
     const parsed = autoParsePreRegText(rawPaste);
@@ -698,24 +641,8 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
       setFullName(parsed.fullName);
       count++;
     }
-    if (parsed.roleLabel) {
-      setRoleLabel(parsed.roleLabel);
-      count++;
-    }
-    if (parsed.roomCode) {
-      setRoomCode(parsed.roomCode);
-      count++;
-    }
-    if (parsed.startDate) {
-      setStartDate(parsed.startDate);
-      count++;
-    }
-    if (parsed.bankCode) {
-      setBankCode(parsed.bankCode);
-      count++;
-    }
-    if (parsed.accountNo) {
-      setAccountNo(parsed.accountNo);
+    if (parsed.nationalId) {
+      setNationalId(parsed.nationalId);
       count++;
     }
     if (parsed.phone) {
@@ -726,83 +653,95 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
       setEmail(parsed.email);
       count++;
     }
-    if (parsed.redactedSensitive) {
-      notify(`🛡️ แกะข้อมูลสำเร็จ ${count} ช่อง (ตัดเลขบัตรประชาชน 13 หลักออกอัตโนมัติเพื่อความปลอดภัย)`);
-    } else if (count > 0) {
-      notify(`⚡ แกะข้อมูลอัตโนมัติสำเร็จ ${count} รายการ`);
+    if (parsed.pinCode) {
+      setPinCode(parsed.pinCode);
+      count++;
+    }
+    if (parsed.bankCode) {
+      setBankCode(parsed.bankCode);
+      count++;
+    }
+    if (parsed.accountNo) {
+      setAccountNo(parsed.accountNo);
+      count++;
+    }
+    if (parsed.roomCode) {
+      setRoomCode(parsed.roomCode);
+      count++;
+    }
+    if (count > 0) {
+      notify(`⚡ แกะข้อมูลอัตโนมัติสำเร็จ ${count} ช่อง`);
     } else {
-      notify('⚠️ ไม่พบรูปแบบข้อมูลที่แกะได้ ลองกรอกในฟอร์มด้านล่างโดยตรง');
+      notify('⚠️ ไม่พบรูปแบบข้อมูลที่แกะได้ กรุณากรอกในช่องโดยตรง');
     }
   };
 
   const handleFillSample = () => {
-    const sampleRaw = `ชื่อ นายกิตติพงศ์ อัศวเมธี\nตำแหน่ง OPERATOR · CE VAULT ห้อง ${roomCode || 'CE43'}\nเริ่มงาน ${getTodayThaiBuddhistDate()}\nกสิกรไทย 094-2-88412-9\nโทร 089-456-7890\nอีเมล kittipong.ops@ceempire.co`;
+    const sampleRaw = `ชื่อ นายกิตติพงศ์ อัศวเมธี\nบัตร ปปช 1-1004-00852-39-1\nเบอร์ 089-456-7890\nอีเมล kittipong.vip@ceempire.co\nพิน 789456\nกสิกรไทย 094-2-88412-9\nห้อง ${roomCode || 'CE44'}`;
     setRawPaste(sampleRaw);
     setFullName('นายกิตติพงศ์ อัศวเมธี');
-    setRoleLabel('OPERATOR · CE VAULT');
-    setStartDate(getTodayThaiBuddhistDate());
+    setNationalId('1-1004-00852-39-1');
+    setPhone('089-456-7890');
+    setEmail('kittipong.vip@ceempire.co');
+    setPinCode('789456');
     setBankCode('KBANK');
     setAccountNo('094-2-88412-9');
-    setPhone('089-456-7890');
-    setEmail('kittipong.ops@ceempire.co');
-    notify('✨ เติมข้อมูลตัวอย่างลงฟอร์มและบัตรแล้ว');
+    notify('✨ เติมข้อมูลตัวอย่างครบทั้ง 6 ช่องแล้ว');
   };
 
   const handleResetForm = () => {
     setRawPaste('');
     setFullName('');
-    setRoleLabel(PRE_REG_ROLES[0]);
-    setRoomCode(defaultRoom || 'CE43');
-    setStartDate(getTodayThaiBuddhistDate());
-    setBankCode('KBANK');
-    setAccountNo('');
+    setNationalId('');
     setPhone('');
     setEmail('');
+    setPinCode('');
+    setBankCode('KBANK');
+    setAccountNo('');
+    setRoomCode(defaultRoom || 'CE44');
     avatarImgRef.current = null;
     setAvatarDataUrl(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
+    setVipStep(1);
     notify('🗑️ ล้างข้อมูลฟอร์มเรียบร้อย');
   };
 
   const botMessageText = useMemo(() => {
     return [
-      `🪪 CE VAULT · ลงทะเบียนล่วงหน้า (${cardSerial})`,
+      `🪪 CE VAULT · ข้อมูลสมัครลงทะเบียน (${cardSerial})`,
       `━━━━━━━━━━━━━━━━━━`,
-      `👤 ชื่อ: ${fullName.trim() || '-'}`,
-      `🎖 ตำแหน่ง: ${roleLabel}`,
-      `🏠 ห้องปฏิบัติการ: ${(roomCode || 'CE43').toUpperCase()}`,
-      `📅 วันที่เริ่มงาน: ${startDate.trim() || '-'}`,
-      `🏦 ธนาคารรับยอด: ${selectedBank.code} (${selectedBank.thaiName})`,
-      `🔢 เลขบัญชี: ${accountNo.trim() || '-'}`,
-      `📱 เบอร์ติดต่อ: ${phone.trim() || '-'}`,
+      `👤 ชื่อ-นามสกุล: ${fullName.trim() || '-'}`,
+      `🪪 เลขบัตร ปปช: ${nationalId.trim() || '-'}`,
+      `📱 เบอร์โทร: ${phone.trim() || '-'}`,
       `✉️ อีเมล: ${email.trim() || '-'}`,
+      `🔐 รหัส PIN: ${pinCode.trim() || '-'}`,
+      `🏦 ธนาคาร: ${selectedBank.code} (${selectedBank.thaiName})`,
+      `🔢 เลขบัญชี: ${accountNo.trim() || '-'}`,
+      `🏠 รหัสห้อง: ${(roomCode || 'CE44').toUpperCase()}`,
       `━━━━━━━━━━━━━━━━━━`,
-      `✅ VERIFIED PROFILE · CE EMPIRE`,
+      `✅ VERIFIED · CE EMPIRE`,
     ].join('\n');
-  }, [cardSerial, fullName, roleLabel, roomCode, startDate, selectedBank, accountNo, phone, email]);
+  }, [cardSerial, fullName, nationalId, phone, email, pinCode, selectedBank, accountNo, roomCode]);
 
   const jsonApiText = useMemo(() => {
     const payload = {
-      type: 'operator_pre_registration',
-      version: '1.0',
+      type: 'member_registration',
+      version: '2.0',
       cardId: cardSerial,
-      verified: true,
-      room: (roomCode || 'CE43').toUpperCase(),
+      room: (roomCode || 'CE44').toUpperCase(),
       fullName: fullName.trim() || null,
-      role: roleLabel,
-      startDate: startDate.trim() || null,
+      nationalId: nationalId.trim() || null,
+      phone: phone.trim() || null,
+      email: email.trim() || null,
+      pinCode: pinCode.trim() || null,
       payoutBank: {
         code: selectedBank.code,
         thaiName: selectedBank.thaiName,
         accountNo: accountNo.trim() || null,
       },
-      contact: {
-        phone: phone.trim() || null,
-        email: email.trim() || null,
-      },
     };
     return JSON.stringify(payload, null, 2);
-  }, [cardSerial, roomCode, fullName, roleLabel, startDate, selectedBank, accountNo, phone, email]);
+  }, [cardSerial, roomCode, fullName, nationalId, phone, email, pinCode, selectedBank, accountNo]);
 
   const handleCopyOutput = async () => {
     const targetText = outputTab === 'bot' ? botMessageText : jsonApiText;
@@ -810,7 +749,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
       await navigator.clipboard.writeText(targetText);
       notify(outputTab === 'bot' ? '📋 คัดลอกข้อความส่งบอทเรียบร้อย' : '📋 คัดลอก JSON API เรียบร้อย');
     } catch {
-      notify('⚠️ เบราว์เซอร์ไม่อนุญาตคัดลอกอัตโนมัติ กรุณาคลุมดำเพื่อคัดลอก');
+      notify('⚠️ กรุณาคลุมดำเพื่อคัดลอก');
     }
   };
 
@@ -828,10 +767,10 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
       .replace(/[^ก-๙A-Za-z0-9_-]/g, '')
       .slice(0, 32);
     const link = document.createElement('a');
-    link.download = `CE-ID-${(roomCode || 'CE43').toUpperCase()}-${safeSlug || 'MEMBER'}.png`;
+    link.download = `CE-ID-${(roomCode || 'CE44').toUpperCase()}-${safeSlug || 'MEMBER'}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
-    notify('⬇️ ดาวน์โหลดบัตรพนักงาน PNG (960×580) สำเร็จ');
+    notify('⬇️ ดาวน์โหลดบัตรสมาชิก PNG (960×580) สำเร็จ');
   };
 
   const handleSubmitToTelegram = async (sendToTelegram: boolean) => {
@@ -850,10 +789,11 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           cardId: cardSerial,
-          room: (roomCode || 'CE43').toUpperCase(),
+          room: (roomCode || 'CE44').toUpperCase(),
           fullName: fullName.trim(),
-          role: roleLabel,
-          startDate: startDate.trim(),
+          nationalId: nationalId.trim(),
+          pinCode: pinCode.trim(),
+          startDate,
           bankCode: selectedBank.code,
           bankName: selectedBank.thaiName,
           accountNo: accountNo.trim(),
@@ -879,12 +819,12 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
       }
       if (sendToTelegram) {
         if (data.telegram?.ok) {
-          notify('🚀 บันทึกและส่งบัตรพนักงานเข้าห้อง Telegram สำเร็จ!');
+          notify('🚀 บันทึกและส่งบัตรสมาชิกเข้าห้อง Telegram สำเร็จ!');
         } else {
           notify(`✅ บันทึกเข้าระบบแล้ว (Telegram: ${data.telegram?.description || 'ยังไม่ได้เชื่อมห้องแชท'})`);
         }
       } else {
-        notify('✅ บันทึกข้อมูลลงทะเบียนล่วงหน้าเข้าระบบแล้ว');
+        notify('✅ บันทึกข้อมูลลงทะเบียนเข้าระบบแล้ว');
       }
     } catch {
       notify('❌ ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ แต่ยังดาวน์โหลดบัตร PNG และคัดลอกข้อความได้ปกติ');
@@ -895,14 +835,14 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
 
   const handleLoadRecord = (rec: PreRegistrationRecord) => {
     setFullName(rec.fullName || '');
-    setRoleLabel(rec.role || PRE_REG_ROLES[0]);
-    setRoomCode(rec.room || defaultRoom || 'CE43');
-    setStartDate(rec.startDate || getTodayThaiBuddhistDate());
+    setNationalId(rec.nationalId || '');
+    setPinCode(rec.pinCode || '');
+    setRoomCode(rec.room || defaultRoom || 'CE44');
     setBankCode(rec.bankCode || 'KBANK');
     setAccountNo(rec.accountNo || '');
     setPhone(rec.phone || '');
     setEmail(rec.email || '');
-    notify(`🪪 โหลดข้อมูลบัตรของ ${rec.fullName} แล้ว`);
+    notify(`🪪 โหลดข้อมูลของ ${rec.fullName} แล้ว`);
   };
 
   const handleDeleteRecord = async (id: string) => {
@@ -918,25 +858,6 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     } catch {
       /* ignore */
     }
-  };
-
-  const inputStyle: React.CSSProperties = {
-    width: '100%',
-    background: '#061020',
-    border: '1px solid rgba(63, 224, 255, 0.26)',
-    borderRadius: '11px',
-    padding: '10px 13px',
-    color: '#f4f7fa',
-    fontSize: '13.5px',
-    outline: 'none',
-  };
-
-  const labelStyle: React.CSSProperties = {
-    display: 'block',
-    fontSize: '12px',
-    fontWeight: 600,
-    color: 'rgba(244, 247, 250, 0.78)',
-    marginBottom: '6px',
   };
 
   const shareCustomerUrl = useMemo(() => {
@@ -1010,8 +931,8 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
         >
           <img src="/ui/ico-register.webp" alt="" style={{ width: 42, height: 42, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }} />
           <div style={{ textAlign: 'left' }}>
-            <div style={{ fontSize: '13.5px', fontWeight: 800 }}>ฟอร์มสมัคร VIP (2 ขั้นตอน)</div>
-            <div style={{ fontSize: '11px', color: 'rgba(255,246,214,0.78)' }}>สไตล์เว็บไทย กรอกง่ายบนมือถือ</div>
+            <div style={{ fontSize: '13.5px', fontWeight: 800 }}>ฟอร์มสมัคร VIP (ครบ 6 ช่อง)</div>
+            <div style={{ fontSize: '11px', color: 'rgba(255,246,214,0.78)' }}>ชื่อ · ปปช · เบอร์ · อีเมล · พิน · เลขบช</div>
           </div>
         </button>
 
@@ -1050,7 +971,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
             <div style={{ fontSize: '13.5px', fontWeight: 800 }}>
               {showAdminPaste ? 'ซ่อนกล่องวางแชทแอดมิน' : 'แกะข้อความแชทอัตโนมัติ'}
             </div>
-            <div style={{ fontSize: '11px', color: '#3fe0ff' }}>Smart Auto-Fill สำหรับแอดมิน</div>
+            <div style={{ fontSize: '11px', color: '#3fe0ff' }}>วางข้อความเพื่อเติมทั้ง 6 ช่อง</div>
           </div>
         </button>
       </div>
@@ -1080,7 +1001,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
           alignItems: 'start',
         }}
       >
-        {/* ── LEFT COLUMN: THAI VIP BLACK & GOLD 2-STEP SIGNUP MODAL (+ OPTIONAL ADMIN PASTE) ── */}
+        {/* ── LEFT COLUMN: THAI VIP BLACK & GOLD 2-STEP SIGNUP MODAL (NO ROLE MENU) ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {showAdminPaste && (
             <section
@@ -1093,7 +1014,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px', flexWrap: 'wrap' }}>
                 <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#3fe0ff' }}>
-                  ⚡ แกะข้อมูลแชทอัตโนมัติ (Admin Smart Auto-Fill)
+                  ⚡ แกะข้อมูลแชทอัตโนมัติ (ชื่อ · ปปช · เบอร์ · อีเมล · พิน · เลขบช)
                 </div>
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <button
@@ -1135,20 +1056,24 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                 rows={3}
                 value={rawPaste}
                 onChange={(e) => setRawPaste(e.target.value)}
-                placeholder="วางข้อความแชท เช่น: นายสมชาย ใจดี กสิกร 094-2-88412-9 โทร 089-123-4567 ห้อง CE44"
+                placeholder="วางข้อความ เช่น: นายสมชาย ใจดี ปปช 1-1004-00852-39-1 โทร 089-123-4567 somchai@email.com พิน 789456 กสิกร 094-2-88412-9"
                 style={{
-                  ...inputStyle,
+                  width: '100%',
+                  background: '#061020',
+                  border: '1px solid rgba(63, 224, 255, 0.28)',
+                  borderRadius: '10px',
+                  padding: '10px 12px',
+                  color: '#f4f7fa',
+                  fontSize: '13.5px',
                   resize: 'vertical',
-                  minHeight: '72px',
+                  minHeight: '76px',
+                  outline: 'none',
                 }}
               />
 
               <button
                 type="button"
-                onClick={() => {
-                  handleSmartParse();
-                  setVipStep(2);
-                }}
+                onClick={handleSmartParse}
                 style={{
                   width: '100%',
                   marginTop: '10px',
@@ -1162,7 +1087,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                   cursor: 'pointer',
                 }}
               >
-                ⚡ แกะข้อมูลเข้าฟอร์มสมัครทันที
+                ⚡ แกะข้อมูลลงฟอร์มอัตโนมัติ
               </button>
             </section>
           )}
@@ -1178,7 +1103,22 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-              <span style={{ width: '58px' }} />
+              <button
+                type="button"
+                onClick={handleResetForm}
+                style={{
+                  background: 'rgba(255,255,255,0.06)',
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  color: '#d1d5db',
+                  borderRadius: '999px',
+                  padding: '3px 9px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                ล้างค่า
+              </button>
               <h2 style={{ margin: 0, fontSize: '21px', fontWeight: 800, color: '#ffffff', textAlign: 'center' }}>
                 สมัครสมาชิก
               </h2>
@@ -1271,53 +1211,93 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
               style={{ display: 'none' }}
             />
 
-            {/* STEP 1: ข้อมูลส่วนตัว */}
+            {/* STEP 1: ข้อมูลส่วนตัว (ชื่อ, บัตร ปปช, เบอร์, อีเมล, พิน) */}
             {vipStep === 1 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '13px' }}>
                 <div>
-                  <label style={vipLabelStyle}>รหัสผู้แนะนำ / รหัสห้อง (ถ้ามี)</label>
+                  <label style={vipLabelStyle}>ชื่อ - นามสกุล *</label>
                   <input
                     type="text"
-                    value={roomCode}
-                    onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                    placeholder="เช่น CE44"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="กรอกชื่อ - นามสกุลจริง"
                     style={whiteInputStyle}
                   />
                 </div>
 
                 <div>
-                  <label style={vipLabelStyle}>เบอร์โทรศัพท์</label>
+                  <label style={vipLabelStyle}>เลขบัตรประชาชน (13 หลัก) *</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={17}
+                    value={nationalId}
+                    onChange={(e) => setNationalId(e.target.value)}
+                    onBlur={() => setNationalId((prev) => formatNationalId(prev))}
+                    placeholder="X-XXXX-XXXXX-XX-X"
+                    style={whiteInputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label style={vipLabelStyle}>เบอร์โทรศัพท์ *</label>
                   <input
                     type="tel"
                     inputMode="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     onBlur={() => setPhone((prev) => formatThaiPhone(prev))}
-                    placeholder="กรอกเบอร์โทรศัพท์ 10 หลัก"
+                    placeholder="08X-XXX-XXXX"
                     style={whiteInputStyle}
                   />
                 </div>
 
                 <div>
-                  <label style={vipLabelStyle}>ชื่อ - นามสกุล (ให้ตรงกับบัญชีธนาคาร) *</label>
+                  <label style={vipLabelStyle}>อีเมล *</label>
                   <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="เช่น นายกิตติพงศ์ อัศวเมธี"
-                    style={whiteInputStyle}
-                  />
-                </div>
-
-                <div>
-                  <label style={vipLabelStyle}>ไอดีไลน์ / Telegram / อีเมลติดต่อ</label>
-                  <input
-                    type="text"
+                    type="email"
+                    inputMode="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="@line_id หรืออีเมลประสานงาน"
+                    placeholder="example@email.com"
                     style={whiteInputStyle}
                   />
+                </div>
+
+                <div>
+                  <label style={vipLabelStyle}>รหัส PIN *</label>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <input
+                      type={showPin ? 'text' : 'password'}
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={pinCode}
+                      onChange={(e) => setPinCode(e.target.value)}
+                      placeholder="ตั้งรหัส PIN 6 หลัก"
+                      style={{ ...whiteInputStyle, paddingRight: '46px', letterSpacing: pinCode ? '2px' : 'normal' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPin((v) => !v)}
+                      aria-label="แสดงหรือซ่อนรหัส PIN"
+                      style={{
+                        position: 'absolute',
+                        right: '10px',
+                        width: '32px',
+                        height: '32px',
+                        border: 0,
+                        background: 'transparent',
+                        color: '#1f2937',
+                        cursor: 'pointer',
+                        display: 'grid',
+                        placeItems: 'center',
+                      }}
+                    >
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zm0 12.5c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" />
+                      </svg>
+                    </button>
+                  </div>
                 </div>
 
                 <button
@@ -1348,12 +1328,12 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
               </div>
             )}
 
-            {/* STEP 2: ข้อมูลบัญชี */}
+            {/* STEP 2: ข้อมูลบัญชี (ธนาคาร + เลขบัญชี + รหัสห้อง — ไม่มีเมนูตำแหน่ง) */}
             {vipStep === 2 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 <div>
-                  <label style={vipLabelStyle}>เลือกธนาคารรับยอด</label>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '8px' }}>
+                  <label style={vipLabelStyle}>เลือกธนาคาร</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
                     {PRE_REG_BANKS.map((b) => {
                       const active = bankCode === b.code;
                       return (
@@ -1389,43 +1369,27 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                 </div>
 
                 <div>
-                  <label style={vipLabelStyle}>เลขที่บัญชีธนาคาร</label>
+                  <label style={vipLabelStyle}>เลขที่บัญชีธนาคาร *</label>
                   <input
                     type="text"
                     inputMode="numeric"
                     value={accountNo}
                     onChange={(e) => setAccountNo(e.target.value)}
                     onBlur={() => setAccountNo((prev) => formatBankAccount(prev))}
-                    placeholder="กรอกเลขบัญชีธนาคาร 10–12 หลัก"
+                    placeholder="กรอกเลขบัญชีธนาคาร"
                     style={whiteInputStyle}
                   />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: '10px' }}>
-                  <div>
-                    <label style={vipLabelStyle}>ประเภทสมาชิก / ตำแหน่ง</label>
-                    <select
-                      value={roleLabel}
-                      onChange={(e) => setRoleLabel(e.target.value)}
-                      style={whiteInputStyle}
-                    >
-                      {PRE_REG_ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label style={vipLabelStyle}>วันที่เริ่ม / สมัคร</label>
-                    <input
-                      type="text"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      style={whiteInputStyle}
-                    />
-                  </div>
+                <div>
+                  <label style={vipLabelStyle}>รหัสผู้แนะนำ / รหัสห้อง (ถ้ามี)</label>
+                  <input
+                    type="text"
+                    value={roomCode}
+                    onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                    placeholder="เช่น CE44"
+                    style={whiteInputStyle}
+                  />
                 </div>
 
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -1543,7 +1507,6 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
 
         {/* ── RIGHT COLUMN: LIVE 960x580 ID CARD + ACTIONS + BOT/JSON OUTPUT ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          {/* Live Canvas ID Card Preview */}
           <section
             style={{
               background: 'rgba(10, 22, 40, 0.88)',
@@ -1556,10 +1519,10 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '12px', flexWrap: 'wrap' }}>
               <div>
                 <div style={{ fontSize: '15px', fontWeight: 800, color: '#f0d77b' }}>
-                  🪪 บัตรพนักงาน / เจ้าของบัญชี (Live Preview)
+                  🪪 บัตรสมาชิก / เจ้าของบัญชี (Live Preview)
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'rgba(244, 247, 250, 0.58)' }}>
-                  ความละเอียดสูง 960×580 px · พร้อมดาวน์โหลด PNG หรือส่งเข้ากลุ่ม Telegram ทันที
+                  แสดงข้อมูลครบ: ชื่อ · เลขบัตร ปปช · เบอร์ · อีเมล · พิน · เลขบัญชี
                 </div>
               </div>
               <span
@@ -1593,7 +1556,6 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
               />
             </div>
 
-            {/* Action Buttons */}
             <div style={{ display: 'flex', gap: '10px', marginTop: '14px', flexWrap: 'wrap' }}>
               <button
                 type="button"
@@ -1750,7 +1712,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
             <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#f4f7fa' }}>
-              🗂️ ทะเบียนทีมงานและบัญชีรับยอดที่บันทึกไว้ ({registry.length} รายการ)
+              🗂️ รายชื่อที่ลงทะเบียนไว้แล้ว ({registry.length} รายการ)
             </div>
             <span style={{ fontSize: '12px', color: 'rgba(244, 247, 250, 0.55)' }}>
               คลิกที่รายชื่อเพื่อดึงข้อมูลกลับมาออกบัตร PNG ซ้ำได้ทันที
@@ -1790,7 +1752,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                     {rec.room} · {rec.bankCode} {rec.accountNo || '-'}
                   </div>
                   <div style={{ fontSize: '11px', color: 'rgba(244, 247, 250, 0.5)', marginTop: '2px' }}>
-                    {rec.role} · {rec.createdAt}
+                    โทร {rec.phone || '-'} · {rec.createdAt}
                   </div>
                 </div>
                 <button
