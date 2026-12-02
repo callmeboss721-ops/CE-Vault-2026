@@ -3929,6 +3929,28 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         return sendJson(res, 200, { ok: true, handled: 'wallet-list', count: activeList.length, sent });
       }
 
+      if (cmd === 'register' || cmd === 'idcard') {
+        const portalBase = (process.env.CE_WEB_URL || 'https://ce-vault-2026.vercel.app').replace(/\/+$/, '');
+        const text = [
+          `🪪 <b>CE EMPIRE · ลงทะเบียนทีมงาน & ออกบัตรประจำตัว</b>`,
+          `<blockquote>• แกะข้อมูลอัตโนมัติ + อัปโหลดรูปโปรไฟล์ลงบัตร`,
+          `• ออกบัตรพนักงาน / เจ้าของบัญชี 960×580 PNG`,
+          `• ส่งบัตรเข้าห้อง Telegram และซิงก์บัญชีรับยอดในคลิกเดียว`,
+          `• ปลอดภัย 100% ไม่เก็บรหัสผ่าน, PIN หรือเลขบัตรประชาชน</blockquote>`,
+        ].join('\n');
+        const sent = await sendTelegramDetailed(CFG, text, {
+          event: 'webhook-register',
+          overrideChatId: incomingChatId,
+          replyMarkup: {
+            inline_keyboard: [
+              [{ text: '🪪 เปิดหน้าออกบัตรทีมงาน (Operator Desk)', url: `${portalBase}/?tab=register` }],
+              [{ text: '🔗 ลิงก์ฟอร์มส่งให้ทีมงานกรอก (/register.html)', url: `${portalBase}/register.html` }],
+            ],
+          },
+        });
+        return sendJson(res, 200, { ok: true, handled: 'register', sent });
+      }
+
       if (cmd === 'bots') {
         const fsSummary = summarizeFleet(botFleet);
         const text = [
@@ -3957,6 +3979,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
               `<code>/rate 34.50</code> — ตั้งเรทประจำห้องนี้`,
               `<code>/rate auto</code> — ใช้เรทออโต้ Binance TH`,
               `<code>/status</code> หรือ <code>/summary</code> — ดูแบนเนอร์สรุปยอดห้องนี้`,
+              `<code>/register</code> — ลงทะเบียนทีมงาน / ออกบัตรพนักงาน`,
               `<code>/bots</code> — สถานะบอททั้งระบบ</blockquote>`,
               `<i>ส่งรูปสลิปในแชทเพื่อสแกนและคำนวณ USDT อัตโนมัติ</i>`,
             ].join('\n'),
@@ -4154,6 +4177,132 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         summary: computeSummary(state),
         transactions: state.transactions,
       });
+    }
+
+    // Pre-Registration & Operator/Partner Official ID Card API
+    if (pathname === '/api/dashboard/pre-register' || pathname === '/api/onboarding/pre-register') {
+      if (!Array.isArray(state.preRegistrations)) state.preRegistrations = [];
+
+      if (req.method === 'GET') {
+        return sendJson(res, 200, {
+          ok: true,
+          items: state.preRegistrations,
+        });
+      }
+
+      if (req.method === 'DELETE') {
+        const qParams = new URL(req.url || '/', 'http://localhost').searchParams;
+        const targetId = String(qParams.get('id') || '').trim();
+        if (targetId) {
+          state.preRegistrations = state.preRegistrations.filter((item) => item.id !== targetId);
+          saveState(state);
+        }
+        return sendJson(res, 200, { ok: true, items: state.preRegistrations });
+      }
+
+      if (req.method === 'POST') {
+        const body = await parseJsonBody(req);
+        const fullName = String(body.fullName || '').trim().slice(0, 80);
+        if (!fullName) {
+          return sendJson(res, 400, { ok: false, error: 'missing_name', message: 'กรุณาระบุชื่อ-นามสกุลก่อนบันทึก' });
+        }
+
+        const room = String(body.room || state.cycle || 'CE43').trim().toUpperCase().slice(0, 24);
+        const role = String(body.role || 'OPERATOR · CE VAULT').trim().slice(0, 64);
+        const startDate = String(body.startDate || '').trim().slice(0, 24);
+        const bankCode = String(body.bankCode || 'KBANK').trim().toUpperCase().slice(0, 12);
+        const meta = findBankMeta(bankCode);
+        const bankName = String(body.bankName || meta?.thai || bankCode).trim().slice(0, 64);
+
+        // Safe Portal guard: never accept 13-digit national ID in accountNo
+        let rawAcc = String(body.accountNo || '').trim().slice(0, 32);
+        if (rawAcc.replace(/\D/g, '').length === 13) {
+          rawAcc = '';
+        }
+        const phone = String(body.phone || '').trim().slice(0, 24);
+        const email = String(body.email || '').trim().slice(0, 80);
+        const cardId = String(body.cardId || `CE-${room}-${Date.now().toString().slice(-4)}`).trim().slice(0, 32);
+
+        const record = {
+          id: `prereg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          cardId,
+          room,
+          fullName,
+          role,
+          startDate,
+          bankCode,
+          bankName,
+          accountNo: rawAcc,
+          phone,
+          email,
+          createdAt: `${nowHHMM()} น.`,
+        };
+
+        state.preRegistrations.unshift(record);
+        if (state.preRegistrations.length > 200) {
+          state.preRegistrations = state.preRegistrations.slice(0, 200);
+        }
+
+        if (body.syncBank !== false && rawAcc) {
+          if (!Array.isArray(state.banks)) state.banks = [];
+          const bankDisplayName = meta?.name || bankName;
+          const idx = state.banks.findIndex(
+            (b) => String(b.code).toUpperCase() === bankCode && String(b.account) === rawAcc
+          );
+          if (idx >= 0) {
+            state.banks[idx] = { code: bankCode, name: bankDisplayName, account: rawAcc, holder: fullName };
+          } else {
+            state.banks.unshift({ code: bankCode, name: bankDisplayName, account: rawAcc, holder: fullName });
+          }
+        }
+        saveState(state);
+
+        let telegram = null;
+        if (body.sendToTelegram && CFG.integrations.telegram.token) {
+          const copyForm = [
+            `ชื่อ: ${fullName}`,
+            `ตำแหน่ง: ${role}`,
+            `ห้อง: ${room}`,
+            `ธนาคาร: ${bankCode} (${bankName})`,
+            `เลขบัญชี: ${rawAcc || '-'}`,
+            `โทร: ${phone || '-'}`,
+            `เริ่มงาน: ${startDate || '-'}`,
+          ].join('\n');
+
+          const caption = [
+            `🪪 <b>CE EMPIRE · ลงทะเบียนทีมงานล่วงหน้า</b>`,
+            `<code>${escapeHtml(cardId)}</code> · 🟢 <b>VERIFIED PROFILE</b>`,
+            `<pre>${escapeHtml(copyForm)}</pre>`,
+            `<i>👆 แตะกรอบด้านบนเพื่อคัดลอกข้อมูลทีมงานทั้งหมดในคลิกเดียว</i>`,
+          ].join('\n');
+
+          const pngData = String(body.cardPngBase64 || '');
+          const base64Match = pngData.match(/^data:image\/png;base64,(.+)$/);
+          if (base64Match) {
+            const photoBuffer = Buffer.from(base64Match[1], 'base64');
+            telegram = await sendTelegramPhoto(CFG, {
+              photoBuffer,
+              filename: `${cardId}.png`,
+              caption,
+              event: 'pre-register-card',
+              overrideChatId: body.chatId || undefined,
+            });
+          } else {
+            telegram = await sendTelegramDetailed(CFG, caption, {
+              event: 'pre-register-text',
+              overrideChatId: body.chatId || undefined,
+            });
+          }
+        }
+
+        return sendJson(res, 200, {
+          ok: true,
+          record,
+          items: state.preRegistrations,
+          banks: state.banks,
+          telegram,
+        });
+      }
     }
 
     return sendJson(res, 404, { ok: false, error: 'not_found', path: pathname });

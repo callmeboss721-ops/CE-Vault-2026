@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CE EMPIRE · ลงทะเบียนทีมงานล่วงหน้า (Pre-Registration)</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --b0: #061020;
+      --b1: #0a1223;
+      --b2: #0a1628;
+      --b3: #0d1c31;
+      --c: #3fe0ff;
+      --g: #d4af37;
+      --w: #f0d77b;
+      --s: #44d895;
+      --t1: #f4f7fa;
+    }
+    body {
+      background: radial-gradient(circle at top right, #0e2240 0%, #061020 58%, #040914 100%);
+      color: var(--t1);
+      font-family: 'Noto Sans Thai', 'Space Grotesk', sans-serif;
+      min-height: 100vh;
+    }
+    .glass-card {
+      background: rgba(10, 22, 40, 0.86);
+      border: 1px solid rgba(63, 224, 255, 0.22);
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(12px);
+    }
+    .gold-border {
+      border: 1px solid rgba(212, 175, 55, 0.48);
+    }
+    .field-input {
+      background: #061020;
+      border: 1px solid rgba(63, 224, 255, 0.25);
+      color: #f4f7fa;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .field-input:focus {
+      outline: none;
+      border-color: #3fe0ff;
+      box-shadow: 0 0 0 3px rgba(63, 224, 255, 0.16);
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #d4af37 0%, #f0d77b 100%);
+      color: #061020;
+      font-weight: 700;
+    }
+    .btn-primary:hover {
+      filter: brightness(1.06);
+    }
+    .btn-cyan {
+      background: rgba(63, 224, 255, 0.14);
+      border: 1px solid rgba(63, 224, 255, 0.5);
+      color: #3fe0ff;
+      font-weight: 600;
+    }
+    .btn-cyan:hover {
+      background: rgba(63, 224, 255, 0.22);
+    }
+  </style>
+</head>
+<body class="antialiased pb-12">
+  <!-- Toast notification -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2 rounded-xl border border-emerald-400/50 bg-[#081b2c]/95 px-4 py-3 text-sm font-semibold text-emerald-300 shadow-2xl">
+    <span id="toastText">ดำเนินการสำเร็จ</span>
+  </div>
+
+  <!-- Top Header -->
+  <header class="border-b border-cyan-400/15 bg-[#061020]/90 sticky top-0 z-30 backdrop-blur-md">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 gap-3 flex-wrap">
+      <div class="flex items-center gap-3">
+        <div class="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/50 bg-amber-400/10 text-sm font-extrabold text-amber-300">
+          CE
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="text-base font-extrabold tracking-wide text-amber-200">CE EMPIRE</span>
+            <span class="rounded-full border border-emerald-400/45 bg-emerald-400/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">SAFE PORTAL</span>
+          </div>
+          <p class="text-xs text-slate-400">ระบบลงทะเบียนทีมงานและออกบัตรประจำตัวล่วงหน้า (Pre-Registration)</p>
+        </div>
+      </div>
+
+      <a href="/?tab=register" class="btn-cyan rounded-xl px-3.5 py-2 text-xs">
+        ⬅️ กลับสู่หน้าหลัก CE VAULT Desk
+      </a>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-6xl px-4 pt-6 space-y-6">
+    <!-- Security Banner -->
+    <div class="glass-card gold-border rounded-2xl px-5 py-4 flex items-start sm:items-center gap-3">
+      <span class="text-xl">🛡️</span>
+      <p class="text-xs sm:text-sm text-slate-200 leading-relaxed">
+        <strong class="text-amber-300">มาตรฐานความปลอดภัย CE EMPIRE:</strong>
+        เก็บเฉพาะข้อมูลประสานงานและเลขบัญชีสำหรับรับยอดเท่านั้น
+        <span class="text-cyan-300 font-semibold">ไม่ขอรหัสผ่าน, PIN แอปธนาคาร หรือเลขบัตรประชาชน 13 หลัก</span>
+      </p>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <!-- Left Column -->
+      <div class="lg:col-span-6 space-y-5">
+        <!-- Smart Auto-Fill -->
+        <section class="glass-card rounded-2xl p-5 space-y-3.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <h2 class="text-sm sm:text-base font-bold text-cyan-300">⚡ แกะข้อมูลอัตโนมัติ (Smart Auto-Fill)</h2>
+            <div class="flex items-center gap-2">
+              <button type="button" id="btnSample" class="rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-1 text-xs font-bold text-amber-200 hover:bg-amber-400/25">✨ เติมตัวอย่าง</button>
+              <button type="button" id="btnReset" class="rounded-lg border border-rose-400/40 bg-rose-400/15 px-2.5 py-1 text-xs font-bold text-rose-300 hover:bg-rose-400/25">🗑️ ล้างฟอร์ม</button>
+            </div>
+          </div>
+
+          <textarea id="rawInput" rows="3" class="field-input w-full rounded-xl p-3 text-sm" placeholder="วางข้อความแชท เช่น: นายกิตติพงศ์ อัศวเมธี เริ่มงาน 02/12/2569 กสิกร 094-2-88412-9 โทร 089-456-7890 kittipong@ceempire.co ห้อง CE43"></textarea>
+
+          <div class="flex flex-wrap gap-2.5">
+            <button type="button" id="btnParse" class="btn-primary flex-1 min-w-[170px] rounded-xl px-4 py-2.5 text-sm">⚡ แกะข้อมูลลงฟอร์ม</button>
+            <input type="file" id="avatarInput" accept="image/*" class="hidden" />
+            <button type="button" id="btnAvatar" class="btn-cyan flex-1 min-w-[170px] rounded-xl px-4 py-2.5 text-sm">📷 อัปโหลดรูปโปรไฟล์ลงบัตร</button>
+          </div>
+        </section>
+
+        <!-- Form -->
+        <section class="glass-card gold-border rounded-2xl p-5 space-y-4">
+          <h2 class="text-sm sm:text-base font-bold text-amber-200">🔖 ข้อมูลลงทะเบียนล่วงหน้า</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">ชื่อ-นามสกุล / ชื่อเรียกบนบัตร *</label>
+              <input id="fName" type="text" class="field-input w-full rounded-xl px-3.5 py-2.5 text-sm" placeholder="เช่น นายกิตติพงศ์ อัศวเมธี" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">ตำแหน่ง / บทบาท</label>
+              <select id="fRole" class="field-input w-full rounded-xl px-3.5 py-2.5 text-sm">
+                <option value="OPERATOR · CE VAULT">OPERATOR · CE VAULT</option>
+                <option value="ACCOUNT OWNER · CE VAULT">ACCOUNT OWNER · CE VAULT</option>
+                <option value="PARTNER · CE EMPIRE">PARTNER · CE EMPIRE</option>
+                <option value="ADMIN LEAD · CE VAULT">ADMIN LEAD · CE VAULT</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">ห้องปฏิบัติการ (Room)</label>
+              <input id="fRoom" type="text" value="CE43" class="field-input w-full rounded-xl px-3.5 py-2.5 text-sm uppercase" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">ธนาคารรับยอด</label>
+              <select id="fBank" class="field-input w-full rounded-xl px-3.5 py-2.5 text-sm">
+                <option value="KBANK">KBANK · กสิกรไทย</option>
+                <option value="SCB">SCB · ไทยพาณิชย์</option>
+                <option value="BBL">BBL · กรุงเทพ</option>
+                <option value="KTB">KTB · กรุงไทย</option>
+                <option value="BAY">BAY · กรุงศรี</option>
+                <option value="TTB">TTB · ทหารไทยธนชาต</option>
+                <option value="GSB">GSB · ออมสิน</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">เลขบัญชีธนาคาร</label>
+              <input id="fAccount" type="text" class="field-input w-full rounded-xl px-3.5 py-2.5 text-sm" placeholder="094-2-88412-9" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">เบอร์โทรศัพท์</label>
+              <input id="fPhone" type="tel" class="field-input w-full rounded-xl px-3.5 py-2.5 text-sm" placeholder="089-456-7890" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">วันที่เริ่มงาน</label>
+              <input id="fDate" type="text" class="field-input w-full rounded-xl px-3.5 py-2.5 text-sm" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">อีเมลประสานงาน</label>
+              <input id="fEmail" type="email" class="field-input w-full rounded-xl px-3.5 py-2.5 text-sm" placeholder="operator@ceempire.co" />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column -->
+      <div class="lg:col-span-6 space-y-5">
+        <section class="glass-card gold-border rounded-2xl p-5 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm sm:text-base font-bold text-amber-200">🪪 บัตรพนักงาน / เจ้าของบัญชี</h2>
+              <p class="text-xs text-slate-400">ขนาด 960×580 px · อัปเดตสดอัตโนมัติ</p>
+            </div>
+            <span id="serialBadge" class="rounded-lg border border-cyan-400/35 bg-cyan-400/10 px-2.5 py-1 font-mono text-xs text-cyan-300">CE-CE43-0000</span>
+          </div>
+
+          <div class="overflow-hidden rounded-2xl border border-amber-400/35 bg-[#040914]">
+            <canvas id="idCanvas" width="960" height="580" class="w-full h-auto block"></canvas>
+          </div>
+
+          <div class="flex flex-wrap gap-2.5">
+            <button type="button" id="btnDownload" class="btn-primary flex-1 min-w-[175px] rounded-xl px-4 py-3 text-sm">⬇️ ดาวน์โหลดบัตร PNG</button>
+            <button type="button" id="btnSendTg" class="btn-cyan flex-1 min-w-[195px] rounded-xl px-4 py-3 text-sm font-bold">🚀 ส่งบัตรเข้าบอท Telegram</button>
+          </div>
+        </section>
+
+        <!-- Output Tabs -->
+        <section class="glass-card rounded-2xl p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex gap-2">
+              <button type="button" id="tabBot" class="rounded-lg border border-cyan-400/50 bg-cyan-400/15 px-3 py-1.5 text-xs font-bold text-cyan-300">💬 ข้อความส่งบอท</button>
+              <button type="button" id="tabJson" class="rounded-lg border border-transparent bg-[#061020] px-3 py-1.5 text-xs font-bold text-slate-400">⚙️ JSON API</button>
+            </div>
+            <button type="button" id="btnCopy" class="btn-cyan rounded-lg px-3.5 py-1.5 text-xs">📋 คัดลอก</button>
+          </div>
+          <pre id="outputBox" class="rounded-xl border border-cyan-400/20 bg-[#050d1a] p-3.5 text-xs text-slate-200 overflow-x-auto whitespace-pre-wrap leading-relaxed"></pre>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const BANKS = {
+      KBANK: { thai: 'ธนาคารกสิกรไทย', short: 'กสิกรไทย', color: '#138f2d' },
+      SCB: { thai: 'ธนาคารไทยพาณิชย์', short: 'ไทยพาณิชย์', color: '#4e2e7f' },
+      BBL: { thai: 'ธนาคารกรุงเทพ', short: 'กรุงเทพ', color: '#1e4598' },
+      KTB: { thai: 'ธนาคารกรุงไทย', short: 'กรุงไทย', color: '#00a5e5' },
+      BAY: { thai: 'ธนาคารกรุงศรีอยุธยา', short: 'กรุงศรี', color: '#fec43b' },
+      TTB: { thai: 'ธนาคารทหารไทยธนชาต', short: 'ทหารไทยธนชาต', color: '#0050f0' },
+      GSB: { thai: 'ธนาคารออมสิน', short: 'ออมสิน', color: '#eb198d' }
+    };
+
+    const el = (id) => document.getElementById(id);
+    let currentTab = 'bot';
+    let avatarImg = null;
+
+    function todayThaiDate() {
+      const d = new Date();
+      return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + (d.getFullYear() + 543);
+    }
+    el('fDate').value = todayThaiDate();
+
+    function showToast(msg) {
+      const t = el('toast');
+      el('toastText').textContent = msg;
+      t.classList.remove('hidden');
+      t.classList.add('flex');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        t.classList.add('hidden');
+        t.classList.remove('flex');
+      }, 3200);
+    }
+
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function drawCrest(ctx, cx, cy, r) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i - Math.PI / 2;
+        const px = cx + r * Math.cos(a), py = cy + r * Math.sin(a);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(212,175,55,0.16)';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.8, r * 0.08);
+      ctx.strokeStyle = '#f0d77b';
+      ctx.stroke();
+
+      ctx.fillStyle = '#f0d77b';
+      ctx.font = '800 ' + Math.round(r * 0.56) + 'px "Space Grotesk", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('CE', cx, cy + 1);
+      ctx.restore();
+    }
+
+    function computeSerial() {
+      const s = (el('fRoom').value || 'CE43') + '-' + (el('fName').value || 'TEAM') + '-' + (el('fAccount').value || '0000');
+      let h = 0;
+      for (let i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) >>> 0;
+      return 'CE-' + (el('fRoom').value || 'VAULT').toUpperCase() + '-' + String(h % 10000).padStart(4, '0');
+    }
+
+    function getState() {
+      const code = el('fBank').value || 'KBANK';
+      const bank = BANKS[code] || BANKS.KBANK;
+      return {
+        serial: computeSerial(),
+        name: el('fName').value.trim(),
+        role: el('fRole').value,
+        room: (el('fRoom').value.trim() || 'CE43').toUpperCase(),
+        bankCode: code,
+        bank,
+        account: el('fAccount').value.trim(),
+        phone: el('fPhone').value.trim(),
+        date: el('fDate').value.trim(),
+        email: el('fEmail').value.trim()
+      };
+    }
+
+    function renderAll() {
+      const st = getState();
+      el('serialBadge').textContent = st.serial;
+      const canvas = el('idCanvas');
+      const ctx = canvas.getContext('2d');
+      const W = 960, H = 580;
+      ctx.clearRect(0, 0, W, H);
+
+      const bg = ctx.createRadialGradient(W * 0.82, H * 0.12, 40, W * 0.5, H * 0.5, W * 0.85);
+      bg.addColorStop(0, '#112a4e');
+      bg.addColorStop(0.52, '#071326');
+      bg.addColorStop(1, '#040914');
+      roundRect(ctx, 0, 0, W, H, 28);
+      ctx.fillStyle = bg;
+      ctx.fill();
+
+      roundRect(ctx, 16, 16, W - 32, H - 32, 22);
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = 'rgba(240, 215, 123, 0.78)';
+      ctx.stroke();
+
+      drawCrest(ctx, 74, 72, 28);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#f0d77b';
+      ctx.font = '800 28px "Space Grotesk", "Noto Sans Thai", sans-serif';
+      ctx.fillText('CE EMPIRE', 116, 68);
+      ctx.fillStyle = '#3fe0ff';
+      ctx.font = '700 12.5px "Space Grotesk", sans-serif';
+      ctx.fillText('OFFICIAL OPERATOR & PARTNER CARD', 116, 90);
+
+      roundRect(ctx, W - 252, 46, 204, 36, 18);
+      ctx.fillStyle = 'rgba(68, 216, 149, 0.15)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(68, 216, 149, 0.75)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#44d895';
+      ctx.font = '700 13px "Space Grotesk", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('● VERIFIED PROFILE', W - 150, 69);
+
+      ctx.fillStyle = 'rgba(212, 175, 55, 0.5)';
+      ctx.fillRect(48, 118, W - 96, 1.5);
+
+      // Left Avatar Box
+      roundRect(ctx, 52, 144, 240, 356, 20);
+      ctx.fillStyle = 'rgba(6, 16, 32, 0.86)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(212, 175, 55, 0.42)';
+      ctx.stroke();
+
+      const cx = 172, cy = 272, r = 82;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 7, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(240, 215, 123, 0.75)';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      if (avatarImg) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.clip();
+        const sc = Math.max((r * 2) / avatarImg.width, (r * 2) / avatarImg.height);
+        const dw = avatarImg.width * sc, dh = avatarImg.height * sc;
+        ctx.drawImage(avatarImg, cx - dw / 2, cy - dh / 2, dw, dh);
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#09182e';
+        ctx.fill();
+        drawCrest(ctx, cx, cy, 54);
+      }
+
+      roundRect(ctx, 76, 388, 192, 36, 12);
+      ctx.fillStyle = 'rgba(63, 224, 255, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(63, 224, 255, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#3fe0ff';
+      ctx.font = '700 14px "Space Grotesk", sans-serif';
+      ctx.fillText('ROOM · ' + st.room, 172, 411);
+
+      roundRect(ctx, 76, 436, 192, 40, 12);
+      ctx.fillStyle = 'rgba(212, 175, 55, 0.12)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(212, 175, 55, 0.48)';
+      ctx.stroke();
+      ctx.fillStyle = '#f0d77b';
+      ctx.font = '700 13.5px "Noto Sans Thai", sans-serif';
+      ctx.fillText(st.bankCode + ' · ' + st.bank.short, 172, 461);
+
+      // Right Info
+      const rx = 320, rw = W - 368;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(244, 247, 250, 0.56)';
+      ctx.font = '600 12px "Space Grotesk", sans-serif';
+      ctx.fillText('MEMBER / ACCOUNT HOLDER NAME', rx, 164);
+
+      ctx.fillStyle = st.name ? '#f4f7fa' : 'rgba(244,247,250,0.42)';
+      ctx.font = '800 32px "Noto Sans Thai", "Space Grotesk", sans-serif';
+      ctx.fillText((st.name || 'รอระบุชื่อ-นามสกุล').slice(0, 34), rx, 204);
+
+      roundRect(ctx, rx, 220, 360, 34, 10);
+      ctx.fillStyle = 'rgba(212, 175, 55, 0.16)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(240, 215, 123, 0.55)';
+      ctx.stroke();
+      ctx.fillStyle = '#f0d77b';
+      ctx.font = '700 13.5px "Space Grotesk", sans-serif';
+      ctx.fillText(st.role + ' · ' + st.room, rx + 16, 242);
+
+      roundRect(ctx, rx, 270, rw, 88, 16);
+      ctx.fillStyle = 'rgba(6, 16, 32, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(63, 224, 255, 0.4)';
+      ctx.stroke();
+      ctx.fillStyle = '#9fb4cc';
+      ctx.font = '600 12.5px "Noto Sans Thai", sans-serif';
+      ctx.fillText('บัญชีรับยอด (' + st.bank.thai + ')', rx + 20, 298);
+      ctx.fillStyle = st.account ? '#3fe0ff' : 'rgba(63,224,255,0.45)';
+      ctx.font = '700 30px "Space Grotesk", monospace';
+      ctx.fillText(st.account || 'XXX-X-XXXXX-X', rx + 20, 338);
+
+      const cw = (rw - 14) / 2;
+      roundRect(ctx, rx, 374, cw, 60, 13);
+      ctx.fillStyle = 'rgba(6, 16, 32, 0.78)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(63, 224, 255, 0.22)';
+      ctx.stroke();
+      ctx.fillStyle = '#8fa6c0';
+      ctx.font = '600 11.5px "Noto Sans Thai", sans-serif';
+      ctx.fillText('เบอร์โทรศัพท์ (PHONE)', rx + 16, 396);
+      ctx.fillStyle = '#f4f7fa';
+      ctx.font = '700 17px "Space Grotesk", sans-serif';
+      ctx.fillText(st.phone || '-', rx + 16, 420);
+
+      roundRect(ctx, rx + cw + 14, 374, cw, 60, 13);
+      ctx.fillStyle = 'rgba(6, 16, 32, 0.78)';
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#8fa6c0';
+      ctx.font = '600 11.5px "Noto Sans Thai", sans-serif';
+      ctx.fillText('วันที่เริ่มงาน (START DATE)', rx + cw + 30, 396);
+      ctx.fillStyle = '#f0d77b';
+      ctx.font = '700 17px "Space Grotesk", sans-serif';
+      ctx.fillText(st.date || '-', rx + cw + 30, 420);
+
+      roundRect(ctx, rx, 446, rw, 54, 13);
+      ctx.fillStyle = 'rgba(6, 16, 32, 0.78)';
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#8fa6c0';
+      ctx.font = '600 11.5px "Noto Sans Thai", sans-serif';
+      ctx.fillText('อีเมลประสานงาน (OFFICIAL EMAIL)', rx + 16, 466);
+      ctx.fillStyle = '#f4f7fa';
+      ctx.font = '600 15.5px "Space Grotesk", sans-serif';
+      ctx.fillText(st.email || '-', rx + 16, 488);
+
+      ctx.fillStyle = 'rgba(244,247,250,0.52)';
+      ctx.font = '600 11.5px "Space Grotesk", sans-serif';
+      ctx.fillText('CE EMPIRE VAULT · PRE-REGISTRATION & PAYOUT IDENTITY', 52, 542);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#44d895';
+      ctx.fillText('SAFE PORTAL · NO PIN / NO NATIONAL ID STORED', W - 52, 542);
+
+      // Update text output
+      const botTxt = [
+        '🪪 CE VAULT · ลงทะเบียนล่วงหน้า (' + st.serial + ')',
+        '━━━━━━━━━━━━━━━━━━',
+        '👤 ชื่อ: ' + (st.name || '-'),
+        '🎖 ตำแหน่ง: ' + st.role,
+        '🏠 ห้องปฏิบัติการ: ' + st.room,
+        '📅 วันที่เริ่มงาน: ' + (st.date || '-'),
+        '🏦 ธนาคารรับยอด: ' + st.bankCode + ' (' + st.bank.thai + ')',
+        '🔢 เลขบัญชี: ' + (st.account || '-'),
+        '📱 เบอร์ติดต่อ: ' + (st.phone || '-'),
+        '✉️ อีเมล: ' + (st.email || '-'),
+        '━━━━━━━━━━━━━━━━━━',
+        '✅ VERIFIED PROFILE · CE EMPIRE'
+      ].join('\n');
+
+      const jsonTxt = JSON.stringify({
+        type: 'operator_pre_registration',
+        version: '1.0',
+        cardId: st.serial,
+        verified: true,
+        room: st.room,
+        fullName: st.name || null,
+        role: st.role,
+        startDate: st.date || null,
+        payoutBank: { code: st.bankCode, thaiName: st.bank.thai, accountNo: st.account || null },
+        contact: { phone: st.phone || null, email: st.email || null }
+      }, null, 2);
+
+      el('outputBox').textContent = currentTab === 'bot' ? botTxt : jsonTxt;
+    }
+
+    ['fName', 'fRole', 'fRoom', 'fBank', 'fAccount', 'fPhone', 'fDate', 'fEmail'].forEach((id) => {
+      el(id).addEventListener('input', renderAll);
+      el(id).addEventListener('change', renderAll);
+    });
+
+    el('btnAvatar').addEventListener('click', () => el('avatarInput').click());
+    el('avatarInput').addEventListener('change', (ev) => {
+      const f = ev.target.files && ev.target.files[0];
+      if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        const img = new Image();
+        img.onload = () => { avatarImg = img; renderAll(); showToast('📷 อัปโหลดรูปโปรไฟล์สำเร็จ'); };
+        img.src = rd.result;
+      };
+      rd.readAsDataURL(f);
+    });
+
+    el('btnParse').addEventListener('click', () => {
+      let raw = el('rawInput').value || '';
+      if (!raw.trim()) return showToast('⚠️ กรุณาวางข้อความก่อนแกะข้อมูล');
+      raw = raw.replace(/\b\d{13}\b/g, ' ');
+      const rm = raw.match(/\b(CE\s*-?\s*\d{1,4})\b/i);
+      if (rm) el('fRoom').value = rm[1].replace(/[\s-]+/g, '').toUpperCase();
+      const em = raw.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+      if (em) el('fEmail').value = em[0].toLowerCase();
+      const ph = raw.match(/\b(0[2689]\d[-\s]?\d{3}[-\s]?\d{4})\b/);
+      const phDigits = ph ? ph[1].replace(/\D/g, '') : '';
+      if (phDigits.length === 10) el('fPhone').value = phDigits.slice(0, 3) + '-' + phDigits.slice(3, 6) + '-' + phDigits.slice(6);
+      const dt = raw.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/);
+      if (dt) el('fDate').value = dt[1].padStart(2, '0') + '/' + dt[2].padStart(2, '0') + '/' + dt[3];
+      if (/กสิกร|kbank/i.test(raw)) el('fBank').value = 'KBANK';
+      else if (/ไทยพาณิชย์|scb/i.test(raw)) el('fBank').value = 'SCB';
+      else if (/กรุงเทพ|bbl/i.test(raw)) el('fBank').value = 'BBL';
+      else if (/กรุงไทย|ktb/i.test(raw)) el('fBank').value = 'KTB';
+      else if (/กรุงศรี|bay/i.test(raw)) el('fBank').value = 'BAY';
+      else if (/ทหารไทย|ธนชาต|ttb/i.test(raw)) el('fBank').value = 'TTB';
+      else if (/ออมสิน|gsb/i.test(raw)) el('fBank').value = 'GSB';
+
+      const accs = raw.match(/\b\d{3}[-\s]?\d{1}[-\s]?\d{5}[-\s]?\d{1}\b|\b\d{10,12}\b/g) || [];
+      for (const a of accs) {
+        const d = a.replace(/\D/g, '');
+        if (d !== phDigits && d.length >= 10 && d.length <= 12) {
+          el('fAccount').value = d.length === 10 ? d.slice(0,3)+'-'+d.slice(3,4)+'-'+d.slice(4,9)+'-'+d.slice(9) : d;
+          break;
+        }
+      }
+      const nm = raw.match(/(?:ชื่อ(?:-นามสกุล)?|name)\s*[:：-]?\s*([^\n,|/0-9]{3,46})/i) || raw.match(/((?:นาย|นางสาว|นาง|น\.ส\.|คุณ)\s*[ก-๙A-Za-z]+\s+[ก-๙A-Za-z]+)/);
+      if (nm) el('fName').value = nm[1].replace(/\b(เริ่มงาน|โทร|เบอร์|อีเมล|ธนาคาร|เลขบัญชี|ห้อง)\b.*$/i, '').trim();
+      renderAll();
+      showToast('⚡ แกะข้อมูลลงฟอร์มเรียบร้อย');
+    });
+
+    el('btnSample').addEventListener('click', () => {
+      el('fName').value = 'นายกิตติพงศ์ อัศวเมธี';
+      el('fRole').value = 'OPERATOR · CE VAULT';
+      el('fRoom').value = 'CE43';
+      el('fBank').value = 'KBANK';
+      el('fAccount').value = '094-2-88412-9';
+      el('fPhone').value = '089-456-7890';
+      el('fDate').value = todayThaiDate();
+      el('fEmail').value = 'kittipong.ops@ceempire.co';
+      renderAll();
+      showToast('✨ เติมข้อมูลตัวอย่างแล้ว');
+    });
+
+    el('btnReset').addEventListener('click', () => {
+      el('rawInput').value = '';
+      el('fName').value = '';
+      el('fAccount').value = '';
+      el('fPhone').value = '';
+      el('fEmail').value = '';
+      avatarImg = null;
+      renderAll();
+      showToast('🗑️ ล้างฟอร์มแล้ว');
+    });
+
+    el('tabBot').addEventListener('click', () => {
+      currentTab = 'bot';
+      el('tabBot').className = 'rounded-lg border border-cyan-400/50 bg-cyan-400/15 px-3 py-1.5 text-xs font-bold text-cyan-300';
+      el('tabJson').className = 'rounded-lg border border-transparent bg-[#061020] px-3 py-1.5 text-xs font-bold text-slate-400';
+      renderAll();
+    });
+    el('tabJson').addEventListener('click', () => {
+      currentTab = 'json';
+      el('tabJson').className = 'rounded-lg border border-amber-400/50 bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-200';
+      el('tabBot').className = 'rounded-lg border border-transparent bg-[#061020] px-3 py-1.5 text-xs font-bold text-slate-400';
+      renderAll();
+    });
+
+    el('btnCopy').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(el('outputBox').textContent);
+      showToast('📋 คัดลอกเรียบร้อย');
+    });
+
+    el('btnDownload').addEventListener('click', () => {
+      const st = getState();
+      if (!st.name) return showToast('⚠️ กรุณาระบุชื่อ-นามสกุลก่อนดาวน์โหลด');
+      const a = document.createElement('a');
+      a.download = 'CE-ID-' + st.room + '-' + st.name.replace(/\s+/g, '-') + '.png';
+      a.href = el('idCanvas').toDataURL('image/png');
+      a.click();
+      showToast('⬇️ ดาวน์โหลดบัตร PNG สำเร็จ');
+    });
+
+    el('btnSendTg').addEventListener('click', async () => {
+      const st = getState();
+      if (!st.name) return showToast('⚠️ กรุณาระบุชื่อ-นามสกุลก่อนส่งเข้าบอท');
+      const btn = el('btnSendTg');
+      btn.disabled = true;
+      btn.textContent = '⏳ กำลังส่งเข้า Telegram...';
+      try {
+        const res = await fetch('/api/dashboard/pre-register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cardId: st.serial,
+            room: st.room,
+            fullName: st.name,
+            role: st.role,
+            startDate: st.date,
+            bankCode: st.bankCode,
+            bankName: st.bank.thai,
+            accountNo: st.account,
+            phone: st.phone,
+            email: st.email,
+            syncBank: true,
+            sendToTelegram: true,
+            cardPngBase64: el('idCanvas').toDataURL('image/png')
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          showToast(data.telegram && data.telegram.ok ? '🚀 ส่งบัตรเข้า Telegram สำเร็จ!' : '✅ บันทึกข้อมูลลงระบบเรียบร้อย');
+        } else {
+          showToast('❌ ส่งไม่สำเร็จ: ' + (data.message || 'ลองอีกครั้ง'));
+        }
+      } catch {
+        showToast('⚠️ ออฟไลน์: กรุณากดดาวน์โหลด PNG หรือคัดลอกข้อความแทน');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🚀 ส่งบัตรเข้าบอท Telegram';
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

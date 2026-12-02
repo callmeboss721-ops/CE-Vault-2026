@@ -14,6 +14,7 @@ import {
 import { MSG, MSG_PAYLOAD, type TelegramCardPayload, type VaultMediaKey } from './constants/messages';
 import { parseSmartPinText, formatThaiSlipDateTime } from './utils/smartPin';
 import { BotRecord, FleetSummary } from './constants/botFleetSeed';
+import { PreRegistrationView } from './components/PreRegistrationView';
 
 interface SettlementEntry {
   id: string;
@@ -112,7 +113,7 @@ interface NotifyEvents {
   onNewCycle: boolean;
 }
 
-type MainTab = 'desk' | 'scan' | 'bots' | 'settings';
+type MainTab = 'desk' | 'scan' | 'register' | 'bots' | 'settings';
 type ThemeName = 'midnight' | 'gold' | 'light';
 
 const THEMES: { id: ThemeName; label: string; swatch: string }[] = [
@@ -120,6 +121,20 @@ const THEMES: { id: ThemeName; label: string; swatch: string }[] = [
   { id: 'gold', label: 'Gold', swatch: '#e8b84a' },
   { id: 'light', label: 'Light', swatch: '#f2f4f8' },
 ];
+
+function readInitialTab(): MainTab {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const q = (params.get('tab') || params.get('view') || window.location.hash.replace('#', '')).toLowerCase();
+    if (q === 'register' || q === 'onboarding' || q === 'idcard') return 'register';
+    if (q === 'scan') return 'scan';
+    if (q === 'bots') return 'bots';
+    if (q === 'settings') return 'settings';
+  } catch {
+    /* ignore */
+  }
+  return 'desk';
+}
 
 function readStoredTheme(): ThemeName {
   try {
@@ -158,7 +173,7 @@ function fmtUsdt(n: number): string {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<MainTab>('desk');
+  const [activeTab, setActiveTab] = useState<MainTab>(readInitialTab);
   const [theme, setTheme] = useState<ThemeName>(readStoredTheme);
 
   useEffect(() => {
@@ -1299,6 +1314,7 @@ export default function App() {
               [
                 { id: 'desk', label: 'หน้าหลัก (Desk)', short: 'หน้าหลัก', icon: 'gem' },
                 { id: 'scan', label: 'รับสลิป (Scan)', short: 'รับสลิป', icon: 'scan' },
+                { id: 'register', label: 'ลงทะเบียนทีม (ID Card)', short: 'ลงทะเบียน', icon: 'user' },
                 { id: 'bots', label: `บอททั้งหมด (${fleetSummary?.total || 14})`, short: 'บอท', icon: 'bot' },
                 { id: 'settings', label: 'ตั้งค่า (Settings)', short: 'ตั้งค่า', icon: 'settings' },
               ] as { id: MainTab; label: string; short: string; icon: IconName }[]
@@ -2430,6 +2446,17 @@ export default function App() {
               </CeButton>
             </div>
           </div>
+        )}
+
+        {/* ═══════════════════════════════════════════════════════ */}
+        {/* TAB: ลงทะเบียนทีมงานล่วงหน้า & บัตรพนักงาน (PRE-REGISTRATION & ID CARD) */}
+        {/* ═══════════════════════════════════════════════════════ */}
+        {activeTab === 'register' && (
+          <PreRegistrationView
+            defaultRoom={summary?.cycle || 'CE43'}
+            onToast={showToast}
+            onBanksUpdated={() => void fetchVault()}
+          />
         )}
 
         {/* ═══════════════════════════════════════════════════════ */}
