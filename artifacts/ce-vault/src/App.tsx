@@ -1319,26 +1319,24 @@ export default function App() {
             flexWrap: 'wrap',
           }}
         >
-          {/* Brand */}
+          {/* Brand with 3D Royal Mascot Emblem */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div
+            <img
+              src="/ui/ico-bot.webp"
+              alt="CE VAULT Emblem"
               style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '11px',
-                background: 'var(--ca)',
-                border: '1px solid var(--cb)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
+                width: '40px',
+                height: '40px',
+                borderRadius: '50%',
+                objectFit: 'cover',
+                border: '1.8px solid var(--g)',
+                boxShadow: '0 0 14px rgba(212, 175, 55, 0.38)',
                 flexShrink: 0,
               }}
-            >
-              <CeIcon name="gem" size={18} color="var(--c)" />
-            </div>
+            />
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <h1 style={{ margin: 0, fontSize: '15px', fontWeight: 800, letterSpacing: '1.2px', color: 'var(--t1)', lineHeight: 1.2 }}>
+                <h1 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800, letterSpacing: '1px', color: 'var(--t1)', lineHeight: 1.2 }}>
                   CE VAULT
                 </h1>
                 <span
@@ -1359,50 +1357,52 @@ export default function App() {
             </div>
           </div>
 
-          {/* Primary Navigation Tabs (Top bar on desktop, stacked floating tab bar on mobile) */}
+          {/* Primary Navigation Menu with 3D Illustrated Icons */}
           <nav
             className="ce-main-nav"
             aria-label="เมนูหลัก (Main navigation)"
             style={{
               display: 'flex',
-              gap: '4px',
+              gap: '5px',
               background: 'var(--b1)',
-              padding: '4px',
-              borderRadius: '12px',
-              border: '1px solid var(--br)',
+              padding: '5px',
+              borderRadius: '14px',
+              border: '1px solid var(--gb)',
               flexWrap: 'wrap',
             }}
           >
             {(
               [
-                { id: 'desk', label: 'หน้าหลัก (Desk)', short: 'หน้าหลัก', icon: 'gem' },
-                { id: 'scan', label: 'รับสลิป (Scan)', short: 'รับสลิป', icon: 'scan' },
-                { id: 'register', label: 'ลงทะเบียนทีม (ID Card)', short: 'บัตรทีมงาน', icon: 'user' },
-                { id: 'bots', label: `บอททั้งหมด (${fleetSummary?.total || 14})`, short: 'บอท', icon: 'bot' },
-                { id: 'settings', label: 'ตั้งค่า (Settings)', short: 'ตั้งค่า', icon: 'settings' },
-              ] as { id: MainTab; label: string; short: string; icon: IconName }[]
+                { id: 'desk', label: 'หน้าหลัก', short: 'หน้าหลัก', img: '/ui/ico-home.webp' },
+                { id: 'scan', label: 'รับสลิป', short: 'รับสลิป', img: '/ui/ico-scan.webp' },
+                { id: 'register', label: 'สมัครล่วงหน้า', short: 'สมัคร VIP', img: '/ui/ico-register.webp' },
+                { id: 'bots', label: `บอท (${fleetSummary?.total || 14})`, short: 'บอทระบบ', img: '/ui/ico-bot.webp' },
+                { id: 'settings', label: 'ตั้งค่า', short: 'ตั้งค่า', img: '/ui/ico-settings.webp' },
+              ] as { id: MainTab; label: string; short: string; img: string }[]
             ).map((t) => (
               <button
                 key={t.id}
+                type="button"
                 id={`nav-${t.id}`}
                 onClick={() => setActiveTab(t.id)}
                 aria-current={activeTab === t.id ? 'page' : undefined}
+                className="ce-nav-img-btn"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '6px',
-                  padding: '7px 14px',
-                  borderRadius: '9px',
-                  fontSize: '12px',
-                  fontWeight: 700,
+                  gap: '7px',
+                  padding: '6px 13px 6px 8px',
+                  borderRadius: '10px',
+                  fontSize: '12.5px',
+                  fontWeight: 800,
                   cursor: 'pointer',
-                  border: 'none',
-                  background: activeTab === t.id ? 'var(--c)' : 'transparent',
-                  color: activeTab === t.id ? 'var(--on-c)' : 'var(--t2)',
+                  border: activeTab === t.id ? '1px solid rgba(255,244,196,0.55)' : '1px solid rgba(212,175,55,0.16)',
+                  background: activeTab === t.id ? 'var(--c)' : 'rgba(12, 20, 34, 0.65)',
+                  color: activeTab === t.id ? 'var(--on-c)' : 'var(--t1)',
                 }}
               >
-                <CeIcon name={t.icon} size={15} color={activeTab === t.id ? 'var(--on-c)' : 'currentColor'} />
+                <img src={t.img} alt="" className="ce-nav-img-icon" />
                 <span className="ce-nav-long">{t.label}</span>
                 <span className="ce-nav-short">{t.short}</span>
               </button>

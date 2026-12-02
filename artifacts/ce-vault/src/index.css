@@ -1208,4 +1208,50 @@ html:not([data-theme="light"]) .ce-card--rate {
   }
 }
 
+/* 3D Thai-Royal Gold Illustrated Navigation Menu Icons */
+.ce-nav-img-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(246, 224, 141, 0.48);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.ce-main-nav button[aria-current="page"] .ce-nav-img-icon {
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+@media (max-width: 720px) {
+  html:not([data-theme="light"]) .ce-main-nav {
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    border-radius: 20px 20px 0 0 !important;
+    padding: 6px 8px calc(8px + env(safe-area-inset-bottom)) !important;
+    background: linear-gradient(180deg, #32240b 0%, #191205 52%, #0e0a03 100%) !important;
+    border-top: 1.8px solid rgba(246, 224, 141, 0.6) !important;
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.72) !important;
+  }
+
+  .ce-nav-img-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+
+  /* Raised Center Hero Tab (`สมัคร VIP`) on Mobile Dock */
+  #nav-register .ce-nav-img-icon {
+    width: 40px;
+    height: 40px;
+    margin-top: -12px;
+    border-radius: 50%;
+    border: 2px solid #f6e08d;
+    box-shadow: 0 4px 14px rgba(216, 175, 67, 0.55);
+  }
+}
+
+
 

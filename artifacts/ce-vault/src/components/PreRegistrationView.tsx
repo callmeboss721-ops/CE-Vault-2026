@@ -18,6 +18,7 @@ export const PRE_REG_BANKS: PreRegBankOption[] = [
 ];
 
 export const PRE_REG_ROLES: string[] = [
+  'VIP MEMBER · CE EMPIRE',
   'OPERATOR · CE VAULT',
   'ACCOUNT OWNER · CE VAULT',
   'PARTNER · CE EMPIRE',
@@ -303,6 +304,8 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
   const [sendingTg, setSendingTg] = useState<boolean>(false);
   const [registry, setRegistry] = useState<PreRegistrationRecord[]>([]);
   const [localToast, setLocalToast] = useState<string | null>(null);
+  const [vipStep, setVipStep] = useState<1 | 2>(1);
+  const [showAdminPaste, setShowAdminPaste] = useState<boolean>(false);
 
   const notify = useCallback(
     (msg: string) => {
@@ -936,89 +939,120 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     marginBottom: '6px',
   };
 
+  const shareCustomerUrl = useMemo(() => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://ce-vault-2026.vercel.app';
+    return `${origin}/register.html?room=${encodeURIComponent((roomCode || 'CE44').toUpperCase())}`;
+  }, [roomCode]);
+
+  const handleCopyCustomerLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareCustomerUrl);
+      notify(`🔗 คัดลอกลิงก์หน้าสมัครส่งให้ลูกค้าแล้ว (${shareCustomerUrl})`);
+    } catch {
+      notify('⚠️ กรุณาคลิกปุ่มเปิดหน้าลูกค้าแล้วคัดลอก URL จากแถบด้านบน');
+    }
+  };
+
+  const whiteInputStyle: React.CSSProperties = {
+    width: '100%',
+    height: '46px',
+    background: '#ffffff',
+    border: '1.5px solid #e5e7eb',
+    borderRadius: '8px',
+    padding: '0 14px',
+    color: '#111827',
+    fontSize: '15px',
+    fontWeight: 600,
+    outline: 'none',
+  };
+
+  const vipLabelStyle: React.CSSProperties = {
+    display: 'block',
+    fontSize: '13.5px',
+    fontWeight: 600,
+    color: '#f4f4f6',
+    marginBottom: '6px',
+  };
+
+  const goldTileBtnStyle = (active = false): React.CSSProperties => ({
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    padding: '10px 14px',
+    borderRadius: '14px',
+    border: active ? '1.6px solid #fff0a8' : '1.4px solid rgba(246, 224, 141, 0.48)',
+    background: active
+      ? 'linear-gradient(180deg, #b88c28 0%, #6d4f10 55%, #382706 100%)'
+      : 'linear-gradient(180deg, #8b691b 0%, #4d370b 58%, #261b05 100%)',
+    color: '#fff6d6',
+    cursor: 'pointer',
+    textDecoration: 'none',
+    boxShadow: 'inset 0 1px 0 rgba(255, 245, 200, 0.48), 0 8px 20px rgba(0, 0, 0, 0.45)',
+  });
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      {/* Security & Safe Portal Header Banner with 3D VIP ID Crest Artwork */}
+      {/* 3D GOLD ILLUSTRATED VIP MENU TILE BAR */}
       <div
         style={{
-          backgroundImage: 'linear-gradient(90deg, rgba(6, 15, 29, 0.96) 0%, rgba(8, 20, 38, 0.9) 62%, rgba(8, 20, 38, 0.45) 100%), url("/ui/action-id.webp")',
-          backgroundSize: 'cover',
-          backgroundPosition: 'right center',
-          border: '1px solid rgba(212, 175, 55, 0.48)',
-          borderRadius: '18px',
-          padding: '18px 22px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '14px',
-          flexWrap: 'wrap',
-          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.42)',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+          gap: '10px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <div
-            style={{
-              width: '44px',
-              height: '44px',
-              borderRadius: '12px',
-              background: 'rgba(212, 175, 55, 0.14)',
-              border: '1px solid rgba(240, 215, 123, 0.5)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '22px',
-              flexShrink: 0,
-            }}
-          >
-            🪪
+        <button
+          type="button"
+          onClick={() => {
+            setShowAdminPaste(false);
+            setVipStep(1);
+          }}
+          style={goldTileBtnStyle(!showAdminPaste)}
+        >
+          <img src="/ui/ico-register.webp" alt="" style={{ width: 42, height: 42, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }} />
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 800 }}>ฟอร์มสมัคร VIP (2 ขั้นตอน)</div>
+            <div style={{ fontSize: '11px', color: 'rgba(255,246,214,0.78)' }}>สไตล์เว็บไทย กรอกง่ายบนมือถือ</div>
           </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '17px', fontWeight: 800, color: '#f0d77b', letterSpacing: '0.4px' }}>
-                CE EMPIRE · ลงทะเบียนทีมงานล่วงหน้า (Pre-Registration)
-              </span>
-              <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  padding: '2px 9px',
-                  borderRadius: '999px',
-                  background: 'rgba(68, 216, 149, 0.15)',
-                  border: '1px solid rgba(68, 216, 149, 0.5)',
-                  color: '#44d895',
-                }}
-              >
-                SAFE PORTAL
-              </span>
-            </div>
-            <div style={{ fontSize: '12.5px', color: 'rgba(244, 247, 250, 0.7)', marginTop: '3px' }}>
-              🛡️ เก็บเฉพาะข้อมูลประสานงานและบัญชีรับยอดสำหรับออกบัตรประจำตัวทีมงาน ·{' '}
-              <strong style={{ color: '#3fe0ff' }}>ไม่ขอรหัสผ่าน, PIN แอปธนาคาร หรือเลขบัตรประชาชน 13 หลัก</strong>
-            </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleCopyCustomerLink()}
+          style={goldTileBtnStyle(false)}
+        >
+          <img src="/ui/ico-support.webp" alt="" style={{ width: 42, height: 42, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }} />
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 800 }}>คัดลอกลิงก์ส่งให้ลูกค้า</div>
+            <div style={{ fontSize: '11px', color: '#7bed9f' }}>ส่งเข้า LINE / Telegram ทันที</div>
           </div>
-        </div>
+        </button>
 
         <a
-          href="/register.html"
+          href={`/register.html?room=${encodeURIComponent((roomCode || 'CE44').toUpperCase())}`}
           target="_blank"
           rel="noopener noreferrer"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '8px 14px',
-            borderRadius: '10px',
-            background: 'rgba(63, 224, 255, 0.12)',
-            border: '1px solid rgba(63, 224, 255, 0.45)',
-            color: '#3fe0ff',
-            fontSize: '12px',
-            fontWeight: 700,
-            textDecoration: 'none',
-          }}
-          title="เปิดหน้าฟอร์มลงทะเบียนแบบลิงก์เดี่ยวสำหรับส่งให้ทีมงานกรอก"
+          style={goldTileBtnStyle(false)}
         >
-          🔗 เปิดลิงก์แยกสำหรับส่งให้ทีมงาน (/register.html)
+          <img src="/ui/ico-home.webp" alt="" style={{ width: 42, height: 42, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }} />
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 800 }}>เปิดหน้าสมัครฝั่งลูกค้า</div>
+            <div style={{ fontSize: '11px', color: 'rgba(255,246,214,0.78)' }}>ดูหน้าจริงที่ลูกค้าเห็นเต็มจอ</div>
+          </div>
         </a>
+
+        <button
+          type="button"
+          onClick={() => setShowAdminPaste((v) => !v)}
+          style={goldTileBtnStyle(showAdminPaste)}
+        >
+          <img src="/ui/ico-scan.webp" alt="" style={{ width: 42, height: 42, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }} />
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 800 }}>
+              {showAdminPaste ? 'ซ่อนกล่องวางแชทแอดมิน' : 'แกะข้อความแชทอัตโนมัติ'}
+            </div>
+            <div style={{ fontSize: '11px', color: '#3fe0ff' }}>Smart Auto-Fill สำหรับแอดมิน</div>
+          </div>
+        </button>
       </div>
 
       {localToast && !onToast && (
@@ -1026,11 +1060,11 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
           style={{
             padding: '10px 14px',
             borderRadius: '12px',
-            background: 'rgba(8, 27, 44, 0.95)',
-            border: '1px solid rgba(68, 216, 149, 0.5)',
-            color: '#44d895',
+            background: 'rgba(20, 27, 36, 0.96)',
+            border: '1.5px solid #f5c84c',
+            color: '#fff6cf',
             fontSize: '13px',
-            fontWeight: 600,
+            fontWeight: 700,
           }}
         >
           {localToast}
@@ -1041,278 +1075,469 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 430px), 1fr))',
           gap: '20px',
           alignItems: 'start',
         }}
       >
-        {/* ── LEFT COLUMN: SMART AUTO-FILL + FORM ── */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          {/* Smart Auto-Fill Box */}
-          <section
-            style={{
-              background: 'rgba(10, 22, 40, 0.86)',
-              border: '1px solid rgba(63, 224, 255, 0.24)',
-              borderRadius: '18px',
-              padding: '18px 20px',
-              boxShadow: '0 18px 45px rgba(0, 0, 0, 0.4)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px', flexWrap: 'wrap' }}>
-              <div style={{ fontSize: '15px', fontWeight: 800, color: '#3fe0ff' }}>
-                ⚡ แกะข้อมูลอัตโนมัติ (Smart Auto-Fill)
-              </div>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <button
-                  type="button"
-                  onClick={handleFillSample}
-                  style={{
-                    padding: '5px 11px',
-                    borderRadius: '8px',
-                    background: 'rgba(212, 175, 55, 0.14)',
-                    border: '1px solid rgba(212, 175, 55, 0.45)',
-                    color: '#f0d77b',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  ✨ เติมตัวอย่าง
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetForm}
-                  style={{
-                    padding: '5px 11px',
-                    borderRadius: '8px',
-                    background: 'rgba(240, 110, 134, 0.12)',
-                    border: '1px solid rgba(240, 110, 134, 0.38)',
-                    color: '#f06e86',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  🗑️ ล้างฟอร์ม
-                </button>
-              </div>
-            </div>
-
-            <textarea
-              rows={3}
-              value={rawPaste}
-              onChange={(e) => setRawPaste(e.target.value)}
-              placeholder="วางข้อความแชทที่ทีมงานส่งมา เช่น: นายสมชาย ใจดี เริ่มงาน 02/12/2569 กสิกร 094-2-88412-9 โทร 089-123-4567 somchai@ceempire.co ห้อง CE43"
+        {/* ── LEFT COLUMN: THAI VIP BLACK & GOLD 2-STEP SIGNUP MODAL (+ OPTIONAL ADMIN PASTE) ── */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {showAdminPaste && (
+            <section
               style={{
-                ...inputStyle,
-                resize: 'vertical',
-                minHeight: '78px',
-                lineHeight: 1.5,
+                background: 'rgba(18, 18, 22, 0.95)',
+                border: '1.5px solid rgba(63, 224, 255, 0.4)',
+                borderRadius: '18px',
+                padding: '16px 18px',
               }}
-            />
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px', flexWrap: 'wrap' }}>
+                <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#3fe0ff' }}>
+                  ⚡ แกะข้อมูลแชทอัตโนมัติ (Admin Smart Auto-Fill)
+                </div>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={handleFillSample}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '8px',
+                      background: 'rgba(212, 175, 55, 0.18)',
+                      border: '1px solid rgba(212, 175, 55, 0.5)',
+                      color: '#f0d77b',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ✨ เติมตัวอย่าง
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetForm}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '8px',
+                      background: 'rgba(240, 110, 134, 0.14)',
+                      border: '1px solid rgba(240, 110, 134, 0.4)',
+                      color: '#f06e86',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🗑️ ล้างฟอร์ม
+                  </button>
+                </div>
+              </div>
 
-            <div style={{ display: 'flex', gap: '10px', marginTop: '12px', flexWrap: 'wrap' }}>
+              <textarea
+                rows={3}
+                value={rawPaste}
+                onChange={(e) => setRawPaste(e.target.value)}
+                placeholder="วางข้อความแชท เช่น: นายสมชาย ใจดี กสิกร 094-2-88412-9 โทร 089-123-4567 ห้อง CE44"
+                style={{
+                  ...inputStyle,
+                  resize: 'vertical',
+                  minHeight: '72px',
+                }}
+              />
+
               <button
                 type="button"
-                onClick={handleSmartParse}
+                onClick={() => {
+                  handleSmartParse();
+                  setVipStep(2);
+                }}
                 style={{
-                  flex: '1 1 180px',
+                  width: '100%',
+                  marginTop: '10px',
                   padding: '10px 16px',
-                  borderRadius: '11px',
-                  background: 'linear-gradient(135deg, #d4af37 0%, #f0d77b 100%)',
-                  color: '#061020',
-                  fontSize: '13px',
+                  borderRadius: '10px',
+                  background: 'linear-gradient(180deg, #fae79f 0%, #dfba51 52%, #b98b22 100%)',
+                  color: '#1b1304',
+                  fontSize: '13.5px',
                   fontWeight: 800,
-                  border: 'none',
+                  border: '1px solid #fff2b2',
                   cursor: 'pointer',
                 }}
               >
-                ⚡ แกะข้อมูลลงฟอร์มอัตโนมัติ
+                ⚡ แกะข้อมูลเข้าฟอร์มสมัครทันที
               </button>
+            </section>
+          )}
 
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleAvatarUpload}
-                style={{ display: 'none' }}
-              />
+          {/* SIGNATURE THAI VIP BLACK-AND-GOLD 2-STEP CARD */}
+          <section
+            style={{
+              background: 'linear-gradient(180deg, #19191c 0%, #111114 100%)',
+              border: '1.8px solid #e4be57',
+              borderRadius: '18px',
+              padding: '24px 22px 20px',
+              boxShadow: '0 24px 55px rgba(0, 0, 0, 0.72), 0 0 32px rgba(216, 175, 67, 0.12)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+              <span style={{ width: '58px' }} />
+              <h2 style={{ margin: 0, fontSize: '21px', fontWeight: 800, color: '#ffffff', textAlign: 'center' }}>
+                สมัครสมาชิก
+              </h2>
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={handleFillSample}
                 style={{
-                  flex: '1 1 180px',
-                  padding: '10px 16px',
-                  borderRadius: '11px',
-                  background: 'rgba(63, 224, 255, 0.14)',
-                  border: '1px solid rgba(63, 224, 255, 0.5)',
-                  color: '#3fe0ff',
-                  fontSize: '13px',
+                  background: 'rgba(216,175,67,0.16)',
+                  border: '1px solid rgba(246,224,141,0.45)',
+                  color: '#f6e08d',
+                  borderRadius: '999px',
+                  padding: '3px 9px',
+                  fontSize: '11px',
                   fontWeight: 700,
                   cursor: 'pointer',
                 }}
+                title="เติมข้อมูลตัวอย่างทดสอบ"
               >
-                📷 {avatarDataUrl ? 'เปลี่ยนรูปโปรไฟล์บนบัตร' : 'อัปโหลดรูปโปรไฟล์ลงบัตร'}
+                ตัวอย่าง
               </button>
+            </div>
 
-              {avatarDataUrl && (
+            {/* 2-Step Gold Progress Rail with Glowing Dot */}
+            <div style={{ marginTop: '14px', marginBottom: '20px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', textAlign: 'center', marginBottom: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setVipStep(1)}
+                  style={{
+                    background: 'none',
+                    border: 0,
+                    fontSize: '14.5px',
+                    fontWeight: 700,
+                    color: vipStep === 1 ? '#f3c852' : '#7c6b44',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ข้อมูลส่วนตัว
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVipStep(2)}
+                  style={{
+                    background: 'none',
+                    border: 0,
+                    fontSize: '14.5px',
+                    fontWeight: 700,
+                    color: vipStep === 2 ? '#f3c852' : '#7c6b44',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ข้อมูลบัญชี
+                </button>
+              </div>
+              <div style={{ position: 'relative', height: '2px', background: 'rgba(228, 190, 87, 0.32)', borderRadius: '99px' }}>
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    bottom: 0,
+                    left: 0,
+                    width: vipStep === 1 ? '50%' : '100%',
+                    background: 'linear-gradient(90deg, #d8af43, #f6e08d)',
+                    borderRadius: '99px',
+                    transition: 'width 0.25s ease',
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '50%',
+                    left: vipStep === 1 ? '25%' : '75%',
+                    width: '11px',
+                    height: '11px',
+                    borderRadius: '50%',
+                    background: '#f5c84c',
+                    boxShadow: '0 0 10px #f5c84c',
+                    transform: 'translate(-50%, -50%)',
+                    transition: 'left 0.25s ease',
+                  }}
+                />
+              </div>
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleAvatarUpload}
+              style={{ display: 'none' }}
+            />
+
+            {/* STEP 1: ข้อมูลส่วนตัว */}
+            {vipStep === 1 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div>
+                  <label style={vipLabelStyle}>รหัสผู้แนะนำ / รหัสห้อง (ถ้ามี)</label>
+                  <input
+                    type="text"
+                    value={roomCode}
+                    onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                    placeholder="เช่น CE44"
+                    style={whiteInputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label style={vipLabelStyle}>เบอร์โทรศัพท์</label>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    onBlur={() => setPhone((prev) => formatThaiPhone(prev))}
+                    placeholder="กรอกเบอร์โทรศัพท์ 10 หลัก"
+                    style={whiteInputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label style={vipLabelStyle}>ชื่อ - นามสกุล (ให้ตรงกับบัญชีธนาคาร) *</label>
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="เช่น นายกิตติพงศ์ อัศวเมธี"
+                    style={whiteInputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label style={vipLabelStyle}>ไอดีไลน์ / Telegram / อีเมลติดต่อ</label>
+                  <input
+                    type="text"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="@line_id หรืออีเมลประสานงาน"
+                    style={whiteInputStyle}
+                  />
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
-                    avatarImgRef.current = null;
-                    setAvatarDataUrl(null);
-                    if (fileInputRef.current) fileInputRef.current.value = '';
+                    if (!fullName.trim()) {
+                      notify('⚠️ กรุณากรอกชื่อ - นามสกุลก่อนไปขั้นตอนข้อมูลบัญชี');
+                      return;
+                    }
+                    setVipStep(2);
                   }}
                   style={{
-                    padding: '10px 12px',
-                    borderRadius: '11px',
-                    background: 'rgba(255,255,255,0.06)',
-                    border: '1px solid rgba(255,255,255,0.18)',
-                    color: '#f4f7fa',
+                    width: '100%',
+                    height: '48px',
+                    marginTop: '4px',
+                    borderRadius: '9px',
+                    border: '1px solid #fff2b2',
+                    background: 'linear-gradient(180deg, #fae79f 0%, #dfba51 52%, #b98b22 100%)',
+                    color: '#1b1304',
+                    fontSize: '16px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.8), 0 6px 18px rgba(216,175,67,0.35)',
+                  }}
+                >
+                  ถัดไป
+                </button>
+              </div>
+            )}
+
+            {/* STEP 2: ข้อมูลบัญชี */}
+            {vipStep === 2 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div>
+                  <label style={vipLabelStyle}>เลือกธนาคารรับยอด</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '8px' }}>
+                    {PRE_REG_BANKS.map((b) => {
+                      const active = bankCode === b.code;
+                      return (
+                        <button
+                          key={b.code}
+                          type="button"
+                          onClick={() => setBankCode(b.code)}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '8px 4px',
+                            borderRadius: '10px',
+                            background: active ? 'rgba(216, 175, 67, 0.2)' : '#1f2026',
+                            border: active ? '1.5px solid #f6e08d' : '1px solid rgba(255,255,255,0.1)',
+                            color: active ? '#fff6cf' : '#e5e7eb',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <img
+                            src={`/banks/${b.code}.png`}
+                            alt={b.code}
+                            style={{ width: 32, height: 32, borderRadius: 8, objectFit: 'contain' }}
+                          />
+                          <span style={{ fontSize: '11px', fontWeight: 700 }}>
+                            {b.thaiName.replace('ธนาคาร', '')}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label style={vipLabelStyle}>เลขที่บัญชีธนาคาร</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={accountNo}
+                    onChange={(e) => setAccountNo(e.target.value)}
+                    onBlur={() => setAccountNo((prev) => formatBankAccount(prev))}
+                    placeholder="กรอกเลขบัญชีธนาคาร 10–12 หลัก"
+                    style={whiteInputStyle}
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: '10px' }}>
+                  <div>
+                    <label style={vipLabelStyle}>ประเภทสมาชิก / ตำแหน่ง</label>
+                    <select
+                      value={roleLabel}
+                      onChange={(e) => setRoleLabel(e.target.value)}
+                      style={whiteInputStyle}
+                    >
+                      {PRE_REG_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={vipLabelStyle}>วันที่เริ่ม / สมัคร</label>
+                    <input
+                      type="text"
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      style={whiteInputStyle}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    style={{
+                      flex: 1,
+                      padding: '10px 12px',
+                      borderRadius: '9px',
+                      background: '#222228',
+                      border: '1px solid rgba(228, 190, 87, 0.45)',
+                      color: '#f6e08d',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    📷 {avatarDataUrl ? 'เปลี่ยนรูปโปรไฟล์บนบัตร' : 'อัปโหลดรูปโปรไฟล์ลงบัตร'}
+                  </button>
+                  {avatarDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        avatarImgRef.current = null;
+                        setAvatarDataUrl(null);
+                        if (fileInputRef.current) fileInputRef.current.value = '';
+                      }}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '9px',
+                        background: '#222228',
+                        border: '1px solid rgba(255,255,255,0.18)',
+                        color: '#e5e7eb',
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ใช้ตรา CE
+                    </button>
+                  )}
+                </div>
+
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
                     fontSize: '12px',
+                    color: '#d1d5db',
                     cursor: 'pointer',
                   }}
-                  title="กลับไปใช้ตราโลโก้ CE EMPIRE"
                 >
-                  ใช้ตรา CE แทนรูป
-                </button>
-              )}
+                  <input
+                    type="checkbox"
+                    checked={syncToVaultBanks}
+                    onChange={(e) => setSyncToVaultBanks(e.target.checked)}
+                    style={{ accentColor: '#f5c84c', width: '15px', height: '15px' }}
+                  />
+                  ซิงก์เลขบัญชีนี้เข้าคลังบัญชีของโต๊ะแลกเปลี่ยนอัตโนมัติ
+                </label>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '106px 1fr', gap: '10px', marginTop: '4px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setVipStep(1)}
+                    style={{
+                      height: '48px',
+                      borderRadius: '9px',
+                      border: '1px solid rgba(228, 190, 87, 0.45)',
+                      background: '#222228',
+                      color: '#f6e08d',
+                      fontSize: '14px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ย้อนกลับ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sendingTg}
+                    onClick={() => void handleSubmitToTelegram(true)}
+                    style={{
+                      height: '48px',
+                      borderRadius: '9px',
+                      border: '1px solid #fff2b2',
+                      background: 'linear-gradient(180deg, #fae79f 0%, #dfba51 52%, #b98b22 100%)',
+                      color: '#1b1304',
+                      fontSize: '15.5px',
+                      fontWeight: 800,
+                      cursor: sendingTg ? 'wait' : 'pointer',
+                      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.8), 0 6px 18px rgba(216,175,67,0.35)',
+                    }}
+                  >
+                    {sendingTg ? 'กำลังส่งบัตร...' : 'ยืนยันการสมัคร & ส่งเข้าบอท'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div style={{ marginTop: '16px', textAlign: 'center', fontSize: '12.5px', color: '#d1d5db' }}>
+              พบปัญหา{' '}
+              <a
+                href="https://t.me/Razen_7xbot"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#f3c852', fontWeight: 700, textDecoration: 'underline' }}
+              >
+                ติดต่อฝ่ายบริการลูกค้า
+              </a>
             </div>
-          </section>
-
-          {/* Pre-Registration Form Fields */}
-          <section
-            style={{
-              background: 'rgba(10, 22, 40, 0.86)',
-              border: '1px solid rgba(212, 175, 55, 0.38)',
-              borderRadius: '18px',
-              padding: '20px',
-              boxShadow: '0 18px 45px rgba(0, 0, 0, 0.4)',
-            }}
-          >
-            <div style={{ fontSize: '15px', fontWeight: 800, color: '#f0d77b', marginBottom: '14px' }}>
-              🔖 ข้อมูลลงทะเบียนล่วงหน้า (Pre-Registration Form)
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label style={labelStyle}>ชื่อ-นามสกุล / ชื่อเรียกบนบัตร *</label>
-                <input
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="เช่น นายกิตติพงศ์ อัศวเมธี"
-                  style={inputStyle}
-                />
-              </div>
-
-              <div>
-                <label style={labelStyle}>ตำแหน่ง / บทบาท (Role)</label>
-                <select
-                  value={roleLabel}
-                  onChange={(e) => setRoleLabel(e.target.value)}
-                  style={inputStyle}
-                >
-                  {PRE_REG_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label style={labelStyle}>ห้องปฏิบัติการ (Room Code)</label>
-                <input
-                  type="text"
-                  value={roomCode}
-                  onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                  placeholder="CE43"
-                  style={inputStyle}
-                />
-              </div>
-
-              <div>
-                <label style={labelStyle}>ธนาคารรับยอด (Payout Bank)</label>
-                <select
-                  value={bankCode}
-                  onChange={(e) => setBankCode(e.target.value)}
-                  style={inputStyle}
-                >
-                  {PRE_REG_BANKS.map((b) => (
-                    <option key={b.code} value={b.code}>
-                      {b.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label style={labelStyle}>เลขบัญชีธนาคาร (Account No.)</label>
-                <input
-                  type="text"
-                  value={accountNo}
-                  onChange={(e) => setAccountNo(e.target.value)}
-                  onBlur={() => setAccountNo((prev) => formatBankAccount(prev))}
-                  placeholder="เช่น 094-2-88412-9"
-                  style={inputStyle}
-                />
-              </div>
-
-              <div>
-                <label style={labelStyle}>เบอร์โทรศัพท์ติดต่อ</label>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  onBlur={() => setPhone((prev) => formatThaiPhone(prev))}
-                  placeholder="089-456-7890"
-                  style={inputStyle}
-                />
-              </div>
-
-              <div>
-                <label style={labelStyle}>วันที่เริ่มงาน (Start Date)</label>
-                <input
-                  type="text"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  placeholder="02/12/2569"
-                  style={inputStyle}
-                />
-              </div>
-
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label style={labelStyle}>อีเมลประสานงาน (Email)</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="operator@ceempire.co"
-                  style={inputStyle}
-                />
-              </div>
-            </div>
-
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                marginTop: '14px',
-                fontSize: '12.5px',
-                color: 'rgba(244, 247, 250, 0.82)',
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={syncToVaultBanks}
-                onChange={(e) => setSyncToVaultBanks(e.target.checked)}
-                style={{ accentColor: '#3fe0ff', width: '15px', height: '15px' }}
-              />
-              ซิงก์เลขบัญชีนี้เข้าคลังบัญชีสำรองของโต๊ะแลกเปลี่ยน (Vault Bank Pool) อัตโนมัติเมื่อกดบันทึก
-            </label>
           </section>
         </div>
 
