@@ -3957,22 +3957,30 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
 
       if (cmd === 'register' || cmd === 'idcard') {
         const portalBase = (process.env.CE_WEB_URL || 'https://ce-vault-2026.vercel.app').replace(/\/+$/, '');
+        const roomLabel = liveRoomLabelFor(chatId);
+        const regUrl = `${portalBase}/register.html?room=${encodeURIComponent(roomLabel)}`;
+        const isPrivate = msg?.chat?.type === 'private';
         const text = [
-          `🪪 <b>CE EMPIRE · สมัครสมาชิก VIP & ออกบัตรประจำตัว</b>`,
+          `👑 <b>CE EMPIRE · สมัครสมาชิก VIP & ออกบัตรประจำตัว</b>`,
           `<blockquote>• กรอกครบจบใน 2 ขั้นตอน (ชื่อ, บัตร ปปช, เบอร์โทร, อีเมล, รหัส PIN, ธนาคาร + เลขบัญชี)`,
           `• ออกบัตรสมาชิก VIP 960×580 PNG พร้อมรูปโปรไฟล์`,
           `• ส่งบัตรเข้าห้อง Telegram + คัดลอกข้อมูลครบทุกช่องในคลิกเดียว`,
           `• ซิงก์บัญชีธนาคารเข้าระบบรับยอดอัตโนมัติ</blockquote>`,
         ].join('\n');
+        const rows = isPrivate
+          ? [
+              [{ text: '👑 กรอกสมัครสมาชิก VIP (เปิดในแชททันที)', web_app: { url: regUrl } }],
+              [{ text: '🔗 เปิดลิงก์ส่งให้ลูกค้า (/register.html)', url: regUrl }],
+              [{ text: '🪪 เปิดหน้า Operator Desk', url: `${portalBase}/?tab=register` }],
+            ]
+          : [
+              [{ text: '👑 กดสมัครสมาชิก VIP (/register.html)', url: regUrl }],
+              [{ text: '🪪 เปิดหน้าลงทะเบียน & ออกบัตร (Operator Desk)', url: `${portalBase}/?tab=register` }],
+            ];
         const sent = await sendTelegramDetailed(CFG, text, {
           event: 'webhook-register',
           overrideChatId: incomingChatId,
-          replyMarkup: {
-            inline_keyboard: [
-              [{ text: '👑 ลิงก์สมัครสมาชิกสำหรับลูกค้า (/register.html)', url: `${portalBase}/register.html` }],
-              [{ text: '🪪 เปิดหน้าลงทะเบียน & ออกบัตร (Operator Desk)', url: `${portalBase}/?tab=register` }],
-            ],
-          },
+          replyMarkup: { inline_keyboard: rows },
         });
         return sendJson(res, 200, { ok: true, handled: 'register', sent });
       }
@@ -4470,6 +4478,50 @@ const walletTimer = setInterval(async () => {
 }, WALLET_POLL_INTERVAL_MS);
 walletTimer.unref();
 
+async function bootstrapTelegramBotOnStart() {
+  const token = String(CFG.integrations?.telegram?.token || '').trim();
+  if (!token) return;
+  try {
+    const verified = await verifyTelegramBot(token);
+    if (verified?.ok && verified.bot) {
+      saveRuntimeSettings(CFG, { botInfo: verified.bot });
+      console.log(`🤖 [Telegram Bot] Verified @${verified.bot.username} (webhook: ${verified.bot.webhookUrl || 'none'})`);
+    }
+
+    const portalBase = (process.env.CE_WEB_URL || 'https://ce-vault-2026.vercel.app').replace(/\/+$/, '');
+    await fetch(`https://api.telegram.org/bot${token}/setMyCommands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commands: [
+          { command: 'register', description: '👑 สมัครสมาชิก VIP & ออกบัตรประจำตัว' },
+          { command: 'pin', description: '📌 ดูบัญชีรับเงินหรือปักหมุดบัญชีใหม่' },
+          { command: 'rate', description: '💱 เช็กเรทสด Binance TH / ตั้งเรทห้อง' },
+          { command: 'status', description: '📊 ดูแบนเนอร์สรุปยอดประจำรอบวันนี้' },
+          { command: 'welcome', description: '✨ การ์ดต้อนรับ & คู่มือคำสั่งด่วน' },
+          { command: 'wallet', description: '💎 ผูกกระเป๋า USDT ตัดบิลออโต้' },
+          { command: 'bots', description: '🤖 สถานะบอททั้งหมดในระบบ CE Vault' },
+        ],
+      }),
+    }).catch(() => null);
+
+    await fetch(`https://api.telegram.org/bot${token}/setChatMenuButton`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        menu_button: {
+          type: 'web_app',
+          text: '👑 สมัครสมาชิก',
+          web_app: { url: `${portalBase}/register.html` },
+        },
+      }),
+    }).catch(() => null);
+  } catch (err) {
+    console.warn('[Telegram Bot] startup bootstrap warning:', err?.message || err);
+  }
+}
+
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`✅ [CE-Vault API Server] listening on http://0.0.0.0:${PORT} (/api/healthz)`);
+  void bootstrapTelegramBotOnStart();
 });
