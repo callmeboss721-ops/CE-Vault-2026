@@ -1293,9 +1293,10 @@ export default function App() {
   const pinnedAsset = resolveBankAsset(summary?.pinnedBank.code);
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--b0)', color: 'var(--t1)', display: 'flex', flexDirection: 'column' }}>
-      {/* ── CLEAN TOP NAVIGATION BAR (ONLY 4 CLEAR TABS) ── */}
+    <div className="ce-app-shell" style={{ minHeight: '100vh', background: 'var(--b0)', color: 'var(--t1)', display: 'flex', flexDirection: 'column' }}>
+      {/* ── LUXURY TOP NAVIGATION BAR ── */}
       <header
+        className="ce-lux-header"
         style={{
           background: 'var(--hdr)',
           backdropFilter: 'blur(14px)',
@@ -1492,46 +1493,49 @@ export default function App() {
         {/* ═══════════════════════════════════════════════════════ */}
         {activeTab === 'desk' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            {/* 1-TAP QUICK COMMAND STRIP (Thumb-friendly horizontal rail on mobile & desktop) */}
-            <div className="ce-quick-bar" role="toolbar" aria-label="ทางลัดสั่งงานด่วน (Quick operator actions)">
+            {/* 4 ILLUSTRATED 3D CINEMA ACTION MENU CARDS */}
+            <section className="ce-action-gallery" aria-label="เมนูคำสั่งหลักแบบภาพ (Visual action menu)">
               <button
                 type="button"
                 id="quick-scan-btn"
-                className="ce-quick-chip ce-quick-chip--cyan"
+                className="ce-action-banner ce-action-banner--scan"
                 onClick={() => setActiveTab('scan')}
               >
-                <CeIcon name="scan" size={14} color="currentColor" />
-                <span>+ รับสลิปใหม่</span>
-              </button>
-
-              <button
-                type="button"
-                id="quick-copy-pin-btn"
-                className="ce-quick-chip ce-quick-chip--gold"
-                onClick={copyFullPinForm}
-                title="คัดลอก ชื่อ / ธนาคาร / เลขบัญชี / วงเงิน ทั้งชุด"
-              >
-                <CeIcon name="copy" size={14} color="currentColor" />
-                <span>คัดลอกบัญชี PIN ทั้งชุด</span>
+                <span className="ce-action-banner__tag" style={{ color: '#3fe0ff' }}>
+                  <CeIcon name="scan" size={11} color="#3fe0ff" />
+                  SLIP OCR
+                </span>
+                <div className="ce-action-banner__body">
+                  <div className="ce-action-banner__title">+ รับสลิปใหม่</div>
+                  <div className="ce-action-banner__sub">ตรวจสลิป & คำนวณ USDT ทันที</div>
+                </div>
               </button>
 
               <button
                 type="button"
                 id="quick-smart-pin-btn"
-                className="ce-quick-chip"
+                className="ce-action-banner ce-action-banner--pin"
                 onClick={() => {
                   focusPanel();
                   setPanelMode('pin');
                 }}
               >
-                <CeIcon name="pin" size={14} color="var(--c)" />
-                <span>ตั้งบัญชีรับเงิน (Smart PIN)</span>
+                <span className="ce-action-banner__tag">
+                  <CeIcon name="pin" size={11} color="#f0d77b" />
+                  SMART PIN
+                </span>
+                <div className="ce-action-banner__body">
+                  <div className="ce-action-banner__title">ปักหมุดบัญชีรับเงิน</div>
+                  <div className="ce-action-banner__sub">
+                    {summary?.pinnedBank.account ? `ใช้งาน: ${summary.pinnedBank.code}` : 'ตั้งบัญชีหลักเข้ากลุ่ม'}
+                  </div>
+                </div>
               </button>
 
               <button
                 type="button"
                 id="quick-send-summary-btn"
-                className="ce-quick-chip"
+                className="ce-action-banner ce-action-banner--tg"
                 onClick={() => {
                   const cyc = MSG_PAYLOAD.CYCLE_SUMMARY({
                     cycle_current: summary?.cycle || 'CE44',
@@ -1548,20 +1552,32 @@ export default function App() {
                   void handleSendTelegramLive(cyc.text, 'quick-summary', cyc.media);
                 }}
               >
-                <CeIcon name="send" size={14} color="var(--s)" />
-                <span>ส่งสรุปยอดเข้า Telegram</span>
+                <span className="ce-action-banner__tag" style={{ color: '#44d895' }}>
+                  <CeIcon name="send" size={11} color="#44d895" />
+                  TELEGRAM
+                </span>
+                <div className="ce-action-banner__body">
+                  <div className="ce-action-banner__title">ส่งสรุปเข้ากลุ่มแชท</div>
+                  <div className="ce-action-banner__sub">ยิงการ์ดสรุปยอดรอบ {summary?.cycle || 'CE44'}</div>
+                </div>
               </button>
 
               <button
                 type="button"
                 id="quick-idcard-btn"
-                className="ce-quick-chip"
+                className="ce-action-banner ce-action-banner--id"
                 onClick={() => setActiveTab('register')}
               >
-                <CeIcon name="user" size={14} color="var(--g)" />
-                <span>ออกบัตรทีมงาน (ID Card)</span>
+                <span className="ce-action-banner__tag">
+                  <CeIcon name="user" size={11} color="#f0d77b" />
+                  TEAM ID
+                </span>
+                <div className="ce-action-banner__body">
+                  <div className="ce-action-banner__title">ออกบัตรทีมงาน</div>
+                  <div className="ce-action-banner__sub">ลงทะเบียน & ดาวน์โหลด PNG</div>
+                </div>
               </button>
-            </div>
+            </section>
 
             {/* INTERACTIVE KPI STRIP: click any KPI to filter queue or adjust rate */}
             <section className="ce-kpi-strip" aria-label="สรุปยอดรอบนี้ (Cycle summary)">
@@ -1628,7 +1644,7 @@ export default function App() {
             <div className="ce-hero-grid">
               {/* CARD A: บัญชีรับเงินวันนี้ + 1-Tap Copy Full Form */}
               <div
-                className="ce-card"
+                className="ce-card ce-card--pin"
                 style={{
                   background: 'var(--b2)',
                   border: '1px solid var(--br)',
@@ -1702,7 +1718,7 @@ export default function App() {
                 </div>
 
                 {/* Clean Limit Progress Bar */}
-                <div style={{ background: 'var(--b1)', borderRadius: '13px', padding: '12px 14px', border: '1px solid var(--br)' }}>
+                <div style={{ background: 'rgba(6, 16, 32, 0.72)', borderRadius: '13px', padding: '12px 14px', border: '1px solid var(--br)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', fontSize: '12px', marginBottom: '7px' }}>
                     <span style={{ color: 'var(--t2)' }}>
                       ใช้ไป <strong style={{ color: 'var(--t1)', fontFamily: "'Space Mono', monospace" }}>฿{fmtInt(summary?.usedThb || 0)}</strong> / ฿{fmtInt(summary?.limitThb || 500000)}
@@ -1727,7 +1743,7 @@ export default function App() {
 
               {/* CARD B: เรทโต๊ะ & เครื่องคิดเลขคำนวณยอด THB ↔ USDT สด */}
               <div
-                className="ce-card"
+                className="ce-card ce-card--rate"
                 style={{
                   background: 'var(--b2)',
                   border: '1px solid var(--br)',

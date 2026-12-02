@@ -45,9 +45,10 @@ export function CeButton({
 }: CeButtonProps) {
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled || loading}
-      className="ce-btn"
+      className={`ce-btn ce-btn--${variant}`}
       style={{
         display:       'inline-flex',
         alignItems:    'center',
@@ -59,7 +60,7 @@ export function CeButton({
         cursor:        disabled || loading ? 'not-allowed' : 'pointer',
         opacity:       disabled ? 0.5 : 1,
         width:         fullWidth ? '100%' : undefined,
-        transition:    'filter 0.15s, transform 0.12s, background 0.15s',
+        transition:    'filter 0.16s ease, transform 0.14s ease, background-position 0.25s ease, box-shadow 0.16s ease',
         whiteSpace:    'nowrap',
         ...V_STYLE[variant],
         ...S_STYLE[size],

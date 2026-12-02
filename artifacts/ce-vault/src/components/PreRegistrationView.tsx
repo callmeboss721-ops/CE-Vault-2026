@@ -938,19 +938,21 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      {/* Security & Safe Portal Header Banner */}
+      {/* Security & Safe Portal Header Banner with 3D VIP ID Crest Artwork */}
       <div
         style={{
-          background: 'linear-gradient(135deg, rgba(10, 22, 40, 0.94) 0%, rgba(8, 28, 46, 0.92) 100%)',
-          border: '1px solid rgba(212, 175, 55, 0.45)',
-          borderRadius: '16px',
-          padding: '16px 20px',
+          backgroundImage: 'linear-gradient(90deg, rgba(6, 15, 29, 0.96) 0%, rgba(8, 20, 38, 0.9) 62%, rgba(8, 20, 38, 0.45) 100%), url("/ui/action-id.webp")',
+          backgroundSize: 'cover',
+          backgroundPosition: 'right center',
+          border: '1px solid rgba(212, 175, 55, 0.48)',
+          borderRadius: '18px',
+          padding: '18px 22px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: '14px',
           flexWrap: 'wrap',
-          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.35)',
+          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.42)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
