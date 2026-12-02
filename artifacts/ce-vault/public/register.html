@@ -800,14 +800,16 @@
             </span>
           </div>
 
-          <div style="border-radius:14px; overflow:hidden; border:1.5px solid rgba(246,224,141,0.55); background:#050b14; margin-bottom:14px;">
+          <div style="border-radius:14px; overflow:hidden; border:1.5px solid rgba(246,224,141,0.55); background:#050b14; margin-bottom:12px;">
             <canvas id="vipCardCanvas" width="960" height="580" style="width:100%; height:auto; display:block;"></canvas>
           </div>
+
+          <pre id="vipCopySummaryBox" title="แตะเพื่อคัดลอกข้อมูลทั้งชุด" style="margin:0 0 12px; padding:12px 14px; border-radius:12px; background:#090d16; border:1px dashed rgba(246,224,141,0.5); color:#f8f5ec; font-size:12.5px; line-height:1.55; font-family:'Space Grotesk','Noto Sans Thai',monospace; white-space:pre-wrap; cursor:pointer;"></pre>
 
           <button type="button" id="btnDownloadCard" class="vip-gold-submit">⬇️ บันทึกรูปบัตรสมาชิก VIP (PNG)</button>
 
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px;">
-            <button type="button" id="btnCopySummary" class="vip-secondary-btn">📋 คัดลอกข้อมูล</button>
+            <button type="button" id="btnCopySummary" class="vip-secondary-btn">📋 คัดลอกข้อมูลทั้งชุด</button>
             <button type="button" id="btnEditAgain" class="vip-secondary-btn">✏️ แก้ไขข้อมูล</button>
           </div>
         </div>
@@ -1261,11 +1263,11 @@
       toast('⬇️ บันทึกรูปบัตรสมาชิก PNG แล้ว');
     });
 
-    el('btnCopySummary').addEventListener('click', async () => {
+    function buildSummaryText() {
       const v = getFormValues();
-      const txt = [
+      return [
         '👑 สมัครสมาชิก CE EMPIRE (' + v.cardId + ')',
-        'ชื่อ: ' + v.name,
+        'ชื่อ-นามสกุล: ' + v.name,
         'เลขบัตร ปปช: ' + (v.nationalId || '-'),
         'เบอร์โทร: ' + (v.phone || '-'),
         'อีเมล: ' + (v.email || '-'),
@@ -1274,11 +1276,63 @@
         'เลขบัญชี: ' + (v.acc || '-'),
         'รหัสห้อง: ' + v.room
       ].join('\n');
+    }
+
+    function refreshSummaryBox() {
+      const box = el('vipCopySummaryBox');
+      if (box) {
+        box.textContent = buildSummaryText() + '\n\n👆 แตะกรอบนี้เพื่อคัดลอกข้อมูลครบทุกช่อง';
+      }
       try {
-        await navigator.clipboard.writeText(txt);
-        toast('📋 คัดลอกข้อมูลสมาชิกครบทั้งชุดแล้ว');
+        const v = getFormValues();
+        localStorage.setItem('ce_vip_last_signup_v1', JSON.stringify({
+          name: v.name,
+          nationalId: v.nationalId,
+          phone: v.phone,
+          email: v.email,
+          pinCode: v.pinCode,
+          bankCode: selectedBank.code,
+          acc: v.acc,
+          room: v.room
+        }));
       } catch {}
-    });
+    }
+
+    const origShowStep = showStep;
+    showStep = function(step) {
+      origShowStep(step);
+      if (step === 3) refreshSummaryBox();
+    };
+
+    try {
+      const savedRaw = localStorage.getItem('ce_vip_last_signup_v1');
+      if (savedRaw) {
+        const saved = JSON.parse(savedRaw);
+        if (saved.name && !el('inpFullName').value) el('inpFullName').value = saved.name;
+        if (saved.nationalId && !el('inpNationalId').value) el('inpNationalId').value = saved.nationalId;
+        if (saved.phone && !el('inpPhone').value) el('inpPhone').value = saved.phone;
+        if (saved.email && !el('inpEmail').value) el('inpEmail').value = saved.email;
+        if (saved.pinCode && !el('inpPin').value) el('inpPin').value = saved.pinCode;
+        if (saved.acc && !el('inpAccount').value) el('inpAccount').value = saved.acc;
+        if (saved.bankCode) {
+          const found = BANKS.find((b) => b.code === saved.bankCode);
+          if (found) {
+            selectedBank = found;
+            renderBankGrid();
+          }
+        }
+      }
+    } catch {}
+
+    async function copyFullSummary() {
+      try {
+        await navigator.clipboard.writeText(buildSummaryText());
+        toast('📋 คัดลอกข้อมูลสมาชิกครบทั้ง 6 ช่องแล้ว');
+      } catch {}
+    }
+
+    el('btnCopySummary').addEventListener('click', copyFullSummary);
+    el('vipCopySummaryBox').addEventListener('click', copyFullSummary);
   </script>
 </body>
 </html>

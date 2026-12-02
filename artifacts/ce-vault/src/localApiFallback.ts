@@ -239,6 +239,21 @@ const DEFAULT_STATE = {
   cycleHistory: [
     { cycle: 'CE43', closedAt: '12 ก.ย. 69 · 23:55', receivedThb: 482000, sentUsdt: 11209.3, profitThb: 9120.5, settledCount: 38 },
   ],
+  preRegistrations: [] as Array<{
+    id: string;
+    cardId: string;
+    room: string;
+    fullName: string;
+    nationalId: string;
+    pinCode: string;
+    startDate: string;
+    bankCode: string;
+    bankName: string;
+    accountNo: string;
+    phone: string;
+    email: string;
+    createdAt: string;
+  }>,
 };
 
 type VaultState = typeof DEFAULT_STATE;
@@ -1858,6 +1873,130 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     await refreshBrowserMarket();
     saveState(state);
     return jsonRes(200, { ok: true, summary: computeSummary(state), transactions: state.transactions });
+  }
+
+  if (pathname === '/api/dashboard/pre-register' || pathname === '/api/onboarding/pre-register') {
+    if (!Array.isArray(state.preRegistrations)) state.preRegistrations = [];
+
+    if (method === 'GET') {
+      return jsonRes(200, { ok: true, items: state.preRegistrations });
+    }
+
+    if (method === 'DELETE') {
+      const targetId = String(searchParams.get('id') || '').trim();
+      if (targetId) {
+        state.preRegistrations = state.preRegistrations.filter((item) => item.id !== targetId);
+        saveState(state);
+      }
+      return jsonRes(200, { ok: true, items: state.preRegistrations });
+    }
+
+    if (method === 'POST') {
+      const fullName = String(body.fullName || '').trim().slice(0, 80);
+      if (!fullName) {
+        return jsonRes(400, { ok: false, error: 'missing_name', message: 'กรุณาระบุชื่อ-นามสกุลก่อนบันทึก' });
+      }
+      const room = String(body.room || state.cycle || 'CE44').trim().toUpperCase().slice(0, 24);
+      const nationalId = String(body.nationalId || '').trim().slice(0, 32);
+      const pinCode = String(body.pinCode || '').trim().slice(0, 24);
+      const startDate = String(body.startDate || '').trim().slice(0, 24);
+      const bankCode = String(body.bankCode || 'KBANK').trim().toUpperCase().slice(0, 12);
+      const meta = findBankMeta(bankCode);
+      const bankName = String(body.bankName || meta?.thai || bankCode).trim().slice(0, 64);
+      const rawAcc = String(body.accountNo || '').trim().slice(0, 32);
+      const phone = String(body.phone || '').trim().slice(0, 24);
+      const email = String(body.email || '').trim().slice(0, 80);
+      const cardId = String(body.cardId || `CE-${room}-${Date.now().toString().slice(-4)}`).trim().slice(0, 32);
+
+      const record = {
+        id: `prereg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        cardId,
+        room,
+        fullName,
+        nationalId,
+        pinCode,
+        startDate,
+        bankCode,
+        bankName,
+        accountNo: rawAcc,
+        phone,
+        email,
+        createdAt: `${nowHHMM()} น.`,
+      };
+
+      state.preRegistrations.unshift(record);
+      if (state.preRegistrations.length > 200) {
+        state.preRegistrations = state.preRegistrations.slice(0, 200);
+      }
+
+      if (body.syncBank !== false && rawAcc) {
+        const bankDisplayName = meta ? `${meta.fullThai} (${meta.code})` : bankName;
+        const idx = state.banks.findIndex(
+          (b) => String(b.code).toUpperCase() === bankCode && String(b.account) === rawAcc
+        );
+        if (idx >= 0) {
+          state.banks[idx] = { code: bankCode, name: bankDisplayName, account: rawAcc, holder: fullName };
+        } else {
+          state.banks.unshift({ code: bankCode, name: bankDisplayName, account: rawAcc, holder: fullName });
+        }
+      }
+      saveState(state);
+
+      let telegram: unknown = null;
+      if (body.sendToTelegram && tgEnabled) {
+        const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const copyForm = [
+          `ชื่อ-นามสกุล: ${fullName}`,
+          `เลขบัตร ปปช: ${nationalId || '-'}`,
+          `เบอร์โทร: ${phone || '-'}`,
+          `อีเมล: ${email || '-'}`,
+          `รหัส PIN: ${pinCode || '-'}`,
+          `ธนาคาร: ${bankCode} (${bankName})`,
+          `เลขบัญชี: ${rawAcc || '-'}`,
+          `รหัสห้อง: ${room}`,
+        ].join('\n');
+        const caption = [
+          `👑 <b>CE EMPIRE · สมัครสมาชิก VIP สำเร็จ</b>`,
+          `<code>${esc(cardId)}</code> · 🟢 <b>VERIFIED VIP MEMBER</b>`,
+          `<pre>${esc(copyForm)}</pre>`,
+          `<i>👆 แตะกรอบด้านบนเพื่อคัดลอกข้อมูลสมัครครบทุกช่องในคลิกเดียว</i>`,
+        ].join('\n');
+
+        const pngData = String(body.cardPngBase64 || '');
+        const base64Match = pngData.match(/^data:image\/png;base64,(.+)$/);
+        const targetChatId = String(body.chatId || settings.chatId || '').trim();
+        if (base64Match && settings.botToken && targetChatId) {
+          try {
+            const bin = atob(base64Match[1]);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const form = new FormData();
+            form.append('chat_id', targetChatId);
+            form.append('caption', caption.slice(0, 1024));
+            form.append('parse_mode', 'HTML');
+            form.append('photo', new Blob([bytes], { type: 'image/png' }), `${cardId}.png`);
+            const r = await origFetch(`https://api.telegram.org/bot${settings.botToken}/sendPhoto`, {
+              method: 'POST',
+              body: form,
+            });
+            const j = await r.json().catch(() => ({}));
+            telegram = { ok: Boolean(r.ok && j.ok), messageId: j?.result?.message_id || null, description: j?.description };
+          } catch (err) {
+            telegram = { ok: false, description: String(err) };
+          }
+        } else {
+          telegram = await browserSendTelegram(caption, 'pre-register-text', undefined, targetChatId || undefined, 'HTML');
+        }
+      }
+
+      return jsonRes(200, {
+        ok: true,
+        record,
+        items: state.preRegistrations,
+        banks: state.banks,
+        telegram,
+      });
+    }
   }
 
   return jsonRes(404, { ok: false, error: 'not_found', path: pathname });

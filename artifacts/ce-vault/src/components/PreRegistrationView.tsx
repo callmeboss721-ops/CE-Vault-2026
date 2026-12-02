@@ -1722,7 +1722,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))',
               gap: '10px',
             }}
           >
@@ -1731,13 +1731,12 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                 key={rec.id}
                 style={{
                   background: '#061020',
-                  border: '1px solid rgba(63, 224, 255, 0.2)',
+                  border: '1px solid rgba(63, 224, 255, 0.22)',
                   borderRadius: '12px',
                   padding: '12px 14px',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '10px',
+                  flexDirection: 'column',
+                  gap: '8px',
                 }}
               >
                 <div
@@ -1745,32 +1744,76 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                   style={{ cursor: 'pointer', flex: 1, minWidth: 0 }}
                   title="คลิกเพื่อโหลดข้อมูลขึ้นบัตร"
                 >
-                  <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#f0d77b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {rec.fullName}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#f0d77b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {rec.fullName}
+                    </div>
+                    <span style={{ fontSize: '10.5px', color: 'rgba(244, 247, 250, 0.5)', flexShrink: 0 }}>
+                      {rec.room} · {rec.createdAt}
+                    </span>
                   </div>
-                  <div style={{ fontSize: '11.5px', color: '#3fe0ff', marginTop: '2px' }}>
-                    {rec.room} · {rec.bankCode} {rec.accountNo || '-'}
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#3fe0ff', marginTop: '4px', fontFamily: "'Space Mono', monospace" }}>
+                    🏦 {rec.bankCode} · {rec.accountNo || '-'}
                   </div>
-                  <div style={{ fontSize: '11px', color: 'rgba(244, 247, 250, 0.5)', marginTop: '2px' }}>
-                    โทร {rec.phone || '-'} · {rec.createdAt}
+                  <div style={{ fontSize: '11.5px', color: 'rgba(244, 247, 250, 0.78)', marginTop: '3px', fontFamily: "'Space Mono', 'Noto Sans Thai', monospace" }}>
+                    🪪 ปปช: {rec.nationalId || '-'} · 🔐 PIN: {rec.pinCode || '-'}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'rgba(244, 247, 250, 0.65)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    📱 {rec.phone || '-'} · ✉️ {rec.email || '-'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteRecord(rec.id)}
-                  style={{
-                    background: 'transparent',
-                    border: '1px solid rgba(240, 110, 134, 0.3)',
-                    color: '#f06e86',
-                    borderRadius: '8px',
-                    padding: '4px 8px',
-                    fontSize: '11px',
-                    cursor: 'pointer',
-                  }}
-                  title="ลบรายการ"
-                >
-                  ลบ
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', borderTop: '1px solid rgba(63, 224, 255, 0.12)', paddingTop: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const copyBlock = [
+                        `ชื่อ-นามสกุล: ${rec.fullName}`,
+                        `เลขบัตร ปปช: ${rec.nationalId || '-'}`,
+                        `เบอร์โทร: ${rec.phone || '-'}`,
+                        `อีเมล: ${rec.email || '-'}`,
+                        `รหัส PIN: ${rec.pinCode || '-'}`,
+                        `ธนาคาร: ${rec.bankCode} (${rec.bankName || rec.bankCode})`,
+                        `เลขบัญชี: ${rec.accountNo || '-'}`,
+                        `รหัสห้อง: ${rec.room}`,
+                      ].join('\n');
+                      try {
+                        await navigator.clipboard.writeText(copyBlock);
+                        notify(`📋 คัดลอกข้อมูลของ ${rec.fullName} ครบทั้ง 6 ช่องแล้ว`);
+                      } catch {
+                        /* ignore */
+                      }
+                    }}
+                    style={{
+                      background: 'rgba(63, 224, 255, 0.12)',
+                      border: '1px solid rgba(63, 224, 255, 0.4)',
+                      color: '#3fe0ff',
+                      borderRadius: '8px',
+                      padding: '4px 10px',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                    title="คัดลอกข้อมูลสมาชิกครบทุกช่อง"
+                  >
+                    📋 คัดลอกครบ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteRecord(rec.id)}
+                    style={{
+                      background: 'transparent',
+                      border: '1px solid rgba(240, 110, 134, 0.3)',
+                      color: '#f06e86',
+                      borderRadius: '8px',
+                      padding: '4px 9px',
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    }}
+                    title="ลบรายการ"
+                  >
+                    ลบ
+                  </button>
+                </div>
               </div>
             ))}
           </div>
