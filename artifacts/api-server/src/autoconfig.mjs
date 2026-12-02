@@ -1,9 +1,16 @@
 // Auto-configuration & Runtime Bot/API Settings:
 // - Secrets are generated once and persisted to data/.secrets.json (gitignored).
 // - Operator settings (Telegram Bot Token, Chat ID, Event Toggles, Rate Spread) persist to data/runtime-settings.json (mode 0600, gitignored).
+import dns from 'node:dns';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+
+dns.setDefaultResultOrder('ipv4first');
+if (typeof net.setDefaultAutoSelectFamily === 'function') {
+  net.setDefaultAutoSelectFamily(false);
+}
 import {
   rateAndSummaryKeyboard,
   keyboardForStatus,
