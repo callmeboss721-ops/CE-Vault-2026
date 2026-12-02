@@ -139,15 +139,19 @@ export function formatTodaySummaryCard(s) {
 export function formatPinCard(s) {
     const code = String(s.code || "BANK").toUpperCase();
     const bankLabel = s.thaiBank ? `${escapeHtml(s.thaiBank)} (${escapeHtml(code)})` : escapeHtml(code);
+    const limitText = `${fmtClean(s.limitThb ?? 0, 0)} THB`;
+    const fullCopyForm = [
+        `ธนาคาร: ${bankLabel}`,
+        `เลขบัญชี: ${escapeHtml(s.account)}`,
+        `ชื่อบัญชี: ${escapeHtml(s.holder)}`,
+        `วงเงินรับ: ${limitText}`,
+    ].join("\n");
     const lines = [
         ...headerBlock("บัญชีรับเงินวันนี้", s.room),
         ...(s.timestamp ? [`🕐 ${escapeHtml(s.timestamp)}`, SUB_DIV] : []),
-        `🏦 ธนาคาร (Bank)  <b>${bankLabel}</b>`,
-        `<blockquote>🔢 <b>เลขบัญชี (แตะคัดลอก)</b>\n<b><code>${escapeHtml(s.account)}</code></b></blockquote>`,
-        `👤 ชื่อบัญชี (Name)  <b>${escapeHtml(s.holder)}</b>`,
-        SUB_DIV,
-        `📊 วงเงินรับ (Limit)  <b>${fmtClean(s.limitThb ?? 0, 0)} THB</b>`,
-        ...(s.rate ? [`💱 เรทห้อง (Sell Rate)  <b>${fmtClean(s.rate)}</b>`] : []),
+        `📋 <b>แตะที่กรอบด้านล่างเพื่อคัดลอกทั้งหมดในคลิกเดียว:</b>`,
+        `<pre>${fullCopyForm}</pre>`,
+        ...(s.rate ? [SUB_DIV, `💱 เรทห้อง (Sell Rate)  <b>${fmtClean(s.rate)}</b>`] : []),
         FOOTER_LINE,
     ];
     return {

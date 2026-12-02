@@ -130,7 +130,8 @@ export function parseSmartPinText(rawInput, fallbackLimit = 500000) {
   // 5. Remaining cleaned text is the account holder name
   const holder = working
     .replace(/\p{Extended_Pictographic}|\uFE0F/gu, ' ')
-    .replace(/[()\[\]•·฿]/g, ' ')
+    .replace(/(?:ชื่อบัญชี|ชื่อผู้รับ|ชื่อ|เลขที่บัญชี|เลขบัญชี|ธนาคาร|วงเงินรับ|วงเงิน)\s*[:：]?/gi, ' ')
+    .replace(/[()\[\]•·฿:：]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
