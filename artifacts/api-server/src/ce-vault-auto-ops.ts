@@ -9,9 +9,7 @@
 import { InlineKeyboardMarkup, DEFAULT_DESK_URL, safeCallback } from "./ce-vault-keyboards";
 import { escapeHtml, fmtClean } from "../../ce-vault/src/ce-vault-messages";
 
-const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
-const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
-const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 
 export const USDT_TRC20_CONTRACT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
 
@@ -69,8 +67,8 @@ export class PinLimitWatcher {
       ]);
     }
     buttons.push([
-      { text: "📌 ดูบัญชี PIN", callback_data: "pin:show" },
-      { text: "📊 สรุปยอด", callback_data: "summary:show" },
+      { text: "📌 บัญชีโอนเงิน", callback_data: "pin:show" },
+      { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
     ]);
 
     const icon = level >= 95 ? "🚨" : "⚠️";
@@ -78,13 +76,8 @@ export class PinLimitWatcher {
       level,
       pct,
       text: [
-        HEADER_BAR,
-        `⬢ <b>CE VAULT · ${icon} วงเงิน PIN ใกล้เต็ม (${pct}%) · ${escapeHtml(roomLabel)}</b>`,
-        HEADER_BAR,
-        `🏦 บัญชีปัจจุบัน  <b>${escapeHtml(pinCode)}</b> · <code>${escapeHtml(pinAccount)}</code>`,
-        `📊 ใช้ไปแล้ว  <b>${fmtClean(usedThb, 0)} / ${fmtClean(limitThb, 0)} THB</b>`,
-        `⏳ คงเหลือรับได้  <b>${fmtClean(remaining, 0)} THB</b>`,
-        SUB_DIV,
+        `◈ <b>CE VAULT · ${icon} วงเงิน PIN ใกล้เต็ม (${pct}%)</b> · <code>${escapeHtml(roomLabel)}</code>`,
+        `<blockquote>🏦 บัญชีปัจจุบัน: <b>${escapeHtml(pinCode)}</b> · <code>${escapeHtml(pinAccount)}</code>\n📊 ใช้ไปแล้ว: <b>${fmtClean(usedThb, 0)}</b> / ${fmtClean(limitThb, 0)} THB\n⏳ วงเงินคงเหลือ: <b>${fmtClean(remaining, 0)} THB</b></blockquote>`,
         nextBackup
           ? `💡 แนะนำสลับเป็นบัญชีสำรอง <b>${escapeHtml(nextBackup.code)}</b> (<code>${escapeHtml(nextBackup.account)}</code>)`
           : `💡 พิมพ์ <code>/pin ชื่อ เลขบัญชี ธนาคาร วงเงิน</code> เพื่อเปลี่ยนบัญชีรับเงิน`,
@@ -217,21 +210,15 @@ export class StalledEscalationTracker {
         txId: bill.txId,
         parse_mode: "HTML",
         text: [
-          HEADER_BAR,
-          `⬢ <b>CE VAULT · 🚨 ESCALATION บิลค้าง ${mins} นาที</b>`,
-          HEADER_BAR,
-          `🏠 ห้อง  <b>${escapeHtml(bill.room)}</b>`,
-          `🆔 รายการ  <code>${escapeHtml(bill.txId)}</code> (${escapeHtml(status)})`,
-          SUB_DIV,
-          `🟢 ยอดรับ  <b>${fmtClean(bill.thb)} THB</b>`,
-          `🎯 ต้องส่ง  <b>${fmtClean(bill.usdt)} USDT</b>`,
+          `◈ <b>CE VAULT · 🚨 ESCALATION บิลค้าง ${mins} นาที</b> · <code>${escapeHtml(bill.room)}</code>`,
+          `<blockquote>🆔 รายการ: <code>${escapeHtml(bill.txId)}</code> <i>(${escapeHtml(status)})</i>\n💵 ยอดรับ: <b>${fmtClean(bill.thb)} THB</b>\n🎯 ต้องส่ง: <code>${fmtClean(bill.usdt)}</code> <b>USDT</b></blockquote>`,
           FOOTER_LINE,
         ].join("\n"),
         reply_markup: {
           inline_keyboard: [
             [
-              { text: "💎 โอนครบแล้ว", callback_data: safeCallback("tx:settle", bill.txId) },
-              { text: "🌐 เปิดบิลทันที", url: deskLink },
+              { text: "✓ โอนครบแล้ว", callback_data: safeCallback("tx:settle", bill.txId) },
+              { text: "↗ เปิดบิล", url: deskLink },
             ],
           ],
         },

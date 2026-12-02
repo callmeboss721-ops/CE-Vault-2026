@@ -16,9 +16,7 @@ import QRCode from "qrcode";
 import { InlineKeyboardMarkup, safeCallback } from "./ce-vault-keyboards";
 import { TelegramCardPayload, escapeHtml, fmtClean, formatPinCard } from "../../ce-vault/src/ce-vault-messages";
 
-const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
-const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
-const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 
 // ============================================================================
 // 1. AUTO-SWITCH BANK ROTATION (เตือนวงเงินใกล้เต็ม + สลับบัญชี PIN ใน 1 ปุ่ม)
@@ -85,23 +83,15 @@ export class BankRotationMonitor {
 
     const severityIcon = usagePercent >= 95 ? "🔴" : "🟠";
     const lines: string[] = [
-      HEADER_BAR,
-      `⬢ <b>CE VAULT · แจ้งเตือนวงเงินบัญชี · ${escapeHtml(room)}</b>`,
-      HEADER_BAR,
-      `${severityIcon} บัญชี PIN ปัจจุบันใช้วงเงินไปแล้ว <b>${usagePercent}%</b>`,
-      SUB_DIV,
-      `🏦 บัญชีปัจจุบัน  <b>${escapeHtml(currentPin.code.toUpperCase())}</b> · <code>${escapeHtml(currentPin.account)}</code>`,
-      `📊 ใช้ไปแล้ว  <b>${fmtClean(used, 0)} / ${fmtClean(limit, 0)} THB</b>`,
-      `⏳ คงเหลือรับได้  <b>${fmtClean(remainingThb, 0)} THB</b>`,
+      `◈ <b>CE VAULT · แจ้งเตือนวงเงินบัญชี (${usagePercent}%)</b> · <code>${escapeHtml(room)}</code>`,
+      `<blockquote>${severityIcon} <b>บัญชี PIN ปัจจุบันใช้ไปแล้ว ${usagePercent}%</b>\n🏦 ปัจจุบัน: <b>${escapeHtml(currentPin.code.toUpperCase())}</b> · <code>${escapeHtml(currentPin.account)}</code>\n📊 ใช้ไปแล้ว: <b>${fmtClean(used, 0)}</b> / ${fmtClean(limit, 0)} THB\n⏳ คงเหลือรับได้: <b>${fmtClean(remainingThb, 0)} THB</b></blockquote>`,
     ];
 
     const buttons: InlineKeyboardMarkup["inline_keyboard"] = [];
     if (nextBackup) {
       const nextRem = Math.max(0, nextBackup.dailyLimitThb - nextBackup.usedThb);
       lines.push(
-        SUB_DIV,
-        `🔄 บัญชีสำรองแนะนำ  <b>${escapeHtml(nextBackup.code.toUpperCase())}</b> · <code>${escapeHtml(nextBackup.account)}</code>`,
-        `💳 วงเงินว่าง  <b>${fmtClean(nextRem, 0)} THB</b>`
+        `<blockquote>🔄 สำรองแนะนำ: <b>${escapeHtml(nextBackup.code.toUpperCase())}</b> · <code>${escapeHtml(nextBackup.account)}</code> <i>(ว่าง ${fmtClean(nextRem, 0)} THB)</i></blockquote>`
       );
       buttons.push([
         {
@@ -110,7 +100,7 @@ export class BankRotationMonitor {
         },
       ]);
     } else {
-      lines.push(SUB_DIV, `⚠️ <i>ไม่มีบัญชีสำรองว่าง กรุณาเพิ่มบัญชีใหม่ใน Desk</i>`);
+      lines.push(`⚠️ <i>ไม่มีบัญชีสำรองว่าง กรุณาเพิ่มบัญชีใหม่ใน Desk</i>`);
     }
 
     lines.push(FOOTER_LINE);

@@ -9,9 +9,7 @@
 import crypto from "node:crypto";
 import { DEFAULT_DESK_URL, readyOrWaitKeyboard, safeCallback } from "./ce-vault-keyboards.mjs";
 import { escapeHtml, fmtClean, formatTxCard } from "./ce-vault-messages.mjs";
-const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
-const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
-const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 // ============================================================================
 // 1. SLA Timer & Stalled Bill Alert
 // ============================================================================
@@ -56,20 +54,15 @@ export class StalledBillMonitor {
                 chatId: bill.chatId,
                 parse_mode: "HTML",
                 text: [
-                    HEADER_BAR,
-                    `⬢ <b>CE VAULT · แจ้งเตือนบิลค้าง · ${escapeHtml(bill.room)}</b>`,
-                    HEADER_BAR,
-                    `⏱️ รายการ <code>${escapeHtml(bill.txId)}</code> ค้างสถานะ <b>${escapeHtml(status)}</b> มาแล้ว <b>${mins} นาที</b>`,
-                    SUB_DIV,
-                    `🟢 ยอดรับ (Total In)  <b>${fmtClean(bill.thb)} THB</b>`,
-                    `🎯 ต้องส่ง (Should Send)  <b>${fmtClean(bill.usdt)} USDT</b>`,
+                    `◈ <b>CE VAULT · แจ้งเตือนบิลค้าง</b> · <code>${escapeHtml(bill.room)}</code>`,
+                    `<blockquote>⏱️ บิล <code>${escapeHtml(bill.txId)}</code> ค้างสถานะ <b>${escapeHtml(status)}</b> มาแล้ว <b>${mins} นาที</b>\n💵 ยอดรับ: <b>${fmtClean(bill.thb)} THB</b>\n🎯 ต้องส่ง: <code>${fmtClean(bill.usdt)}</code> <b>USDT</b></blockquote>`,
                     FOOTER_LINE,
                 ].join("\n"),
                 reply_markup: {
                     inline_keyboard: [
                         [
-                            { text: "💎 โอนครบแล้ว", callback_data: safeCallback("tx:settle", bill.txId) },
-                            { text: "🌐 เปิดบิลทันที", url: deskLink },
+                            { text: "✓ โอนครบแล้ว", callback_data: safeCallback("tx:settle", bill.txId) },
+                            { text: "↗ เปิดบิล", url: deskLink },
                         ],
                     ],
                 },
@@ -114,16 +107,8 @@ export class CrossRoomSlipGuard {
                     media: "alert.mp4",
                     parse_mode: "HTML",
                     text: [
-                        HEADER_BAR,
-                        `⬢ <b>CE VAULT · ${scopeLabel} · ${escapeHtml(currentRoom)}</b>`,
-                        HEADER_BAR,
-                        `🟣 <b>ระบบบล็อกสลิปซ้ำอัตโนมัติ</b>`,
-                        SUB_DIV,
-                        `🏠 ห้องเดิม (Original Room)  <b>${escapeHtml(existing.room)}</b>`,
-                        `🕒 เวลาเดิม (Original Time)  <b>${escapeHtml(existing.seenAtText)}</b>`,
-                        `🆔 รายการเดิม (Original ID)  <code>${escapeHtml(existing.txId)}</code>`,
-                        SUB_DIV,
-                        `💵 ยอดเงิน (Amount)  <b>${fmtClean(existing.thb)} THB</b> (${fmtClean(existing.usdt)} USDT)`,
+                        `◈ <b>CE VAULT · ${scopeLabel}</b> · <code>${escapeHtml(currentRoom)}</code>`,
+                        `<blockquote>🟣 <b>บล็อกสลิปซ้ำอัตโนมัติ</b>\n🏷️ ห้องเดิม: <b>${escapeHtml(existing.room)}</b> · 🕐 ${escapeHtml(existing.seenAtText)}\n🆔 บิลเดิม: <code>${escapeHtml(existing.txId)}</code>\n💵 ยอดเงิน: <b>${fmtClean(existing.thb)} THB</b> (${fmtClean(existing.usdt)} USDT)</blockquote>`,
                         FOOTER_LINE,
                     ].join("\n"),
                 },

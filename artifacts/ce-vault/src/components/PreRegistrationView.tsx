@@ -824,18 +824,16 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
 
   const botMessageText = useMemo(() => {
     return [
-      `🪪 CE VAULT · ข้อมูลสมัครลงทะเบียน (${cardSerial})`,
-      `━━━━━━━━━━━━━━━━━━`,
+      `◈ CE VAULT · สมัครสมาชิก VIP (${cardSerial})`,
       `👤 ชื่อ-นามสกุล: ${fullName.trim() || '-'}`,
       `🪪 เลขบัตร ปปช: ${nationalId.trim() || '-'}`,
       `📱 เบอร์โทร: ${phone.trim() || '-'}`,
       `✉️ อีเมล: ${email.trim() || '-'}`,
       `🔐 รหัส PIN: ${pinCode.trim() || '-'}`,
       `🏦 ธนาคาร: ${selectedBank.code} (${selectedBank.thaiName})`,
-      `🔢 เลขบัญชี: ${accountNo.trim() || '-'}`,
-      `🏠 รหัสห้อง: ${(roomCode || 'CE44').toUpperCase()}`,
-      `━━━━━━━━━━━━━━━━━━`,
-      `✅ VERIFIED · CE EMPIRE`,
+      `💳 เลขบัญชี: ${accountNo.trim() || '-'}`,
+      `🏷️ รหัสห้อง: ${(roomCode || 'CE44').toUpperCase()}`,
+      `✅ VERIFIED VIP · CE VAULT`,
     ].join('\n');
   }, [cardSerial, fullName, nationalId, phone, email, pinCode, selectedBank, accountNo, roomCode]);
 

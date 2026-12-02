@@ -59,19 +59,17 @@ export interface BatchCardResult {
   reply_markup: InlineKeyboardMarkup;
 }
 
-const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
-const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
-const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 
 const STATUS_BADGE: Record<BatchSlipStatus, string> = {
   READY: "🟢 Ready",
   PENDING: "⏳ Wait",
-  SETTLED: "🟢 Settled",
+  SETTLED: "✅ Settled",
   REVIEW: "🟡 Review",
   MISMATCH: "🚨 Mismatch",
   DATE_HOLD: "🔴 Date Hold",
   DUPLICATE: "🟣 Duplicate",
-  FAILED: "❌ Failed",
+  FAILED: "✕ Failed",
 };
 
 const PRIORITY_ORDER: Record<BatchSlipStatus, number> = {
@@ -103,29 +101,27 @@ function formatSlipRow(item: BatchSlipItem): string {
   const badge = STATUS_BADGE[item.status] || "⚪";
   const prefix = item.time ? `${escapeHtml(item.time)} · ` : "";
   if (item.status === "FAILED") {
-    return `${prefix}<code>${escapeHtml(item.id)}</code> · ${badge}${item.note ? ` (${escapeHtml(item.note)})` : ""}`;
+    return `• ${prefix}<code>${escapeHtml(item.id)}</code> · ${badge}${item.note ? ` (${escapeHtml(item.note)})` : ""}`;
   }
-  return `${prefix}<b>${fmtClean(item.thb, 0)} THB</b> → <b>${fmtClean(item.usdt)} USDT</b> · ${badge}`;
+  return `• ${prefix}<b>${fmtClean(item.thb, 0)} THB</b> → <b>${fmtClean(item.usdt)} USDT</b> · ${badge}`;
 }
 
 export function formatBatchCard(input: BatchCardInput): BatchCardResult {
   const { batchId, room, timestamp, rate, items, phase = "RESULT", maxRows = 6, deskUrl = DEFAULT_DESK_URL } = input;
   const media = pickBatchMedia(items, phase);
-  const roomPart = room ? ` · ${escapeHtml(room)}` : "";
+  const roomPart = room ? ` · <code>${escapeHtml(room)}</code>` : "";
 
   if (phase === "SCANNING") {
     return {
       media: "ocr.mp4",
       parse_mode: "HTML",
       text: [
-        HEADER_BAR,
-        `⬢ <b>CE VAULT · ชุดสลิป (${items.length} ใบ)${roomPart}</b>`,
-        HEADER_BAR,
-        `🔍 กำลังอ่านและตรวจสอบสลิปรวมในการ์ดเดียว...`,
+        `◈ <b>CE VAULT · ชุดสลิป ${items.length} ใบ</b>${roomPart}`,
+        `<blockquote>🔍 กำลังอ่านและตรวจสอบสลิปรวมในการ์ดเดียว...</blockquote>`,
         FOOTER_LINE,
       ].join("\n"),
       reply_markup: {
-        inline_keyboard: [[deskButton("🌐 เปิด CE Vault Desk", deskUrl)]],
+        inline_keyboard: [[deskButton("↗ เปิด CE Vault Desk", deskUrl)]],
       },
     };
   }
@@ -150,32 +146,23 @@ export function formatBatchCard(input: BatchCardInput): BatchCardResult {
 
   const itemLines = visible.map(formatSlipRow);
   if (hiddenCount > 0) {
-    itemLines.push(`<i>...และรายการปกติอีก ${hiddenCount} ใบ (ดูทั้งหมดใน Desk)</i>`);
+    itemLines.push(`<i>...อีก ${hiddenCount} ใบ (ดูทั้งหมดใน Desk)</i>`);
   }
 
   const isAllSettled = phase === "SETTLED" || settledItems.length === items.length;
   const lines: string[] = [
-    HEADER_BAR,
-    `⬢ <b>CE VAULT · ชุดสลิป ${items.length} ใบ${roomPart}</b>`,
-    HEADER_BAR,
-    ...(timestamp ? [`🕐 ${escapeHtml(timestamp)}`, SUB_DIV] : []),
-    `🟢 เข้าบัญชี (Incoming) · <b>${items.length} รายการ</b>`,
-    ...itemLines,
-    SUB_DIV,
-    `📊 ยอดรับรวม (Total In)  <b>${fmtClean(totalIn)} THB</b>`,
-    `💱 เรทห้อง (Sell Rate)  <b>${fmtClean(rate)}</b>`,
-    SUB_DIV,
-    `🎯 ต้องส่ง (Should Send)  <b>${fmtClean(shouldSend)} USDT</b>`,
-    `✅ ส่งไปแล้ว (Sent)  <b>${fmtClean(sent)} USDT</b>`,
-    `⏳ คงเหลือ (Remaining)  <b>${fmtClean(remainingUsdt)} USDT</b>  <i>(${fmtClean(remainingThb, 0)} THB)</i>`,
+    `◈ <b>CE VAULT · ชุดสลิป ${items.length} ใบ</b>${roomPart}`,
+    ...(timestamp ? [`🕐 ${escapeHtml(timestamp)}`] : []),
+    `<blockquote>💰 ยอดรับรวม: <b>${fmtClean(totalIn)} THB</b>  <i>(เรท ${fmtClean(rate)})</i>\n🎯 ต้องส่งรวม: <code>${fmtClean(shouldSend)}</code> <b>USDT</b>\n✅ ส่งแล้ว: <b>${fmtClean(sent)} USDT</b> · ⏳ คงเหลือ: <code>${fmtClean(remainingUsdt)}</code> <b>USDT</b> <i>(≈ ${fmtClean(remainingThb, 0)} THB)</i></blockquote>`,
+    `<blockquote expandable>📥 <b>รายการสลิป (${items.length})</b>\n${itemLines.join("\n")}</blockquote>`,
     FOOTER_LINE,
   ];
 
   const rows: InlineKeyboardMarkup["inline_keyboard"] = [];
   if (isAllSettled) {
     rows.push([
-      { text: "📊 ยอดวันนี้", callback_data: "summary:show" },
-      deskButton("🌐 ดูชุดใน Desk", deskUrl, batchId),
+      { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
+      deskButton("↗ ดูชุดใน Desk", deskUrl, batchId),
     ]);
   } else {
     const row1: { text: string; callback_data: string }[] = [];

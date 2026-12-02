@@ -8,9 +8,7 @@
 import { InlineKeyboardMarkup, safeCallback } from "./ce-vault-keyboards";
 import { escapeHtml, fmtClean } from "../../ce-vault/src/ce-vault-messages";
 
-const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
-const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
-const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 
 export type WalletChain = "TRC20" | "SOLANA" | "BEP20";
 
@@ -314,28 +312,27 @@ export function buildAutoWalletTransferCard(params: {
   reply_markup: InlineKeyboardMarkup;
 } {
   const { transfer, settledTxIds, room } = params;
+  const detailLines = [
+    `💎 ยอดโอนออก: <code>${fmtClean(transfer.amountUsdt, 2)}</code> <b>${escapeHtml(transfer.symbol)}</b> <i>(${escapeHtml(transfer.chain)})</i>`,
+    `📤 จากกระเป๋า: <code>${escapeHtml(shortAddr(transfer.fromAddress))}</code>`,
+    ...(transfer.toAddress ? [`📥 ผู้รับปลายทาง: <code>${escapeHtml(shortAddr(transfer.toAddress))}</code>`] : []),
+    `🔗 TxHash: <code>${escapeHtml(shortAddr(transfer.txHash))}</code>`,
+  ];
   const lines = [
-    HEADER_BAR,
-    `⬢ <b>CE VAULT · ⚡ ยืนยันโอนเหรียญอัตโนมัติ · ${escapeHtml(room)}</b>`,
-    HEADER_BAR,
-    `💎 ยอดโอนออก  <b>${fmtClean(transfer.amountUsdt, 2)} ${escapeHtml(transfer.symbol)}</b>`,
-    `🌐 เครือข่าย (Chain)  <b>${escapeHtml(transfer.chain)}</b>`,
-    `📤 จากกระเป๋า  <code>${escapeHtml(shortAddr(transfer.fromAddress))}</code>`,
-    ...(transfer.toAddress ? [`📥 ไปยังบอส/ผู้รับ  <code>${escapeHtml(shortAddr(transfer.toAddress))}</code>`] : []),
-    `🔗 TxHash  <code>${escapeHtml(shortAddr(transfer.txHash))}</code>`,
-    SUB_DIV,
+    `◈ <b>CE VAULT · ⚡ ยืนยันโอนเหรียญอัตโนมัติ</b> · <code>${escapeHtml(room)}</code>`,
+    `<blockquote>${detailLines.join("\n")}</blockquote>`,
     settledTxIds.length > 0
-      ? `✅ <b>ตัดปิดบิลสำเร็จอัตโนมัติ:</b> ${settledTxIds.map((id) => `<code>${escapeHtml(id)}</code>`).join(", ")}`
+      ? `✅ <b>ตัดปิดบิลอัตโนมัติ:</b> ${settledTxIds.map((id) => `<code>${escapeHtml(id)}</code>`).join(", ")}`
       : `✅ <b>บันทึกยอดโอนบนเชนเรียบร้อยแล้ว</b>`,
     FOOTER_LINE,
   ];
 
   const buttons: InlineKeyboardMarkup["inline_keyboard"] = [
-    [{ text: `🔍 ตรวจสอบบน ${transfer.chain} Explorer`, url: transfer.explorerUrl }],
+    [{ text: `↗ ตรวจบน ${transfer.chain} Explorer`, url: transfer.explorerUrl }],
   ];
   if (settledTxIds.length > 0) {
     buttons.unshift([
-      { text: "🧾 ออกใบเสร็จลูกค้า", callback_data: safeCallback("tx:receipt", settledTxIds[0]) },
+      { text: "🧾 ออกใบเสร็จ", callback_data: safeCallback("tx:receipt", settledTxIds[0]) },
       { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
     ]);
   } else {

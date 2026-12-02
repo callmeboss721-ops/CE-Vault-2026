@@ -39,16 +39,16 @@ export function rateAndSummaryKeyboard(deskUrl = DEFAULT_DESK_URL): InlineKeyboa
   return {
     inline_keyboard: [
       [
-        { text: "🔄 รีเฟรชเรทสด", callback_data: "rate:refresh" },
-        { text: "📌 ดูบัญชีโอนเงิน", callback_data: "pin:show" },
+        { text: "🔄 เช็กเรทสด", callback_data: "rate:refresh" },
+        { text: "📌 บัญชีโอนเงิน", callback_data: "pin:show" },
       ],
       [
-        { text: "📊 สรุปยอดห้องนี้", callback_data: "summary:show" },
-        { text: "🤖 เรทออโต้ Binance", callback_data: "rate:auto" },
+        { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
+        { text: "🤖 เรทออโต้", callback_data: "rate:auto" },
       ],
       [
-        { text: "👑 สมัครสมาชิก VIP", url: `${cleanBase}/register.html` },
-        { text: "🌐 เปิดโต๊ะ CE Desk", url: `${cleanBase}/` },
+        { text: "👑 สมัคร VIP", url: `${cleanBase}/register.html` },
+        { text: "↗ เปิด Desk", url: `${cleanBase}/` },
       ],
     ],
   };
@@ -63,12 +63,12 @@ export function keyboardForStatus(status: string, txId: string): InlineKeyboardM
     return {
       inline_keyboard: [
         [
-          { text: "🔄 ตรวจซ้ำกับ PIN", callback_data: `mismatch:recheck:${txId}` },
+          { text: "🔄 ตรวจซ้ำ PIN", callback_data: `mismatch:recheck:${txId}` },
           { text: "⚡ อนุมัติพิเศษ", callback_data: `tx:override:${txId}` },
         ],
         [
-          { text: "❌ ปฏิเสธรายการ", callback_data: `tx:reject:${txId}` },
-          { text: "🌐 เปิดบิลใน Desk", url: txUrl },
+          { text: "✕ ปฏิเสธรายการ", callback_data: `tx:reject:${txId}` },
+          { text: "↗ เปิดบิล", url: txUrl },
         ],
       ],
     };
@@ -78,12 +78,12 @@ export function keyboardForStatus(status: string, txId: string): InlineKeyboardM
     return {
       inline_keyboard: [
         [
-          { text: "✅ ยืนยันยอดพร้อมโอน", callback_data: `tx:confirm:${txId}` },
-          { text: "❌ ปฏิเสธสลิป", callback_data: `tx:reject:${txId}` },
+          { text: "✓ ยืนยันพร้อมโอน", callback_data: `tx:confirm:${txId}` },
+          { text: "✕ ปฏิเสธสลิป", callback_data: `tx:reject:${txId}` },
         ],
         [
-          { text: "📊 สรุปยอดห้องนี้", callback_data: "summary:show" },
-          { text: "🌐 เปิดบิลใน Desk", url: txUrl },
+          { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
+          { text: "↗ เปิดบิล", url: txUrl },
         ],
       ],
     };
@@ -93,12 +93,12 @@ export function keyboardForStatus(status: string, txId: string): InlineKeyboardM
     return {
       inline_keyboard: [
         [
-          { text: "👑 โอนเหรียญครบแล้ว", callback_data: `tx:settle:${txId}` },
-          { text: "🟠 แจ้งโอนบางส่วน", callback_data: `tx:short:${txId}` },
+          { text: "✓ โอนครบแล้ว", callback_data: `tx:settle:${txId}` },
+          { text: "◐ โอนบางส่วน", callback_data: `tx:short:${txId}` },
         ],
         [
-          { text: "📌 ดูบัญชี PIN", callback_data: "pin:show" },
-          { text: "🌐 เปิดบิลใน Desk", url: txUrl },
+          { text: "📌 บัญชีโอนเงิน", callback_data: "pin:show" },
+          { text: "↗ เปิดบิล", url: txUrl },
         ],
       ],
     };
@@ -108,8 +108,8 @@ export function keyboardForStatus(status: string, txId: string): InlineKeyboardM
     return {
       inline_keyboard: [
         [
-          { text: "💎 โอนยอดที่เหลือครบแล้ว", callback_data: `tx:recover:${txId}` },
-          { text: "🌐 เปิดบิลใน Desk", url: txUrl },
+          { text: "✓ โอนส่วนที่เหลือครบ", callback_data: `tx:recover:${txId}` },
+          { text: "↗ เปิดบิล", url: txUrl },
         ],
       ],
     };
@@ -118,12 +118,12 @@ export function keyboardForStatus(status: string, txId: string): InlineKeyboardM
   return {
     inline_keyboard: [
       [
-        { text: "🧾 ออกใบเสร็จลูกค้า", callback_data: `tx:receipt:${txId}` },
-        { text: "📊 สรุปยอดรอบนี้", callback_data: "summary:show" },
+        { text: "🧾 ออกใบเสร็จ", callback_data: `tx:receipt:${txId}` },
+        { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
       ],
       [
         { text: "📌 บัญชีโอนเงิน", callback_data: "pin:show" },
-        { text: "🌐 ดูบิลใน Desk", url: txUrl },
+        { text: "↗ ดูบิลใน Desk", url: txUrl },
       ],
     ],
   };

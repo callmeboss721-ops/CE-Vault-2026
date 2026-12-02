@@ -552,11 +552,13 @@ function getRoomDailyTotals(chatId) {
 
 function withDailyTotalsCard(payload, chatId) {
   if (!payload || typeof payload.text !== 'string') return payload;
-  if (payload.text.includes('สรุปยอดห้องวันนี้')) return payload;
+  if (payload.text.includes('สรุปยอดสะสมห้องวันนี้') || payload.text.includes('สรุปยอดห้องวันนี้')) {
+    return payload;
+  }
   const totals = getRoomDailyTotals(chatId);
   const block = buildDailyTotalsLines(totals);
   if (block.length === 0) return payload;
-  const footer = '⬢ <i>CE VAULT · secure ledger</i>';
+  const footer = '◈ <i>CE VAULT · Automated OTC Desk</i>';
   if (payload.text.includes(footer)) {
     return { ...payload, text: payload.text.replace(footer, [...block, footer].join('\n')) };
   }
@@ -1844,17 +1846,15 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/bots/broadcast-fleet') {
       const body = await parseJsonBody(req);
       const fleetSum = summarizeFleet(botFleet);
+      const fleetRows = botFleet.map((b) => {
+        const icon = b.status === 'active' ? '🟢' : b.status === 'paused' ? '🟡' : b.status === 'error' ? '🔴' : '🔧';
+        return `${icon} <b>${escapeHtml(b.name)}</b> <i>(${escapeHtml(b.handle)} · ${escapeHtml(b.status.toUpperCase())})</i>`;
+      });
       const lines = [
-        '◈ CE EMPIRE · BOT FLEET STATUS (สถานะบอททั้งระบบ)',
-        '━━━━━━━━━━━━━━',
-        `🟢 ออนไลน์ (Active): ${fleetSum.active} / ${fleetSum.total} บอท`,
-        `📈 เรทตลาด (Binance TH): ${market.rate ? market.rate.toFixed(2) : state.marketRate.toFixed(2)} THB (เรทโต๊ะ ${state.rate.toFixed(2)})`,
-        `📌 บัญชีหลัก (PIN): ${state.pinnedBank.code} · ${state.pinnedBank.account}`,
-        '─────────────',
-        ...botFleet.map((b) => {
-          const icon = b.status === 'active' ? '🟢' : b.status === 'paused' ? '🟡' : b.status === 'error' ? '🔴' : '🔧';
-          return `${icon} ${b.name} (${b.handle}) · ${b.status.toUpperCase()}`;
-        }),
+        `◈ <b>CE VAULT · สถานะบอททั้งระบบ</b> · <code>${fleetSum.active}/${fleetSum.total} ONLINE</code>`,
+        `<blockquote>🟢 ออนไลน์: <b>${fleetSum.active} / ${fleetSum.total} บอท</b>\n📈 เรทตลาด: <b>${market.rate ? market.rate.toFixed(2) : state.marketRate.toFixed(2)} THB</b> <i>(เรทโต๊ะ ${state.rate.toFixed(2)})</i>\n📌 บัญชี PIN: <b>${escapeHtml(state.pinnedBank.code)}</b> · <code>${escapeHtml(state.pinnedBank.account)}</code></blockquote>`,
+        `<blockquote expandable>${fleetRows.join('\n')}</blockquote>`,
+        `◈ <i>CE VAULT · Automated OTC Desk</i>`,
       ];
       const result = await sendTelegramDetailed(CFG, lines.join('\n'), {
         event: 'fleet-broadcast',
@@ -3029,11 +3029,9 @@ const server = http.createServer(async (req, res) => {
               logoPath: fs.existsSync(logoCandidate) ? logoCandidate : undefined,
             });
             const customerCaption = [
-              `🧾 <b>CE EMPIRE · OFFICIAL RECEIPT</b>`,
-              `🆔 เลขที่ใบเสร็จ: <code>${escapeHtml(tx.id)}</code>`,
-              `💎 ยอดโอนสำเร็จ: <b>${fmtNum(tx.usdtSent || tx.usdtExpected)} USDT</b>`,
-              `💵 ยอดเงินบาท: <b>${fmtNum(tx.thb, 0)} THB</b> (เรท ${fmtNum(tx.rate)})`,
-              `<i>แตะ Forward เพื่อส่งใบเสร็จให้ลูกค้าได้ทันที</i>`,
+              `◈ <b>CE VAULT · ใบเสร็จโอนเหรียญสำเร็จ</b>`,
+              `<blockquote>🆔 เลขที่ใบเสร็จ: <code>${escapeHtml(tx.id)}</code>\n💎 ยอดโอนสำเร็จ: <code>${fmtNum(tx.usdtSent || tx.usdtExpected)}</code> <b>USDT</b>\n💵 ยอดเงินบาท: <b>${fmtNum(tx.thb, 0)} THB</b> <i>(เรท ${fmtNum(tx.rate)})</i></blockquote>`,
+              `<i>↗ แตะ Forward เพื่อส่งใบเสร็จนี้ให้ลูกค้าได้ทันที</i>`,
             ].join('\n');
             const sent = await sendTelegramPhoto(CFG, {
               photoBuffer: receiptPng,
@@ -3318,7 +3316,12 @@ const server = http.createServer(async (req, res) => {
               rate: room.rate,
               notice: CFG.customBotNotice || undefined,
             }).text;
-          } else if (origCaption.includes('สรุปรอบงาน') || origCaption.includes('CE VAULT · รอบ') || origCaption.includes('ยอดวันนี้')) {
+          } else if (
+            origCaption.includes('สรุปรอบงาน') ||
+            origCaption.includes('CE VAULT · รอบ') ||
+            origCaption.includes('ยอดวันนี้') ||
+            origCaption.includes('สรุปยอดรอบ')
+          ) {
             const summaryPayload = buildRoomSummaryPayload(state, cbChatId, 'summary');
             updatedCaption = summaryPayload.text;
             liveData = summaryPayload.liveBanner || null;
@@ -3326,24 +3329,20 @@ const server = http.createServer(async (req, res) => {
             const rVal = Number(room.rate || 34);
             const u10k = rVal > 0 ? fmtNum(10000 / rVal) : '0.00';
             const u100k = rVal > 0 ? fmtNum(100000 / rVal) : '0.00';
+            const roomTag = liveRoomTag(liveRoomLabelFor(cbChatId));
             liveData = {
               kind: 'LIVE_RATE',
-              room: liveRoomTag(liveRoomLabelFor(cbChatId)),
+              room: roomTag,
               rate: rVal,
               marketRate: Number(mkt) || undefined,
             };
             updatedCaption = [
-              `👑 ━━━━━━━━━━━━━━━━`,
               data === 'rate:auto'
-                ? `⚜️ <b>CE EMPIRE · เรทออโต้ประจำห้อง</b>`
-                : `⚜️ <b>CE EMPIRE · เรทแลกเปลี่ยนสด</b>`,
-              `👑 ━━━━━━━━━━━━━━━━`,
-              `<blockquote>💱 เรทห้องนี้: <code>${fmtNum(room.rate)}</code> <b>THB/USDT</b> <i>(${room.rateMode === 'auto' ? 'AUTO' : 'VIP FIXED'})</i>`,
-              `📈 อ้างอิง Binance TH: <b>${fmtNum(mkt)}</b> THB/USDT`,
-              `💵 10,000 THB ≈ <b>${u10k} USDT</b>`,
-              `💎 100,000 THB ≈ <b>${u100k} USDT</b></blockquote>`,
-              ...(CFG.customBotNotice ? [`📢 <b>${escapeHtml(CFG.customBotNotice)}</b>`] : []),
-              `🕒 อัปเดตเมื่อ ${nowHHMM()} น. · <i>พิมพ์ /calc &lt;ยอด&gt; เพื่อคำนวณด่วน</i>`,
+                ? `◈ <b>CE VAULT · เรทออโต้ประจำห้อง</b> · <code>${escapeHtml(roomTag)}</code>`
+                : `◈ <b>CE VAULT · เรทแลกเปลี่ยนสด</b> · <code>${escapeHtml(roomTag)}</code>`,
+              `<blockquote>💱 เรทห้องนี้: <code>${fmtNum(room.rate)}</code> <b>THB/USDT</b> <i>(${room.rateMode === 'auto' ? 'AUTO' : 'VIP FIXED'})</i>\n📈 อ้างอิง Binance TH: <b>${fmtNum(mkt)} THB/USDT</b>\n💵 10,000 THB ≈ <code>${u10k}</code> <b>USDT</b>\n💎 100,000 THB ≈ <code>${u100k}</code> <b>USDT</b></blockquote>`,
+              ...(CFG.customBotNotice ? [`<blockquote>📢 <b>${escapeHtml(CFG.customBotNotice)}</b></blockquote>`] : []),
+              `🕐 อัปเดต ${nowHHMM()} น. · <i>พิมพ์ <code>/calc 50000</code> ออกใบเสนอราคาด่วน</i>`,
             ].join('\n');
           }
 
@@ -3367,7 +3366,10 @@ const server = http.createServer(async (req, res) => {
           await refreshMarket();
           await answerCallbackQuery(CFG, cb.id, `📊 สรุปยอดล่าสุดรอบ ${state.cycle}`);
           const isAlreadySummaryCard =
-            origCaption.includes('สรุปรอบงาน') || origCaption.includes('CE VAULT · รอบ') || origCaption.includes('ยอดวันนี้');
+            origCaption.includes('สรุปรอบงาน') ||
+            origCaption.includes('CE VAULT · รอบ') ||
+            origCaption.includes('ยอดวันนี้') ||
+            origCaption.includes('สรุปยอดรอบ');
           if (isAlreadySummaryCard) {
             const summaryPayload = buildRoomSummaryPayload(state, cbChatId, 'summary');
             const kb = rateAndSummaryKeyboard();
@@ -3397,10 +3399,8 @@ const server = http.createServer(async (req, res) => {
                 media: 'alert.mp4',
                 parse_mode: 'HTML',
                 text: [
-                  `👑 ━━━━━━━━━━━━━━━━`,
-                  `⚠️ <b>ยังไม่ได้ตั้งบัญชีรับเงินประจำห้อง</b>`,
-                  `👑 ━━━━━━━━━━━━━━━━`,
-                  `<blockquote>แอดมินพิมพ์ตั้งบัญชีได้ทันที:\n<code>/pin ชื่อ-สกุล เลขบัญชี ธนาคาร วงเงิน</code></blockquote>`,
+                  `◈ <b>CE VAULT · ยังไม่ได้ตั้งบัญชีรับเงิน</b>`,
+                  `<blockquote>แอดมินตั้งบัญชีปักหมุดได้ทันที:\n<code>/pin ชื่อ-สกุล เลขบัญชี ธนาคาร วงเงิน</code></blockquote>`,
                 ].join('\n'),
               },
               {
@@ -3479,22 +3479,17 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(msg?.new_chat_members) && msg.new_chat_members.length > 0) {
         const names = msg.new_chat_members
           .filter((m) => !m.is_bot || m.username === CFG.botInfo?.username)
-          .map((m) => [m.first_name, m.last_name].filter(Boolean).join(' ') || m.username || 'สมาชิกทรงเกียรติ')
+          .map((m) => [m.first_name, m.last_name].filter(Boolean).join(' ') || m.username || 'สมาชิก VIP')
           .slice(0, 4);
         if (names.length > 0) {
           const roomLabel = liveRoomLabelFor(chatId);
           const roomTag = liveRoomTag(roomLabel);
           const welcomeText = [
-            `👑 ━━━━━━━━━━━━━━━━`,
-            `⚜️ <b>CE EMPIRE · VIP PRIVATE DESK (${escapeHtml(roomTag)})</b>`,
-            `👑 ━━━━━━━━━━━━━━━━`,
-            `ยินดีต้อนรับคุณ <b>${escapeHtml(names.join(', '))}</b> สู่ห้องแลกเปลี่ยน THB ⇄ USDT ระดับ VIP`,
-            `<blockquote>📌 กดปุ่ม <b>ขอบัญชีโอนเงิน</b> หรือพิมพ์ <code>/pin</code>`,
-            `💱 เช็กเรทสดอ้างอิงตลาดโลก พิมพ์ <code>/rate</code>`,
-            `🧮 คำนวณยอดเงินด่วน พิมพ์ <code>/calc 50000</code>`,
-            `👑 สมัครสมาชิก & ผูกบัญชีรับยอด พิมพ์ <code>/register</code></blockquote>`,
-            `✨ <i>หลังโอนเงินแล้ว ส่งรูปสลิปลงในห้องนี้ บอทจะตรวจสอบและคำนวณเหรียญให้อัตโนมัติทันทีครับ</i>`,
-            ...(CFG.customBotNotice ? [`📢 <b>${escapeHtml(CFG.customBotNotice)}</b>`] : []),
+            `◈ <b>CE VAULT · ยินดีต้อนรับ</b> · <code>${escapeHtml(roomTag)}</code>`,
+            `สวัสดีคุณ <b>${escapeHtml(names.join(', '))}</b> · โต๊ะแลกเปลี่ยน THB ⇄ USDT อัตโนมัติ`,
+            `<blockquote>📌 <code>/pin</code> — ดูบัญชีรับเงินปัจจุบัน\n💱 <code>/rate</code> — เช็กเรทสดอ้างอิงตลาด\n🧮 <code>/calc 50000</code> — คำนวณยอด & ใบเสนอราคา\n👑 <code>/register</code> — สมัครสมาชิก VIP & ผูกบัญชี</blockquote>`,
+            `<i>โอนเงินแล้วส่งรูปสลิปในแชทนี้ บอทสแกนยอดและคำนวณเหรียญให้อัตโนมัติทันทีครับ</i>`,
+            ...(CFG.customBotNotice ? [`<blockquote>📢 <b>${escapeHtml(CFG.customBotNotice)}</b></blockquote>`] : []),
           ].join('\n');
           const sent = await sendCard(
             { media: 'pin.mp4', parse_mode: 'HTML', text: welcomeText },
@@ -3713,15 +3708,13 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
 
           const primaryTx = settledList[0] || targets[0];
           const text = [
-            `🔷 ━━━━━━━━━━━━━`,
-            `⬢ <b>CE VAULT · ⚡ AUTO-SETTLE TRC20</b>`,
-            `🔷 ━━━━━━━━━━━━━`,
-            `💎 ยอดโอนจริง  <b>${fmtNum(v.amountUsdt)} USDT</b>`,
-            `🔗 TxID  <code>${escapeHtml(tronHash.slice(0, 18))}…</code>`,
-            settledList.length > 0
-              ? `✅ ปิดบิลสำเร็จ  <b>${settledList.map((t) => escapeHtml(t.id)).join(', ')}</b>`
-              : `ℹ️ บันทึกยอดเข้าบิลแล้ว (ไม่พบบิลที่ปิดครบอัตโนมัติ)`,
-            `⬢ <i>CE VAULT · secure ledger</i>`,
+            `◈ <b>CE VAULT · ⚡ AUTO-SETTLE TRC20</b>`,
+            `<blockquote>💎 ยอดโอนจริง: <code>${fmtNum(v.amountUsdt)}</code> <b>USDT</b>\n🔗 TxID: <code>${escapeHtml(tronHash.slice(0, 18))}…</code>\n${
+              settledList.length > 0
+                ? `✅ ปิดบิลสำเร็จ: <b>${settledList.map((t) => escapeHtml(t.id)).join(', ')}</b>`
+                : `ℹ️ บันทึกยอดเข้าบิลแล้ว (ไม่พบบิลที่ปิดครบอัตโนมัติ)`
+            }</blockquote>`,
+            `◈ <i>CE VAULT · Automated OTC Desk</i>`,
           ].join('\n');
 
           const enrichedTronPayload = withDailyTotalsCard({ text, parse_mode: 'HTML' }, chatId);
@@ -3862,16 +3855,12 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
           const mktVal = market.rate ?? state.marketRate;
           const u10k = rVal > 0 ? fmtNum(10000 / rVal) : '0.00';
           const u100k = rVal > 0 ? fmtNum(100000 / rVal) : '0.00';
+          const roomTag = liveRoomTag(liveRoomLabelFor(chatId));
           return [
-            `👑 ━━━━━━━━━━━━━━━━`,
-            `⚜️ <b>${titleLine}</b>`,
-            `👑 ━━━━━━━━━━━━━━━━`,
-            `<blockquote>💱 เรทประจำห้อง: <code>${fmtNum(rVal)}</code> <b>THB/USDT</b> <i>(${modeLabel})</i>`,
-            `📈 ตลาด Binance TH: <b>${fmtNum(mktVal)}</b> THB/USDT`,
-            `💵 10,000 THB ≈ <b>${u10k} USDT</b>`,
-            `💎 100,000 THB ≈ <b>${u100k} USDT</b></blockquote>`,
-            ...(CFG.customBotNotice ? [`📢 <b>${escapeHtml(CFG.customBotNotice)}</b>`] : []),
-            `🕒 ${nowHHMM()} น. · <i>พิมพ์ /calc &lt;ยอด&gt; เพื่อออกใบเสนอราคาด่วน</i>`,
+            `◈ <b>${titleLine}</b> · <code>${escapeHtml(roomTag)}</code>`,
+            `<blockquote>💱 เรทประจำห้อง: <code>${fmtNum(rVal)}</code> <b>THB/USDT</b> <i>(${modeLabel})</i>\n📈 ตลาด Binance TH: <b>${fmtNum(mktVal)} THB/USDT</b>\n💵 10,000 THB ≈ <code>${u10k}</code> <b>USDT</b>\n💎 100,000 THB ≈ <code>${u100k}</code> <b>USDT</b></blockquote>`,
+            ...(CFG.customBotNotice ? [`<blockquote>📢 <b>${escapeHtml(CFG.customBotNotice)}</b></blockquote>`] : []),
+            `🕐 ${nowHHMM()} น. · <i>พิมพ์ <code>/calc 50000</code> ออกใบเสนอราคาด่วน</i>`,
           ].join('\n');
         };
 
@@ -3887,7 +3876,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
             {
               media: 'rate.mp4',
               parse_mode: 'HTML',
-              text: buildLuxuryRateText('CE EMPIRE · เปิดโหมดเรทออโต้สำเร็จ', `AUTO +${CFG.rateSpread}`),
+              text: buildLuxuryRateText('CE VAULT · เปิดโหมดเรทออโต้', `AUTO +${CFG.rateSpread}`),
             },
             'webhook-rate'
           );
@@ -3900,7 +3889,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
               {
                 media: 'alert.mp4',
                 parse_mode: 'HTML',
-                text: `🔴 <b>รูปแบบเรทไม่ถูกต้อง</b>\n<blockquote>พิมพ์เช่น <code>/rate 34.50</code> หรือ <code>/rate auto</code></blockquote>`,
+                text: `◈ <b>CE VAULT · รูปแบบเรทไม่ถูกต้อง</b>\n<blockquote>พิมพ์เช่น <code>/rate 34.50</code> หรือ <code>/rate auto</code></blockquote>`,
               },
               'webhook-rate-error'
             );
@@ -3917,7 +3906,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
             {
               media: 'rate.mp4',
               parse_mode: 'HTML',
-              text: buildLuxuryRateText('CE EMPIRE · อัปเดตเรทประจำห้องแล้ว', 'VIP FIXED'),
+              text: buildLuxuryRateText('CE VAULT · อัปเดตเรทประจำห้องแล้ว', 'VIP FIXED'),
             },
             'webhook-rate'
           );
@@ -3927,7 +3916,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
           {
             media: 'rate.mp4',
             parse_mode: 'HTML',
-            text: buildLuxuryRateText('CE EMPIRE · เรทแลกเปลี่ยนสดประจำห้อง', room.rateMode === 'auto' ? 'AUTO' : 'VIP FIXED'),
+            text: buildLuxuryRateText('CE VAULT · เรทแลกเปลี่ยนสด', room.rateMode === 'auto' ? 'AUTO' : 'VIP FIXED'),
           },
           'webhook-rate'
         );
@@ -3941,10 +3930,8 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         if (!rawClean) {
           const sent = await sendReply(
             [
-              `🧮 <b>CE EMPIRE · เครื่องคิดเลขใบเสนอราคาด่วน</b>`,
-              `<blockquote>• คำนวณเงินบาท → เหรียญ: <code>/calc 50000</code>`,
-              `• คำนวณเหรียญ → เงินบาท: <code>/calc 1500u</code></blockquote>`,
-              `💱 เรทห้องปัจจุบัน: <b>${fmtNum(rVal)} THB/USDT</b>`,
+              `◈ <b>CE VAULT · เครื่องคิดเลขใบเสนอราคาด่วน</b>`,
+              `<blockquote>• คำนวณเงินบาท → เหรียญ: <code>/calc 50000</code>\n• คำนวณเหรียญ → เงินบาท: <code>/calc 1500u</code>\n💱 เรทห้องปัจจุบัน: <b>${fmtNum(rVal)} THB/USDT</b></blockquote>`,
             ].join('\n'),
             'webhook-calc-help'
           );
@@ -3960,8 +3947,9 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         const usdtAmount = isUsdtInput ? numVal : Number((numVal / rVal).toFixed(2));
         const activePin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
         const pinMeta = activePin?.code ? findBankMeta(activePin.code) : null;
+        const roomLabel = liveRoomLabelFor(chatId);
         const quoteLines = [
-          `👑 ใบเสนอราคา CE EMPIRE (${liveRoomLabelFor(chatId)})`,
+          `◈ ใบเสนอราคา CE VAULT (${roomLabel})`,
           `💵 ยอดโอนเงินบาท: ${thbAmount.toLocaleString('en-US')} THB`,
           `💱 เรทแลกเปลี่ยน: ${fmtNum(rVal)} THB/USDT`,
           `💎 ยอดรับเหรียญสุทธิ: ${fmtNum(usdtAmount)} USDT`,
@@ -3975,11 +3963,10 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         ].join('\n');
         const sent = await sendReply(
           [
-            `👑 ━━━━━━━━━━━━━━━━`,
-            `🧮 <b>CE EMPIRE · ใบเสนอราคาด่วน</b>`,
-            `👑 ━━━━━━━━━━━━━━━━`,
+            `◈ <b>CE VAULT · ใบเสนอราคาด่วน</b> · <code>${escapeHtml(liveRoomTag(roomLabel))}</code>`,
             `<pre>${escapeHtml(quoteLines)}</pre>`,
-            `<i>👆 แตะกรอบด้านบนเพื่อคัดลอกใบเสนอราคาส่งให้ลูกค้าได้ทันที</i>`,
+            `<blockquote>🎯 ยอดเหรียญด่วน: <code>${fmtNum(usdtAmount)}</code> <b>USDT</b> · 💵 <code>${thbAmount}</code> <b>THB</b></blockquote>`,
+            `<i>👆 แตะกรอบบนเพื่อคัดลอกใบเสนอราคาส่งให้ลูกค้าได้ทันที</i>`,
           ].join('\n'),
           'webhook-calc-quote'
         );
@@ -4000,14 +3987,14 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
           const listText =
             recent.length > 0
               ? recent
-                  .map((t) => `• <code>${escapeHtml(t.id)}</code> · <b>${Number(t.thb || 0).toLocaleString('en-US')} THB</b> → <b>${fmtNum(t.usdtExpected)} USDT</b> <i>(${escapeHtml(t.status)})</i>`)
+                  .map((t) => `• <code>${escapeHtml(t.id)}</code> · <b>${Number(t.thb || 0).toLocaleString('en-US')} THB</b> → <code>${fmtNum(t.usdtExpected)}</code> <b>USDT</b> <i>(${escapeHtml(t.status)})</i>`)
                   .join('\n')
               : '— ยังไม่มีรายการบิลในรอบนี้ —';
           const sent = await sendReply(
             [
-              `🧾 <b>CE EMPIRE · เช็กสถานะบิลล่าสุด</b>`,
+              `◈ <b>CE VAULT · เช็กสถานะบิลล่าสุด</b>`,
               `<blockquote>${listText}</blockquote>`,
-              `<i>พิมพ์ <code>/bill &lt;รหัสบิล หรือ ชื่อผู้โอน&gt;</code> เพื่อดูรายละเอียดบิล</i>`,
+              `<i>พิมพ์ <code>/bill &lt;รหัสบิล หรือ ชื่อผู้โอน&gt;</code> เพื่อดูการ์ดเต็ม</i>`,
             ].join('\n'),
             'webhook-bill-list'
           );
@@ -4026,13 +4013,13 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         const stUpper = String(matched.status || 'PENDING').toUpperCase();
         const stLabel =
           stUpper === 'SETTLED'
-            ? '👑 โอนเหรียญ USDT ครบสมบูรณ์แล้ว (SETTLED)'
+            ? '✅ โอนเหรียญครบสมบูรณ์'
             : stUpper === 'READY'
-            ? '💎 ตรวจสลิปผ่าน · พร้อมโอนเหรียญ (READY)'
+            ? '🟢 สลิปถูกต้อง · พร้อมโอนเหรียญ'
             : stUpper === 'SHORT'
-            ? '🟠 โอนบางส่วน · รอส่งยอดที่เหลือ (SHORT)'
+            ? '🟠 โอนบางส่วน · รอส่งยอดที่เหลือ'
             : stUpper === 'MISMATCH'
-            ? '🚨 บัญชีไม่ตรง PIN · รอตรวจสอบ (MISMATCH)'
+            ? '🚨 บัญชีไม่ตรง PIN · รอตรวจสอบ'
             : `⏳ สถานะปัจจุบัน: ${stUpper}`;
         const card = withDailyTotalsCard(
           formatTxCard({
@@ -4092,7 +4079,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
           }
           if (added === 0) {
             const sent = await sendReply(
-              `⚠️ <b>รูปแบบ Public Address ไม่ถูกต้องหรือผูกไว้แล้ว</b>\n<blockquote>รองรับเฉพาะ Public Address (ห้ามใส่ Private Key):\n• TRC20: <code>T...</code> (34 ตัว)\n• Solana: Base58 (43-44 ตัว)\n• BEP20: <code>0x...</code> (42 ตัว)</blockquote>`,
+              `◈ <b>CE VAULT · รูปแบบ Public Address ไม่ถูกต้องหรือผูกไว้แล้ว</b>\n<blockquote>รองรับเฉพาะ Public Address (ห้ามใส่ Private Key):\n• TRC20: <code>T...</code> (34 ตัว)\n• Solana: Base58 (43-44 ตัว)\n• BEP20: <code>0x...</code> (42 ตัว)</blockquote>`,
               'webhook-wallet-invalid'
             );
             return sendJson(res, 200, { ok: true, handled: 'wallet-invalid', sent });
@@ -4101,7 +4088,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         }
         const activeList = getActiveWatchedWallets();
         const lines = [
-          `🔐 <b>CE EMPIRE · กระเป๋าแจ้งเตือนโอนเหรียญออโต้ (${activeList.length})</b>`,
+          `◈ <b>CE VAULT · กระเป๋าตัดบิลโอนเหรียญออโต้ (${activeList.length})</b>`,
           activeList.length > 0
             ? `<blockquote>` +
               activeList
@@ -4109,7 +4096,7 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
                 .join('\n') +
               `</blockquote>`
             : `<blockquote>ยังไม่ได้ผูกกระเป๋า พิมพ์ <code>/wallet &lt;Public_Address&gt;</code></blockquote>`,
-          `<i>เมื่อโอน USDT/USDC ออกจากกระเป๋านี้ บอทจะตัดบิลและส่งการ์ดยืนยันเข้ากลุ่มอัตโนมัติ</i>`,
+          `<i>โอน USDT/USDC ออกจากกระเป๋านี้ บอทตัดบิลและส่งการ์ดยืนยันเข้ากลุ่มอัตโนมัติ</i>`,
         ].join('\n');
         const sent = await sendReply(lines, 'webhook-wallet-list');
         return sendJson(res, 200, { ok: true, handled: 'wallet-list', count: activeList.length, sent });
@@ -4121,23 +4108,22 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         const regUrl = `${portalBase}/register.html?room=${encodeURIComponent(roomLabel)}`;
         const isPrivate = msg?.chat?.type === 'private';
         const text = [
-          `👑 ━━━━━━━━━━━━━━━━`,
-          `⚜️ <b>CE EMPIRE · สมัครสมาชิก VIP & ออกบัตรประจำตัว</b>`,
-          `👑 ━━━━━━━━━━━━━━━━`,
-          `<blockquote>• กรอกง่ายครบใน 2 ขั้นตอน (ชื่อ, เลขบัตร ปปช, เบอร์โทร, อีเมล, รหัส PIN, ธนาคาร + เลขบัญชี)`,
-          `• รับบัตรสมาชิก VIP Black-Gold 960×580 PNG ทันที`,
-          `• ส่งข้อมูลเข้าห้องแอดมินพร้อมกรอบคลิกคัดลอกครบทุกช่อง`,
-          `• ผูกบัญชีธนาคารเข้าระบบรับยอดอัตโนมัติ</blockquote>`,
+          `◈ <b>CE VAULT · สมัครสมาชิก VIP & ออกบัตรประจำตัว</b> · <code>${escapeHtml(liveRoomTag(roomLabel))}</code>`,
+          `<blockquote>👤 ข้อมูลครบใน 2 ขั้นตอน (ชื่อ, บัตร ปปช, เบอร์, อีเมล, PIN, ธนาคาร)\n🪪 รับบัตรสมาชิก VIP Black-Gold 960×580 PNG ทันที\n📋 ส่งข้อมูลเข้าห้องพร้อมกรอบคัดลอกทั้งชุดในแตะเดียว\n🏦 ผูกบัญชีธนาคารเข้าระบบรับยอดอัตโนมัติ</blockquote>`,
         ].join('\n');
         const rows = isPrivate
           ? [
-              [{ text: '👑 กรอกสมัครสมาชิก VIP (เปิดในแชททันที)', web_app: { url: regUrl } }],
-              [{ text: '🔗 เปิดลิงก์ส่งให้ลูกค้า (/register.html)', url: regUrl }],
-              [{ text: '🌐 เปิดหน้า CE Vault Desk', url: `${portalBase}/?tab=register` }],
+              [{ text: '👑 กรอกสมัคร VIP (เปิดในแชททันที)', web_app: { url: regUrl } }],
+              [
+                { text: '🔗 ลิงก์ส่งลูกค้า', url: regUrl },
+                { text: '↗ เปิด Desk', url: `${portalBase}/?tab=register` },
+              ],
             ]
           : [
-              [{ text: '👑 กดสมัครสมาชิก VIP ที่นี่', url: regUrl }],
-              [{ text: '🌐 เปิดหน้าลงทะเบียน (CE Vault Desk)', url: `${portalBase}/?tab=register` }],
+              [
+                { text: '👑 สมัครสมาชิก VIP', url: regUrl },
+                { text: '↗ เปิดหน้าลงทะเบียน', url: `${portalBase}/?tab=register` },
+              ],
             ];
         const sent = await sendTelegramDetailed(CFG, text, {
           event: 'webhook-register',
@@ -4150,10 +4136,8 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
       if (cmd === 'bots') {
         const fsSummary = summarizeFleet(botFleet);
         const text = [
-          `👑 ━━━━━━━━━━━━━━━━`,
-          `🤖 <b>CE EMPIRE · กองทัพบอทอัจฉริยะ (${fsSummary.active}/${fsSummary.total} ออนไลน์)</b>`,
-          `👑 ━━━━━━━━━━━━━━━━`,
-          `<blockquote>` +
+          `◈ <b>CE VAULT · ระบบบอทอัตโนมัติ</b> · <code>${fsSummary.active}/${fsSummary.total} ONLINE</code>`,
+          `<blockquote expandable>` +
             botFleet
               .slice(0, 14)
               .map((b) => `${String(b.status).toUpperCase() === 'ACTIVE' ? '🟢' : '⏸'} <b>${escapeHtml(b.name)}</b> <i>(${escapeHtml(String(b.status).toUpperCase())})</i>`)
@@ -4172,19 +4156,11 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
             media: 'pin.mp4',
             parse_mode: 'HTML',
             text: [
-              `👑 ━━━━━━━━━━━━━━━━`,
-              `⚜️ <b>WELCOME TO CE EMPIRE · ${escapeHtml(roomTag)}</b>`,
-              `👑 ━━━━━━━━━━━━━━━━`,
-              `ศูนย์บริการแลกเปลี่ยน <b>THB ⇄ USDT</b> อัตโนมัติระดับ VIP ตลอด 24 ชม.`,
-              `<blockquote>📌 <code>/pin</code> — ขอบัญชีรับเงิน / ตั้งบัญชีปักหมุด`,
-              `💱 <code>/rate</code> — เช็กเรทสด Binance TH / ตั้งเรทห้อง`,
-              `🧮 <code>/calc 50000</code> — คำนวณยอดเงิน & ออกใบเสนอราคา`,
-              `🧾 <code>/bill</code> — ตรวจสอบสถานะบิลล่าสุด`,
-              `📊 <code>/status</code> — ดูแบนเนอร์สรุปยอดสะสมวันนี้`,
-              `👑 <code>/register</code> — สมัครสมาชิก VIP & ออกบัตรประจำตัว`,
-              `💎 <code>/wallet</code> — ผูกกระเป๋าตัดบิลโอนเหรียญออโต้</blockquote>`,
-              `✨ <i>โอนแล้วส่งรูปสลิปในแชทนี้ บอทสแกนยอดและคำนวณเหรียญให้อัตโนมัติทันที</i>`,
-              ...(CFG.customBotNotice ? [`📢 <b>${escapeHtml(CFG.customBotNotice)}</b>`] : []),
+              `◈ <b>CE VAULT · โต๊ะแลกเปลี่ยนอัตโนมัติ</b> · <code>${escapeHtml(roomTag)}</code>`,
+              `บริการแลกเปลี่ยน <b>THB ⇄ USDT</b> ตลอด 24 ชม. สะดวก รวดเร็ว ตรวจสอบแม่นยำ`,
+              `<blockquote>📌 <code>/pin</code> — บัญชีรับเงินปัจจุบัน / ตั้ง PIN\n💱 <code>/rate</code> — เช็กเรทสด / ตั้งเรทห้อง\n🧮 <code>/calc 50000</code> — คำนวณยอด & ออกใบเสนอราคา\n🧾 <code>/bill</code> — เช็กสถานะบิลล่าสุด\n📊 <code>/status</code> — สรุปยอดสะสมวันนี้\n👑 <code>/register</code> — สมัครสมาชิก VIP & ออกบัตร\n🔐 <code>/wallet</code> — ผูกกระเป๋าตัดบิลออโต้</blockquote>`,
+              `<i>👆 โอนเงินแล้วส่งรูปสลิปในแชทนี้ บอทสแกนยอดและคำนวณเหรียญให้อัตโนมัติทันที</i>`,
+              ...(CFG.customBotNotice ? [`<blockquote>📢 <b>${escapeHtml(CFG.customBotNotice)}</b></blockquote>`] : []),
             ].join('\n'),
           },
           'webhook-welcome-help',
@@ -4480,10 +4456,10 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
           const copyForm = copyLines.join('\n');
 
           const caption = [
-            `👑 <b>CE EMPIRE · สมัครสมาชิก VIP สำเร็จ</b>`,
+            `◈ <b>CE VAULT · สมัครสมาชิก VIP สำเร็จ</b>`,
             `<code>${escapeHtml(cardId)}</code> · 🟢 <b>VERIFIED VIP MEMBER</b>`,
             `<pre>${escapeHtml(copyForm)}</pre>`,
-            `<i>👆 แตะกรอบด้านบนเพื่อคัดลอกข้อมูลสมัครครบทุกช่องในคลิกเดียว</i>`,
+            `<i>👆 แตะกรอบบนเพื่อคัดลอกข้อมูลสมัครครบทุกช่องในคลิกเดียว</i>`,
           ].join('\n');
 
           const pngData = String(body.cardPngBase64 || '');

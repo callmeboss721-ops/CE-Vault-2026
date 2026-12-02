@@ -15,9 +15,7 @@ import sharp from "sharp";
 import QRCode from "qrcode";
 import { safeCallback } from "./ce-vault-keyboards.mjs";
 import { escapeHtml, fmtClean, formatPinCard } from "./ce-vault-messages.mjs";
-const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
-const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
-const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 export class BankRotationMonitor {
     alertedKeys = new Set();
     warnThresholdPct;
@@ -45,19 +43,13 @@ export class BankRotationMonitor {
         this.alertedKeys.add(alertKey);
         const severityIcon = usagePercent >= 95 ? "🔴" : "🟠";
         const lines = [
-            HEADER_BAR,
-            `⬢ <b>CE VAULT · แจ้งเตือนวงเงินบัญชี · ${escapeHtml(room)}</b>`,
-            HEADER_BAR,
-            `${severityIcon} บัญชี PIN ปัจจุบันใช้วงเงินไปแล้ว <b>${usagePercent}%</b>`,
-            SUB_DIV,
-            `🏦 บัญชีปัจจุบัน  <b>${escapeHtml(currentPin.code.toUpperCase())}</b> · <code>${escapeHtml(currentPin.account)}</code>`,
-            `📊 ใช้ไปแล้ว  <b>${fmtClean(used, 0)} / ${fmtClean(limit, 0)} THB</b>`,
-            `⏳ คงเหลือรับได้  <b>${fmtClean(remainingThb, 0)} THB</b>`,
+            `◈ <b>CE VAULT · แจ้งเตือนวงเงินบัญชี (${usagePercent}%)</b> · <code>${escapeHtml(room)}</code>`,
+            `<blockquote>${severityIcon} <b>บัญชี PIN ปัจจุบันใช้ไปแล้ว ${usagePercent}%</b>\n🏦 ปัจจุบัน: <b>${escapeHtml(currentPin.code.toUpperCase())}</b> · <code>${escapeHtml(currentPin.account)}</code>\n📊 ใช้ไปแล้ว: <b>${fmtClean(used, 0)}</b> / ${fmtClean(limit, 0)} THB\n⏳ คงเหลือรับได้: <b>${fmtClean(remainingThb, 0)} THB</b></blockquote>`,
         ];
         const buttons = [];
         if (nextBackup) {
             const nextRem = Math.max(0, nextBackup.dailyLimitThb - nextBackup.usedThb);
-            lines.push(SUB_DIV, `🔄 บัญชีสำรองแนะนำ  <b>${escapeHtml(nextBackup.code.toUpperCase())}</b> · <code>${escapeHtml(nextBackup.account)}</code>`, `💳 วงเงินว่าง  <b>${fmtClean(nextRem, 0)} THB</b>`);
+            lines.push(`<blockquote>🔄 สำรองแนะนำ: <b>${escapeHtml(nextBackup.code.toUpperCase())}</b> · <code>${escapeHtml(nextBackup.account)}</code> <i>(ว่าง ${fmtClean(nextRem, 0)} THB)</i></blockquote>`);
             buttons.push([
                 {
                     text: `🔄 สลับไป ${nextBackup.code.toUpperCase()} + ปักหมุด`,
@@ -66,7 +58,7 @@ export class BankRotationMonitor {
             ]);
         }
         else {
-            lines.push(SUB_DIV, `⚠️ <i>ไม่มีบัญชีสำรองว่าง กรุณาเพิ่มบัญชีใหม่ใน Desk</i>`);
+            lines.push(`⚠️ <i>ไม่มีบัญชีสำรองว่าง กรุณาเพิ่มบัญชีใหม่ใน Desk</i>`);
         }
         lines.push(FOOTER_LINE);
         return {

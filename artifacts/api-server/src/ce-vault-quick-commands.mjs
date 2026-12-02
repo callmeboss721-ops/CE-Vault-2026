@@ -1,6 +1,6 @@
 // AUTO-GENERATED from ce-vault-quick-commands.ts
 /**
- * CE VAULT · Quick +/- THB & USDT Ledger Commands (v4.1)
+ * CE VAULT · Quick +/- THB & USDT Ledger Commands (v4.2 — Modern Clean Edition)
  * พิมพ์คำสั่งสั้นในห้อง Telegram เพื่อปรับยอด / บันทึกโอน / ตั้งเรทได้ใน 1 วินาที:
  *
  * รูปแบบที่รองรับ:
@@ -9,16 +9,10 @@
  *   +200u / +200 usdt  -> เพิ่มยอด USDT (+200 USDT)
  *   -200u / -200U      -> บันทึกส่งออก / ตัดยอดค้าง (-200 USDT)
  *   =34.25             -> ตั้งเรทห้องด่วน (Sell Rate = 34.25)
- *
- * ความปลอดภัย:
- * - แสดงการ์ดพรีวิวเทียบเรทห้อง + ปุ่ม [✅ ยืนยัน] / [❌ ยกเลิก] ก่อนบันทึกจริงทุกครั้ง (กันพิมพ์ศูนย์เกินบนมือถือ)
- * - กดยืนยันแล้วอัปเดตลงการ์ดเดิม (editMessageText) พร้อมโชว์ยอดคงเหลือใหม่ทันที
  */
 import { safeCallback } from "./ce-vault-keyboards.mjs";
 import { escapeHtml, fmtClean } from "./ce-vault-messages.mjs";
-const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
-const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
-const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 /**
  * แปลงข้อความแชทเป็นคำสั่งด่วน (+ / - ยอดเงิน หรือ = ตั้งเรท)
  * คืน null ถ้าไม่ใช่คำสั่งด่วน (ปล่อยให้บอททำงานปกติ)
@@ -43,7 +37,6 @@ export function parseQuickCommand(rawText) {
         };
     }
     // 2. เพิ่ม/ลดยอดเงิน: +5000, -200u, +1,500.50 usdt, -300b โอนคืน
-    // อนุญาตมี /add หรือ /sub นำหน้าได้ด้วย
     const normalized = text
         .replace(/^\/add\s+/i, "+")
         .replace(/^\/sub\s+/i, "-");
@@ -75,19 +68,15 @@ export function buildQuickAdjustConfirmCard(input) {
         return {
             parse_mode: "HTML",
             text: [
-                HEADER_BAR,
-                `⬢ <b>CE VAULT · ยืนยันเปลี่ยนเรท · ${escapeHtml(room)}</b>`,
-                HEADER_BAR,
-                `💱 เรทใหม่ (New Rate)  <b>${fmtClean(parsed.amount, 4)} THB / USDT</b>`,
-                `📊 เรทเดิม (Current)  <b>${fmtClean(rate, 4)}</b>`,
-                `👤 โดย  <b>${escapeHtml(operatorName)}</b>`,
+                `◈ <b>CE VAULT · ยืนยันเปลี่ยนเรท</b> · <code>${escapeHtml(room)}</code>`,
+                `<blockquote>💱 เรทใหม่: <code>${fmtClean(parsed.amount, 4)}</code> <b>THB/USDT</b>\n📊 เรทเดิม: <b>${fmtClean(rate, 4)} THB/USDT</b>\n👤 โดย: <b>${escapeHtml(operatorName)}</b></blockquote>`,
                 FOOTER_LINE,
             ].join("\n"),
             reply_markup: {
                 inline_keyboard: [
                     [
-                        { text: `✅ ตั้งเรท ${fmtClean(parsed.amount, 2)}`, callback_data: safeCallback("qcmd:ok", actionId) },
-                        { text: "❌ ยกเลิก", callback_data: safeCallback("qcmd:cancel", actionId) },
+                        { text: `✓ ตั้งเรท ${fmtClean(parsed.amount, 2)}`, callback_data: safeCallback("qcmd:ok", actionId) },
+                        { text: "✕ ยกเลิก", callback_data: safeCallback("qcmd:cancel", actionId) },
                     ],
                 ],
             },
@@ -96,7 +85,7 @@ export function buildQuickAdjustConfirmCard(input) {
     const isUsdt = parsed.currency === "USDT";
     const actionLabel = isUsdt
         ? parsed.sign < 0
-            ? "🔴 ตัดยอด / ส่งออก USDT (Outgoing)"
+            ? "🔴 ตัดยอด / ส่งออก USDT"
             : "🟢 เพิ่มยอด / โควต้า USDT"
         : parsed.sign > 0
             ? "🟢 เพิ่มยอดเงินบาท (Adjust IN)"
@@ -105,30 +94,29 @@ export function buildQuickAdjustConfirmCard(input) {
     const eqValue = isUsdt
         ? `${signStr}${fmtClean(equivalentAmount, 0)} THB`
         : `${signStr}${fmtClean(equivalentAmount)} USDT`;
-    const lines = [
-        HEADER_BAR,
-        `⬢ <b>CE VAULT · ปรับยอดด่วน · ${escapeHtml(room)}</b>`,
-        HEADER_BAR,
+    const detailRows = [
         `<b>${actionLabel}</b>`,
-        SUB_DIV,
-        `💵 จำนวน (Amount)  <b>${mainValue}</b>`,
-        `🔄 เทียบเท่า (≈ @ ${fmtClean(rate)})  <b>${eqValue}</b>`,
+        `💵 จำนวน: <b>${mainValue}</b>  <i>(≈ ${eqValue} @ ${fmtClean(rate)})</i>`,
     ];
     if (projectedRemainingUsdt !== undefined) {
-        lines.push(`⏳ คงเหลือใหม่ (New Balance)  <b>${fmtClean(projectedRemainingUsdt)} USDT</b>`);
+        detailRows.push(`⏳ คงเหลือใหม่: <code>${fmtClean(projectedRemainingUsdt)}</code> <b>USDT</b>`);
     }
     if (parsed.note) {
-        lines.push(`📝 หมายเหตุ  ${escapeHtml(parsed.note)}`);
+        detailRows.push(`📝 หมายเหตุ: <i>${escapeHtml(parsed.note)}</i>`);
     }
-    lines.push(`👤 โดย  <b>${escapeHtml(operatorName)}</b>`, FOOTER_LINE);
+    detailRows.push(`👤 โดย: <b>${escapeHtml(operatorName)}</b>`);
     return {
         parse_mode: "HTML",
-        text: lines.join("\n"),
+        text: [
+            `◈ <b>CE VAULT · ปรับยอดด่วน</b> · <code>${escapeHtml(room)}</code>`,
+            `<blockquote>${detailRows.join("\n")}</blockquote>`,
+            FOOTER_LINE,
+        ].join("\n"),
         reply_markup: {
             inline_keyboard: [
                 [
-                    { text: `✅ ยืนยัน (${mainValue})`, callback_data: safeCallback("qcmd:ok", actionId) },
-                    { text: "❌ ยกเลิก", callback_data: safeCallback("qcmd:cancel", actionId) },
+                    { text: `✓ ยืนยัน (${mainValue})`, callback_data: safeCallback("qcmd:ok", actionId) },
+                    { text: "✕ ยกเลิก", callback_data: safeCallback("qcmd:cancel", actionId) },
                 ],
             ],
         },
@@ -141,20 +129,20 @@ export function buildQuickAdjustCommittedText(input, newRemainingUsdt) {
     const { room, parsed, operatorName } = input;
     const signStr = parsed.sign > 0 ? "+" : "-";
     const valueStr = parsed.type === "SET_RATE"
-        ? `${fmtClean(parsed.amount, 4)} THB / USDT`
+        ? `${fmtClean(parsed.amount, 4)} THB/USDT`
         : `${signStr}${fmtClean(parsed.amount)} ${parsed.currency}`;
-    return [
-        HEADER_BAR,
-        `⬢ <b>CE VAULT · บันทึกสำเร็จ · ${escapeHtml(room)}</b>`,
-        HEADER_BAR,
+    const rows = [
         `✅ <b>${parsed.type === "SET_RATE" ? "อัปเดตเรทห้องแล้ว" : "ปรับยอดเรียบร้อย"}</b>`,
-        SUB_DIV,
-        `📌 รายการ  <b>${valueStr}</b>`,
-        ...(parsed.note ? [`📝 หมายเหตุ  ${escapeHtml(parsed.note)}`] : []),
+        `📌 รายการ: <b>${valueStr}</b>`,
+        ...(parsed.note ? [`📝 หมายเหตุ: <i>${escapeHtml(parsed.note)}</i>`] : []),
         ...(parsed.type !== "SET_RATE"
-            ? [`⏳ คงเหลือปัจจุบัน (Balance)  <b>${fmtClean(newRemainingUsdt)} USDT</b>`]
+            ? [`⏳ คงเหลือปัจจุบัน: <code>${fmtClean(newRemainingUsdt)}</code> <b>USDT</b>`]
             : []),
-        `👤 ยืนยันโดย  <b>${escapeHtml(operatorName)}</b>`,
+        `👤 ยืนยันโดย: <b>${escapeHtml(operatorName)}</b>`,
+    ];
+    return [
+        `◈ <b>CE VAULT · บันทึกสำเร็จ</b> · <code>${escapeHtml(room)}</code>`,
+        `<blockquote>${rows.join("\n")}</blockquote>`,
         FOOTER_LINE,
     ].join("\n");
 }

@@ -1180,19 +1180,18 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
 
   if (method === 'POST' && pathname === '/api/bots/broadcast-fleet') {
     const fleetSum = summarizeBrowserFleet(botFleet);
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const fleetRows = botFleet.map((b) => {
+      const icon = b.status === 'active' ? '🟢' : b.status === 'paused' ? '🟡' : b.status === 'error' ? '🔴' : '🔧';
+      return `${icon} <b>${esc(b.name)}</b> <i>(${esc(b.handle)} · ${esc(b.status.toUpperCase())})</i>`;
+    });
     const lines = [
-      '◈ CE EMPIRE · BOT FLEET STATUS (สถานะบอททั้งระบบ)',
-      '━━━━━━━━━━━━━━',
-      `🟢 ออนไลน์ (Active): ${fleetSum.active} / ${fleetSum.total} บอท`,
-      `📈 เรทตลาด (Binance TH): ${(market.rate ?? state.marketRate).toFixed(2)} THB (เรทโต๊ะ ${state.rate.toFixed(2)})`,
-      `📌 บัญชีหลัก (PIN): ${state.pinnedBank.code} · ${state.pinnedBank.account}`,
-      '─────────────',
-      ...botFleet.map((b) => {
-        const icon = b.status === 'active' ? '🟢' : b.status === 'paused' ? '🟡' : b.status === 'error' ? '🔴' : '🔧';
-        return `${icon} ${b.name} (${b.handle}) · ${b.status.toUpperCase()}`;
-      }),
+      `◈ <b>CE VAULT · สถานะบอททั้งระบบ</b> · <code>${fleetSum.active}/${fleetSum.total} ONLINE</code>`,
+      `<blockquote>🟢 ออนไลน์: <b>${fleetSum.active} / ${fleetSum.total} บอท</b>\n📈 เรทตลาด: <b>${(market.rate ?? state.marketRate).toFixed(2)} THB</b> <i>(เรทโต๊ะ ${state.rate.toFixed(2)})</i>\n📌 บัญชี PIN: <b>${esc(state.pinnedBank.code)}</b> · <code>${esc(state.pinnedBank.account)}</code></blockquote>`,
+      `<blockquote expandable>${fleetRows.join('\n')}</blockquote>`,
+      `◈ <i>CE VAULT · Automated OTC Desk</i>`,
     ];
-    const res = await browserSendTelegram(lines.join('\n'), 'fleet-broadcast', undefined, body.chatId || undefined);
+    const res = await browserSendTelegram(lines.join('\n'), 'fleet-broadcast', undefined, body.chatId || undefined, 'HTML');
     return jsonRes(res.ok ? 200 : 400, { ...res, deliveryLog: settings.deliveryLog });
   }
 
@@ -1965,10 +1964,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
           `🏷️ รหัสห้อง: ${room}`,
         ].join('\n');
         const caption = [
-          `👑 <b>CE EMPIRE · สมัครสมาชิก VIP สำเร็จ</b>`,
+          `◈ <b>CE VAULT · สมัครสมาชิก VIP สำเร็จ</b>`,
           `<code>${esc(cardId)}</code> · 🟢 <b>VERIFIED VIP MEMBER</b>`,
           `<pre>${esc(copyForm)}</pre>`,
-          `<i>👆 แตะกรอบด้านบนเพื่อคัดลอกข้อมูลสมัครครบทุกช่องในคลิกเดียว</i>`,
+          `<i>👆 แตะกรอบบนเพื่อคัดลอกข้อมูลสมัครครบทุกช่องในคลิกเดียว</i>`,
         ].join('\n');
 
         const pngData = String(body.cardPngBase64 || '');
