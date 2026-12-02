@@ -169,6 +169,18 @@ export async function sendMessage(opts: {
   }
 }
 
+function safeHtmlCaption(rawCaption: string, maxVisible = 1020): { caption: string; parseMode: "HTML" | null } {
+  const html = String(rawCaption || "");
+  const plain = html
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"');
+  if (plain.length <= maxVisible) return { caption: html, parseMode: "HTML" };
+  return { caption: `${plain.slice(0, maxVisible - 1)}…`, parseMode: null };
+}
+
 export async function sendAnimation(opts: {
   token: string;
   chatId: string;
@@ -186,6 +198,7 @@ export async function sendAnimation(opts: {
   const fileName = `${String(opts.media || "").replace(/^media\//i, "").replace(/\.mp4$/i, "")}.mp4`;
   const cacheKey = `${token.slice(-8)}:${fileName}`;
   const cachedId = ANIMATION_FILE_ID_CACHE.get(cacheKey);
+  const safeCap = safeHtmlCaption(opts.caption);
 
   const uploadOnce = async () => {
     const baseUrl = ((import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || "/").replace(/\/$/, "");
@@ -194,8 +207,8 @@ export async function sendAnimation(opts: {
     const blob = await mediaRes.blob();
     const form = new FormData();
     form.append("chat_id", chatId);
-    form.append("caption", opts.caption.slice(0, 1024));
-    form.append("parse_mode", "HTML");
+    form.append("caption", safeCap.caption);
+    if (safeCap.parseMode) form.append("parse_mode", safeCap.parseMode);
     form.append("width", "960");
     form.append("height", "540");
     if (opts.replyMarkup) form.append("reply_markup", JSON.stringify(opts.replyMarkup));
@@ -210,8 +223,8 @@ export async function sendAnimation(opts: {
       const payload: Record<string, unknown> = {
         chat_id: chatId,
         animation: cachedId,
-        caption: opts.caption.slice(0, 1024),
-        parse_mode: "HTML",
+        caption: safeCap.caption,
+        ...(safeCap.parseMode ? { parse_mode: safeCap.parseMode } : {}),
         width: 960,
         height: 540,
       };
@@ -273,6 +286,7 @@ export async function sendPhoto(opts: {
   const fileName = opts.filename || (isStringUrl ? String(opts.photo).split("/").pop() || "banner.png" : "pin-card.png");
   const cacheKey = isStringUrl ? `${token.slice(-8)}:${fileName}` : "";
   const cachedId = cacheKey ? PHOTO_FILE_ID_CACHE.get(cacheKey) : undefined;
+  const safeCap = safeHtmlCaption(opts.caption);
 
   const uploadOnce = async () => {
     let blob: Blob;
@@ -287,8 +301,8 @@ export async function sendPhoto(opts: {
     }
     const form = new FormData();
     form.append("chat_id", chatId);
-    form.append("caption", opts.caption.slice(0, 1024));
-    form.append("parse_mode", "HTML");
+    form.append("caption", safeCap.caption);
+    if (safeCap.parseMode) form.append("parse_mode", safeCap.parseMode);
     if (opts.replyMarkup) form.append("reply_markup", JSON.stringify(opts.replyMarkup));
     form.append("photo", blob, fileName);
     return fx(`https://api.telegram.org/bot${token}/sendPhoto`, { method: "POST", body: form });
@@ -301,8 +315,8 @@ export async function sendPhoto(opts: {
       const payload: Record<string, unknown> = {
         chat_id: chatId,
         photo: cachedId,
-        caption: opts.caption.slice(0, 1024),
-        parse_mode: "HTML",
+        caption: safeCap.caption,
+        ...(safeCap.parseMode ? { parse_mode: safeCap.parseMode } : {}),
       };
       if (opts.replyMarkup) payload.reply_markup = opts.replyMarkup;
       r = await fx(`https://api.telegram.org/bot${token}/sendPhoto`, {

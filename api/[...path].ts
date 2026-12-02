@@ -1,7 +1,7 @@
 // api/[...path].ts — environment-portable API proxy (Vercel Edge Function)
 export const config = { runtime: "edge" };
 
-const FALLBACK_API_BASE = "https://friendly-fiesta.replit.app";
+const FALLBACK_API_BASE = "https://ce-vault-operator-desk.onrender.com";
 const STRIP_REQ = new Set(["host", "connection", "content-length"]);
 const STRIP_RES = new Set(["content-encoding", "content-length", "connection"]);
 

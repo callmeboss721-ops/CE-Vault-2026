@@ -43,6 +43,26 @@ function resolveMediaMp4(mediaKey) {
   return { fileName, fullPath: null };
 }
 
+/**
+ * Telegram counts caption length (max 1024) AFTER parsing HTML tags & entities.
+ * Slicing raw HTML at 1024 bytes breaks closing tags (e.g. </blockquote>) and triggers
+ * "400 Bad Request: can't parse entities". Keep full HTML when visible length <= 1020;
+ * otherwise strip tags safely so entities are never left unclosed.
+ */
+export function safeHtmlCaption(rawCaption, maxVisible = 1020) {
+  const html = String(rawCaption || '');
+  const plain = html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"');
+  if (plain.length <= maxVisible) {
+    return { caption: html, parseMode: 'HTML' };
+  }
+  return { caption: `${plain.slice(0, maxVisible - 1)}…`, parseMode: null };
+}
+
 export async function sendMessage({ token, chatId, text, replyMarkup, effectId }) {
   const cleanToken = String(token || '').trim();
   const cleanChatId = String(chatId || '').trim();
@@ -114,11 +134,13 @@ export async function sendAnimation({ token, chatId, media, caption, replyMarkup
   const cacheKey = `${cleanToken.slice(-8)}:${fileName}:${statSize}`;
   const cachedId = ANIMATION_FILE_ID_CACHE.get(cacheKey);
 
+  const safeCap = safeHtmlCaption(caption);
+
   const uploadOnce = async () => {
     const form = new FormData();
     form.append('chat_id', cleanChatId);
-    form.append('caption', String(caption || '').slice(0, 1024));
-    form.append('parse_mode', 'HTML');
+    form.append('caption', safeCap.caption);
+    if (safeCap.parseMode) form.append('parse_mode', safeCap.parseMode);
     form.append('width', String(width || 960));
     form.append('height', String(height || 540));
     if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
@@ -138,8 +160,8 @@ export async function sendAnimation({ token, chatId, media, caption, replyMarkup
       const payload = {
         chat_id: cleanChatId,
         animation: cachedId,
-        caption: String(caption || '').slice(0, 1024),
-        parse_mode: 'HTML',
+        caption: safeCap.caption,
+        ...(safeCap.parseMode ? { parse_mode: safeCap.parseMode } : {}),
         width: Number(width || 960),
         height: Number(height || 540),
       };
@@ -206,14 +228,15 @@ export async function sendPhoto({ token, chatId, photo, filename, caption, reply
   const statSize = isBuf ? 0 : fs.statSync(filePath).size;
   const cacheKey = !isBuf ? `${cleanToken.slice(-8)}:${baseName}:${statSize}` : '';
   const cachedId = cacheKey ? PHOTO_FILE_ID_CACHE.get(cacheKey) : null;
+  const safeCap = safeHtmlCaption(caption);
 
   const uploadOnce = async () => {
     const raw = isBuf ? photo : fs.readFileSync(filePath);
     const mime = /\.jpe?g$/i.test(baseName) ? 'image/jpeg' : 'image/png';
     const form = new FormData();
     form.append('chat_id', cleanChatId);
-    form.append('caption', String(caption || '').slice(0, 1024));
-    form.append('parse_mode', 'HTML');
+    form.append('caption', safeCap.caption);
+    if (safeCap.parseMode) form.append('parse_mode', safeCap.parseMode);
     if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
     if (effectId && /^\d+$/.test(cleanChatId)) form.append('message_effect_id', effectId);
     form.append('photo', new Blob([raw], { type: mime }), baseName);
@@ -231,8 +254,8 @@ export async function sendPhoto({ token, chatId, photo, filename, caption, reply
       const payload = {
         chat_id: cleanChatId,
         photo: cachedId,
-        caption: String(caption || '').slice(0, 1024),
-        parse_mode: 'HTML',
+        caption: safeCap.caption,
+        ...(safeCap.parseMode ? { parse_mode: safeCap.parseMode } : {}),
       };
       if (replyMarkup) payload.reply_markup = replyMarkup;
       if (effectId && /^\d+$/.test(cleanChatId)) payload.message_effect_id = effectId;
@@ -316,23 +339,40 @@ export async function editMessageCaption({ token, chatId, messageId, caption, re
   const cleanToken = String(token || '').trim();
   const cleanChatId = String(chatId || '').trim();
   if (!cleanToken || !cleanChatId || !messageId) return { ok: false, description: 'missing_params' };
+  const safeCap = safeHtmlCaption(caption);
   try {
     const body = {
       chat_id: cleanChatId,
       message_id: Number(messageId),
-      caption: String(caption || '').slice(0, 1024),
-      parse_mode: 'HTML',
+      caption: safeCap.caption,
+      ...(safeCap.parseMode ? { parse_mode: safeCap.parseMode } : {}),
     };
     if (replyMarkup) body.reply_markup = replyMarkup;
 
-    const r = await fetch(`https://api.telegram.org/bot${cleanToken}/editMessageCaption`, {
+    let r = await fetch(`https://api.telegram.org/bot${cleanToken}/editMessageCaption`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
-    const j = await r.json().catch(() => ({}));
-    const desc = String(j.description || '');
+    let j = await r.json().catch(() => ({}));
+    let desc = String(j.description || '');
+    if ((!r.ok || !j.ok) && /can't parse entities/i.test(desc)) {
+      const fallbackCaption = String(caption || '').replace(/<[^>]+>/g, '').slice(0, 1020);
+      r = await fetch(`https://api.telegram.org/bot${cleanToken}/editMessageCaption`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: cleanChatId,
+          message_id: Number(messageId),
+          caption: fallbackCaption,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      j = await r.json().catch(() => ({}));
+      desc = String(j.description || '');
+    }
     if ((r.ok && j.ok) || /message is not modified/i.test(desc)) return { ok: true };
 
     if (/there is no caption/i.test(desc)) {
@@ -377,11 +417,12 @@ export async function editMessageMedia({ token, chatId, messageId, media, captio
   const statSize = fs.statSync(fullPath).size;
   const cacheKey = `${cleanToken.slice(-8)}:${fileName}:${statSize}`;
   const cachedId = ANIMATION_FILE_ID_CACHE.get(cacheKey);
+  const safeCap = safeHtmlCaption(caption);
   const mediaObj = (ref) => ({
     type: 'animation',
     media: ref,
-    caption: String(caption || '').slice(0, 1024),
-    parse_mode: 'HTML',
+    caption: safeCap.caption,
+    ...(safeCap.parseMode ? { parse_mode: safeCap.parseMode } : {}),
     width: Number(width || 960),
     height: Number(height || 540),
   });
@@ -526,11 +567,16 @@ export async function sendLiveBanner({ token, chatId, buffer, fileId, format = '
   const isMp4 = format === 'mp4';
   const method = isMp4 ? 'sendAnimation' : 'sendPhoto';
   const field = isMp4 ? 'animation' : 'photo';
-  const cap = String(caption || '').slice(0, 1024);
+  const safeCap = safeHtmlCaption(caption);
   const withEffect = effectId && /^\d+$/.test(cleanChatId);
 
   const viaFileId = () => {
-    const body = { chat_id: cleanChatId, [field]: fileId, caption: cap, parse_mode: 'HTML' };
+    const body = {
+      chat_id: cleanChatId,
+      [field]: fileId,
+      caption: safeCap.caption,
+      ...(safeCap.parseMode ? { parse_mode: safeCap.parseMode } : {}),
+    };
     if (isMp4) {
       body.width = Number(width || 960);
       body.height = Number(height || 540);
@@ -547,8 +593,8 @@ export async function sendLiveBanner({ token, chatId, buffer, fileId, format = '
   const viaUpload = () => {
     const form = new FormData();
     form.append('chat_id', cleanChatId);
-    form.append('caption', cap);
-    form.append('parse_mode', 'HTML');
+    form.append('caption', safeCap.caption);
+    if (safeCap.parseMode) form.append('parse_mode', safeCap.parseMode);
     if (isMp4) {
       form.append('width', String(Number(width || 960)));
       form.append('height', String(Number(height || 540)));
@@ -608,11 +654,12 @@ export async function editLiveBannerMedia({ token, chatId, messageId, buffer, fi
   const cleanChatId = String(chatId || '').trim();
   if (!cleanToken || !cleanChatId || !messageId) return { ok: false, description: 'missing_params' };
   const isMp4 = format === 'mp4';
+  const safeCap = safeHtmlCaption(caption);
   const mediaObj = (ref) => ({
     type: isMp4 ? 'animation' : 'photo',
     media: ref,
-    caption: String(caption || '').slice(0, 1024),
-    parse_mode: 'HTML',
+    caption: safeCap.caption,
+    ...(safeCap.parseMode ? { parse_mode: safeCap.parseMode } : {}),
     ...(isMp4 ? { width: Number(width || 960), height: Number(height || 540) } : {}),
   });
   const viaFileId = () =>
