@@ -53,6 +53,7 @@ export interface LiveBannerData {
   totalInThb?: number;
   totalOutUsdt?: number;
   netProfitThb?: number;
+  hideProfit?: boolean;
   remainingUsdt?: number;
   sellRate?: number;
   txCount?: number;
@@ -87,6 +88,7 @@ export interface GiantLedgerBannerInput {
   totalOutUsdt: number;
   remainingUsdt: number;
   netProfitThb: number;
+  hideProfit?: boolean;
   sellRate: number;
   txCount: number;
   updatedAt: string;
@@ -296,8 +298,13 @@ export function buildGiantLedgerHudSvg(input: GiantLedgerBannerInput): Buffer {
       <text x="310" y="294" class="cyan">${fmtClean(input.remainingUsdt, 2)} U</text>
 
       <rect x="40" y="344" width="236" height="112" rx="16" fill="#08162a" fill-opacity="0.92" stroke="#d4af37" stroke-width="2"/>
-      <text x="58" y="374" class="clbl">NET PROFIT (กำไรสุทธิ)</text>
-      <text x="58" y="424" class="gold">${pSign}${fmtClean(Math.abs(input.netProfitThb), 0)} THB</text>
+      ${
+        input.hideProfit
+          ? `<text x="58" y="374" class="clbl">SHOULD SEND (ต้องส่งรวม)</text>
+             <text x="58" y="424" class="gold">${fmtClean((input.totalOutUsdt || 0) + (input.remainingUsdt || 0), 2)} U</text>`
+          : `<text x="58" y="374" class="clbl">NET PROFIT (กำไรสุทธิ)</text>
+             <text x="58" y="424" class="gold">${pSign}${fmtClean(Math.abs(input.netProfitThb), 0)} THB</text>`
+      }
 
       <rect x="292" y="344" width="236" height="112" rx="16" fill="#08162a" fill-opacity="0.92" stroke="#44d895" stroke-opacity="0.7" stroke-width="2"/>
       <text x="310" y="374" class="clbl">SELL RATE (เรทขาย)</text>
@@ -313,7 +320,6 @@ export function buildGiantLedgerHudSvg(input: GiantLedgerBannerInput): Buffer {
  */
 export function buildLiveHudSvg(data: LiveBannerData): Buffer {
   const room = data.room || "CE VAULT";
-
   if (data.kind === "OCR_RESULT") {
     return buildGiantTxHudSvg(
       {
@@ -358,6 +364,7 @@ export function buildLiveHudSvg(data: LiveBannerData): Buffer {
       totalOutUsdt: data.totalOutUsdt ?? 0,
       remainingUsdt: data.remainingUsdt ?? 0,
       netProfitThb: data.netProfitThb ?? 0,
+      hideProfit: data.hideProfit,
       sellRate: data.sellRate ?? data.rate ?? 0,
       txCount: data.txCount ?? 0,
       updatedAt: data.updatedAt || "LIVE",

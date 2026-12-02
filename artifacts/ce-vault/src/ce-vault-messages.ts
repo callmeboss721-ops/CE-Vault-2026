@@ -59,6 +59,9 @@ export interface TxCardInput {
   blocked?: boolean;
   alertLine?: string;
   media?: VaultMediaKey;
+  /** กระเป๋ารับเหรียญของลูกค้าประจำห้อง (แตะคัดลอก 1 คลิก) */
+  customerWallet?: string;
+  customerWalletNet?: string;
   /** สรุปยอดสะสมของห้องวันนี้ (แสดงท้ายการ์ดธุรกรรมทุกใบ) */
   todayInThb?: number;
   todaySentUsdt?: number;
@@ -94,6 +97,7 @@ export interface TodaySummaryInput {
   remainingUsdt: number;
   remainingThb: number;
   netProfitThb: number;
+  hideProfit?: boolean;
   operators?: TodaySummaryOperator[];
 }
 
@@ -193,14 +197,23 @@ export function formatTodaySummaryCard(s: TodaySummaryInput): TelegramCardPayloa
       ? `⏳ ค้างส่ง: <code>${fmtClean(s.remainingUsdt)}</code> <b>USDT</b> <i>(≈ ${fmtClean(s.remainingThb, 0)} THB)</i>`
       : `✅ ค้างส่ง: <b>0 USDT (เคลียร์ครบทุกบิล)</b>`;
 
+  const mainKpiRows = [
+    `💰 ยอดรับเงินบาทวันนี้: <b>${fmtClean(s.totalInThb)} THB</b>`,
+    `💱 เรทประจำห้อง: <b>${fmtClean(s.sellRate)} THB/USDT</b>`,
+    `🎯 ยอดต้องส่งรวม: <b>${fmtClean(s.shouldSendUsdt)} USDT</b>`,
+    `📤 ยอดส่ง USDT วันนี้: <b>${fmtClean(s.sentUsdt)} USDT</b>`,
+    remainBadge,
+    ...(s.hideProfit ? [] : [`🏆 กำไรสุทธิ: <b>${profitSign}${fmtClean(Math.abs(s.netProfitThb))} THB</b>`]),
+  ];
+
   const lines: string[] = [
     headerLine("ยอดวันนี้", s.room),
     `🕐 ${escapeHtml(s.timestamp)}`,
-    `<blockquote>💰 ยอดรับเงินบาทวันนี้: <b>${fmtClean(s.totalInThb)} THB</b>\n💱 เรทประจำห้อง: <b>${fmtClean(s.sellRate)} THB/USDT</b>\n🎯 ยอดต้องส่งรวม: <b>${fmtClean(s.shouldSendUsdt)} USDT</b>\n📤 ยอดส่ง USDT วันนี้: <b>${fmtClean(s.sentUsdt)} USDT</b>\n${remainBadge}\n🏆 กำไรสุทธิ: <b>${profitSign}${fmtClean(Math.abs(s.netProfitThb))} THB</b></blockquote>`,
+    `<blockquote>${mainKpiRows.join("\n")}</blockquote>`,
     `<blockquote expandable>📥 <b>บิลรับเข้า (${fmtClean(s.incomingCount, 0)})</b>\n${inLines.join("\n")}\n\n📤 <b>บิลโอนออก (${fmtClean(s.outgoingCount, 0)})</b>\n${outLines.join("\n")}</blockquote>`,
   ];
 
-  if (s.operators && s.operators.length > 0) {
+  if (!s.hideProfit && s.operators && s.operators.length > 0) {
     const medals = ["🥇", "🥈", "🥉"];
     const opRows = s.operators.slice(0, 3).map((op, idx) => {
       const sign = op.netThb >= 0 ? "+" : "-";
@@ -281,10 +294,21 @@ export function formatTxCard(s: TxCardInput): TelegramCardPayload {
     ? `⏳ ค้างโอน: <code>${fmtClean(remain)}</code> <b>USDT</b>${sent > 0 ? ` <i>(ส่งแล้ว ${fmtClean(sent)})</i>` : ""}`
     : `✅ โอนแล้ว: <b>${fmtClean(sent || expected)} USDT (ครบถ้วน)</b>`;
 
+  const txRows = [
+    `💵 ยอดโอนเข้า: <b>${fmtClean(thb)} THB</b>  <i>(เรท ${fmtClean(rate)})</i>`,
+    `🎯 ยอดเหรียญสุทธิ: <code>${fmtClean(expected)}</code> <b>USDT</b>`,
+    remainLine,
+    `🏦 บัญชีรับ: <b>${bank}</b> · <code>${escapeHtml(s.account || "—")}</code>`,
+  ];
+  if (s.customerWallet) {
+    const netLabel = s.customerWalletNet ? ` (${escapeHtml(s.customerWalletNet)})` : "";
+    txRows.push(`💎 กระเป๋าลูกค้า${netLabel}: <code>${escapeHtml(s.customerWallet)}</code>`);
+  }
+
   const lines: string[] = [
     headerLine(s.id ? `บิล ${s.id}` : "รายการสลิป", s.room),
     `<b>${escapeHtml(s.statusLine)}</b>${s.slipTime ? ` · 🕐 ${escapeHtml(s.slipTime)}` : ""}`,
-    `<blockquote>💵 ยอดโอนเข้า: <b>${fmtClean(thb)} THB</b>  <i>(เรท ${fmtClean(rate)})</i>\n🎯 ยอดเหรียญสุทธิ: <code>${fmtClean(expected)}</code> <b>USDT</b>\n${remainLine}\n🏦 บัญชีรับ: <b>${bank}</b> · <code>${escapeHtml(s.account || "—")}</code></blockquote>`,
+    `<blockquote>${txRows.join("\n")}</blockquote>`,
   ];
 
   if (s.alertLine) {
@@ -634,12 +658,19 @@ export const CE_TEMPLATES = {
     const pendingVal = Number(s.usdt_expected ?? 0);
     const remainUsdt = Math.max(0, pendingVal);
     const remainThb = Math.round(remainUsdt * Number(s.rate || 0));
+    const rows = [
+      `💰 ยอดรับรวม: <b>${fmtClean(s.thb, 0)}</b> / ${fmtClean(s.limit, 0)} THB`,
+      `💱 เรทประจำห้อง: <b>${fmtClean(s.rate)} THB/USDT</b>`,
+      `📤 ส่งแล้ว: <b>${fmtClean(s.usdt)} USDT</b>`,
+      `⏳ คงเหลือ: <code>${fmtClean(remainUsdt)}</code> <b>USDT</b>${shortVal > 0 ? ` <i>(ขาด ${fmtClean(shortVal)})</i>` : remainThb > 0 ? ` <i>(≈ ${fmtClean(remainThb, 0)} THB)</i>` : ""}`,
+      ...(s.hideProfit ? [] : [`🏆 กำไรสุทธิ: <b>+${fmtClean(s.profit)} THB</b>`]),
+    ];
     return {
       media: "summary.mp4",
       parse_mode: "HTML",
       text: [
         headerLine("สรุปยอดรอบ", s.cycle_current),
-        `<blockquote>💰 ยอดรับรวม: <b>${fmtClean(s.thb, 0)}</b> / ${fmtClean(s.limit, 0)} THB\n💱 เรทประจำห้อง: <b>${fmtClean(s.rate)} THB/USDT</b>\n📤 ส่งแล้ว: <b>${fmtClean(s.usdt)} USDT</b>\n⏳ คงเหลือ: <code>${fmtClean(remainUsdt)}</code> <b>USDT</b>${shortVal > 0 ? ` <i>(ขาด ${fmtClean(shortVal)})</i>` : remainThb > 0 ? ` <i>(≈ ${fmtClean(remainThb, 0)} THB)</i>` : ""}\n🏆 กำไรสุทธิ: <b>+${fmtClean(s.profit)} THB</b></blockquote>`,
+        `<blockquote>${rows.join("\n")}</blockquote>`,
         FOOTER_LINE,
       ].join("\n"),
     };

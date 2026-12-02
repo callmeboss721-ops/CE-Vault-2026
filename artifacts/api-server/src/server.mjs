@@ -98,6 +98,16 @@ import {
   buildAutoWalletTransferCard,
 } from './ce-vault-wallet-watcher.mjs';
 import {
+  normalizeAdminEntry,
+  checkTelegramAdminAccess,
+  clearAdminCacheForChat,
+  parseCustomerWalletInput,
+  buildCustomerWalletStatusCard,
+  buildCustomerWalletPendingCard,
+  buildCustomerWalletBoundCard,
+  buildAdminListCard,
+} from './ce-vault-admin-wallet.mjs';
+import {
   loadBotFleet,
   saveBotFleet,
   sanitizeBot,
@@ -383,12 +393,14 @@ function buildRoomSummaryPayload(state, chatId, mode = 'summary') {
   // Live Data Banner (TODAY_LEDGER) — ตัวเลขจริงชุดเดียวกับแคปชัน
   const ledgerActive = roomTxs.filter((t) => activeInStatuses.has(t.status));
   const ledgerShould = ledgerActive.reduce((sum, t) => sum + Number(t.usdtExpected || 0), 0);
+  const hideProfit = !isMainOps;
   const liveBanner = {
     kind: 'TODAY_LEDGER',
     room: liveRoomTag(isMainOps ? state.cycle : room?.title || state.cycle),
     totalInThb: Math.round(usedThb),
     totalOutUsdt: Number(sentUsdt.toFixed(2)),
     netProfitThb: Math.round(profitThb),
+    hideProfit,
     remainingUsdt: Math.max(0, Number((ledgerShould - sentUsdt).toFixed(2))),
     sellRate,
     txCount: ledgerActive.length,
@@ -447,6 +459,7 @@ function buildRoomSummaryPayload(state, chatId, mode = 'summary') {
       remainingUsdt,
       remainingThb: remainingUsdtThb,
       netProfitThb: profitThb,
+      hideProfit,
       operators,
     }));
   }
@@ -461,6 +474,7 @@ function buildRoomSummaryPayload(state, chatId, mode = 'summary') {
       usdt_expected: Number((pendingUsdt + shortUsdt).toFixed(2)),
       usdt_short: Number(shortUsdt.toFixed(2)),
       profit: profitThb,
+      hideProfit,
       rate: sellRate,
     }));
   }
@@ -550,19 +564,41 @@ function getRoomDailyTotals(chatId) {
   };
 }
 
+function getRoomCustomerWallet(chatId) {
+  const key = String(chatId || '').trim();
+  const isMainOps = !key || key === String(CFG.integrations.telegram.chatId || '');
+  const room = key && state.rooms?.[key] ? state.rooms[key] : null;
+  if (room?.customerWallet?.address) return room.customerWallet;
+  if (isMainOps && state.customerWallet?.address) return state.customerWallet;
+  return null;
+}
+
 function withDailyTotalsCard(payload, chatId) {
   if (!payload || typeof payload.text !== 'string') return payload;
-  if (payload.text.includes('สรุปยอดสะสมห้องวันนี้') || payload.text.includes('สรุปยอดห้องวันนี้')) {
-    return payload;
+  let text = payload.text;
+  const cw = getRoomCustomerWallet(chatId);
+  if (cw?.address && !text.includes('กระเป๋าลูกค้า')) {
+    const cwLine = `💎 กระเป๋าลูกค้า${cw.network ? ` (${escapeHtml(cw.network)})` : ''}: <code>${escapeHtml(cw.address)}</code>`;
+    if (text.includes('🏦 บัญชีรับ:')) {
+      text = text.replace(/(🏦 บัญชีรับ:[^\n<]*)(<\/blockquote>)/, `$1\n${cwLine}$2`);
+    } else if (text.includes('◈ <i>CE VAULT · Automated OTC Desk</i>')) {
+      text = text.replace(
+        '◈ <i>CE VAULT · Automated OTC Desk</i>',
+        `<blockquote>${cwLine}</blockquote>\n◈ <i>CE VAULT · Automated OTC Desk</i>`
+      );
+    }
+  }
+  if (text.includes('สรุปยอดสะสมห้องวันนี้') || text.includes('สรุปยอดห้องวันนี้')) {
+    return { ...payload, text };
   }
   const totals = getRoomDailyTotals(chatId);
   const block = buildDailyTotalsLines(totals);
-  if (block.length === 0) return payload;
+  if (block.length === 0) return { ...payload, text };
   const footer = '◈ <i>CE VAULT · Automated OTC Desk</i>';
-  if (payload.text.includes(footer)) {
-    return { ...payload, text: payload.text.replace(footer, [...block, footer].join('\n')) };
+  if (text.includes(footer)) {
+    return { ...payload, text: text.replace(footer, [...block, footer].join('\n')) };
   }
-  return { ...payload, text: [payload.text, ...block].join('\n') };
+  return { ...payload, text: [text, ...block].join('\n') };
 }
 
 function liveTxData(kind, tx, roomLabel, chatId) {
@@ -1000,8 +1036,32 @@ const stalledMonitor = new StalledBillMonitor(Number(process.env.CE_STALLED_MINU
 const crossRoomGuard = new CrossRoomSlipGuard(Array.isArray(state.slipGuardRecords) ? state.slipGuardRecords : []);
 const pendingThbEdits = new Map();
 const pendingQuickCommands = new Map();
+const pendingWalletBinds = new Map();
 const bankRotationMonitor = new BankRotationMonitor(Number(process.env.CE_ROTATE_WARN_PCT || 85));
 const walletWatcher = new MultiChainWalletWatcher(Array.isArray(state.seenWalletHashes) ? state.seenWalletHashes : []);
+
+function listRoomCustomerWallets() {
+  const out = [];
+  const mainChatId = String(CFG.integrations.telegram.chatId || '').trim();
+  if (state.customerWallet?.address) {
+    out.push({
+      chatId: mainChatId || 'MAIN',
+      title: `${state.cycle} (ห้องหลัก Desk)`,
+      customerWallet: state.customerWallet,
+    });
+  }
+  for (const [cid, r] of Object.entries(state.rooms || {})) {
+    if (mainChatId && cid === mainChatId && state.customerWallet?.address) continue;
+    if (r?.customerWallet?.address || r?.title) {
+      out.push({
+        chatId: cid,
+        title: r.title || cid,
+        customerWallet: r.customerWallet || null,
+      });
+    }
+  }
+  return out;
+}
 
 function getActiveWatchedWallets() {
   const fromEnv = String(process.env.CE_WATCH_WALLETS || '')
@@ -1699,6 +1759,8 @@ const server = http.createServer(async (req, res) => {
         rateSpread: CFG.rateSpread,
         rateMode: state.rateMode || 'manual',
         customBotNotice: CFG.customBotNotice || '',
+        adminWhitelist: CFG.adminWhitelist || [],
+        roomWallets: listRoomCustomerWallets(),
         telegram: {
           enabled: CFG.integrations.telegram.enabled,
           hasToken: Boolean(CFG.integrations.telegram.token),
@@ -1706,6 +1768,7 @@ const server = http.createServer(async (req, res) => {
           chatId: CFG.integrations.telegram.chatId,
           botInfo: CFG.botInfo,
           customBotNotice: CFG.customBotNotice || '',
+          adminWhitelist: CFG.adminWhitelist || [],
           notifyEvents: CFG.notifyEvents,
           deliveryLog: CFG.deliveryLog || [],
         },
@@ -1729,6 +1792,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (typeof body.customBotNotice === 'string') {
         updates.customBotNotice = body.customBotNotice.trim().slice(0, 220);
+      }
+      if (Array.isArray(body.adminWhitelist)) {
+        updates.adminWhitelist = body.adminWhitelist.map(normalizeAdminEntry).filter(Boolean);
+        clearAdminCacheForChat();
       }
       if (body.notifyEvents && typeof body.notifyEvents === 'object') {
         updates.notifyEvents = body.notifyEvents;
@@ -1754,6 +1821,8 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         rateSpread: CFG.rateSpread,
         customBotNotice: CFG.customBotNotice || '',
+        adminWhitelist: CFG.adminWhitelist || [],
+        roomWallets: listRoomCustomerWallets(),
         telegram: {
           enabled: CFG.integrations.telegram.enabled,
           hasToken: Boolean(CFG.integrations.telegram.token),
@@ -1761,10 +1830,50 @@ const server = http.createServer(async (req, res) => {
           chatId: CFG.integrations.telegram.chatId,
           botInfo: CFG.botInfo,
           customBotNotice: CFG.customBotNotice || '',
+          adminWhitelist: CFG.adminWhitelist || [],
           notifyEvents: CFG.notifyEvents,
           deliveryLog: CFG.deliveryLog || [],
         },
       });
+    }
+
+    // Manage bound customer wallet per room from Web Operator Desk
+    if (req.method === 'POST' && pathname === '/api/dashboard/customer-wallet') {
+      const body = await parseJsonBody(req);
+      const targetKey = String(body.chatId || CFG.integrations.telegram.chatId || 'MAIN').trim();
+      const isMain = !targetKey || targetKey === 'MAIN' || targetKey === String(CFG.integrations.telegram.chatId || '');
+      const act = String(body.action || 'set').toLowerCase();
+
+      if (act === 'clear') {
+        if (isMain) state.customerWallet = null;
+        if (targetKey && targetKey !== 'MAIN' && state.rooms?.[targetKey]) {
+          state.rooms[targetKey].customerWallet = null;
+        }
+        saveState(state);
+        return sendJson(res, 200, { ok: true, cleared: true, roomWallets: listRoomCustomerWallets() });
+      }
+
+      const parsed = parseCustomerWalletInput(String(body.walletInput || ''));
+      if (!parsed.ok || !parsed.address || !parsed.network) {
+        return sendJson(res, 400, { ok: false, error: 'invalid_wallet', message: parsed.error || 'รูปแบบกระเป๋าไม่ถูกต้อง' });
+      }
+      const record = {
+        network: parsed.network,
+        address: parsed.address,
+        isOnChain: Boolean(parsed.isOnChain),
+        updatedBy: 'Web Desk',
+        updatedAt: `${nowHHMM()} น.`,
+      };
+      if (isMain) state.customerWallet = record;
+      if (targetKey && targetKey !== 'MAIN') {
+        const room = getRoom(state, targetKey);
+        if (typeof body.roomTitle === 'string' && body.roomTitle.trim()) {
+          room.title = body.roomTitle.trim();
+        }
+        room.customerWallet = record;
+      }
+      saveState(state);
+      return sendJson(res, 200, { ok: true, customerWallet: record, roomWallets: listRoomCustomerWallets() });
     }
 
     // Verify Telegram Bot Token via real getMe call
@@ -2604,12 +2713,85 @@ const server = http.createServer(async (req, res) => {
       const cb = update?.callback_query;
       if (cb?.id && cb?.message?.chat?.id) {
         const cbChatId = String(cb.message.chat.id);
+        const cbChatType = String(cb.message.chat.type || '');
         const cbMsgId = cb.message.message_id;
         const origCaption = String(cb.message.caption || cb.message.text || '');
         const data = String(cb.data || '');
         const cbActor = cb?.from?.first_name || cb?.from?.username || 'OPERATOR';
         const room = getRoom(state, cbChatId);
         const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
+
+        // Customer-allowed read-only buttons; all mutating buttons require Admin Guard
+        const isCustomerSafeCb =
+          data === 'pin:show' ||
+          data === 'rate:refresh' ||
+          data === 'summary:show' ||
+          data === 'status:refresh' ||
+          data.startsWith('tx:receipt:');
+
+        if (!isCustomerSafeCb) {
+          const adm = await checkTelegramAdminAccess({
+            token: CFG.integrations.telegram.token,
+            chatId: cbChatId,
+            chatType: cbChatType,
+            mainOpsChatId: CFG.integrations.telegram.chatId,
+            whitelist: CFG.adminWhitelist || [],
+            fromUser: cb.from,
+          });
+          if (!adm.allowed) {
+            await answerCallbackQuery(
+              CFG,
+              cb.id,
+              '🔒 เฉพาะแอดมินประจำห้องเท่านั้นที่กดปุ่มจัดการรายการได้ครับ',
+              true
+            );
+            return sendJson(res, 200, { ok: true, handled: 'cb-admin-denied', data });
+          }
+        }
+
+        // 0-wbind. Customer Receiving Wallet 1-Tap Admin Approval: wbind:(ok|cancel):<bindId>
+        const wbindMatch = data.match(/^wbind:(ok|cancel):(.+)$/);
+        if (wbindMatch) {
+          const [, wAct, bindId] = wbindMatch;
+          const pending = pendingWalletBinds.get(bindId);
+          if (!pending) {
+            await answerCallbackQuery(CFG, cb.id, '⚠️ คำขอผูกกระเป๋านี้หมดอายุหรือดำเนินการไปแล้ว', true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-wbind-missing' });
+          }
+          pendingWalletBinds.delete(bindId);
+          if (wAct === 'cancel') {
+            await answerCallbackQuery(CFG, cb.id, '✕ ปฏิเสธการเปลี่ยนกระเป๋าแล้ว');
+            await updateCardInPlace(
+              cbChatId,
+              cbMsgId,
+              `◈ <b>CE VAULT · ปฏิเสธคำขอผูกกระเป๋า</b>\n<blockquote>แอดมิน <b>${escapeHtml(cbActor)}</b> ปฏิเสธคำขอผูกกระเป๋า <code>${escapeHtml(pending.address)}</code></blockquote>`,
+              { inline_keyboard: [] }
+            );
+            return sendJson(res, 200, { ok: true, handled: 'cb-wbind-cancel' });
+          }
+          const prevAddr = room.customerWallet?.address || (isMainOpsCb ? state.customerWallet?.address : '');
+          const record = {
+            network: pending.network,
+            address: pending.address,
+            isOnChain: Boolean(pending.isOnChain),
+            updatedBy: cbActor,
+            updatedAt: `${nowHHMM()} น.`,
+          };
+          room.customerWallet = record;
+          if (isMainOpsCb) state.customerWallet = record;
+          saveState(state);
+          const roomLabel = liveRoomTag(liveRoomLabelFor(cbChatId));
+          const boundText = buildCustomerWalletBoundCard({
+            roomLabel,
+            network: record.network,
+            address: record.address,
+            approvedBy: cbActor,
+            previousAddress: prevAddr,
+          });
+          await answerCallbackQuery(CFG, cb.id, `✅ ยืนยันผูกกระเป๋า ${record.network} เรียบร้อย`);
+          const edited = await updateCardInPlace(cbChatId, cbMsgId, boundText, rateAndSummaryKeyboard());
+          return sendJson(res, 200, { ok: true, handled: 'cb-wbind-ok', customerWallet: record, edited });
+        }
 
         // 0-bank-rotate. Auto-Switch Bank Rotation: bank:rotate:<room>:<nextCode>
         const bankRotateMatch = data.match(/^bank:rotate:(.+):([A-Za-z0-9]+)$/);
@@ -3500,13 +3682,30 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // 1. Auto-format & re-pin when someone pins a raw bank message in Telegram
+      const chatType = String(msg?.chat?.type || '');
+      let cachedMsgAdmin = null;
+      const isMsgAdmin = async () => {
+        if (cachedMsgAdmin !== null) return cachedMsgAdmin;
+        const r = await checkTelegramAdminAccess({
+          token: CFG.integrations.telegram.token,
+          chatId,
+          chatType,
+          mainOpsChatId: CFG.integrations.telegram.chatId,
+          whitelist: CFG.adminWhitelist || [],
+          fromUser: msg?.from,
+        });
+        cachedMsgAdmin = Boolean(r.allowed);
+        return cachedMsgAdmin;
+      };
+
+      // 1. Auto-format & re-pin when an admin pins a raw bank message in Telegram
       const pinnedRaw = msg?.pinned_message?.text || msg?.pinned_message?.caption || '';
       if (
         pinnedRaw &&
         !pinnedRaw.includes('บัญชีรับเงินวันนี้') &&
         !pinnedRaw.includes('RECEIVING ACCOUNT') &&
-        !pinnedRaw.includes('ข้อมูลบัญชีรับเงิน')
+        !pinnedRaw.includes('ข้อมูลบัญชีรับเงิน') &&
+        (await isMsgAdmin())
       ) {
         const parsed = parseSmartPinText(pinnedRaw, room.limitThb || state.limitThb);
         if (parsed) {
@@ -3563,12 +3762,12 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, handled: 'slip-batched' });
       }
 
-      // 1b. Handle ForceReply for 1-Tap Quick Fix (tx:edit_thb:<id>)
+      // 1b. Handle ForceReply for 1-Tap Quick Fix (tx:edit_thb:<id>) — Admin only
       const rawText = String(msg?.text || '').trim();
       const replyToId = msg?.reply_to_message?.message_id;
       const editKey = replyToId ? `${chatId}:${replyToId}` : null;
       const editSession = editKey ? pendingThbEdits.get(editKey) : null;
-      if (editSession && rawText && !rawText.startsWith('/')) {
+      if (editSession && rawText && !rawText.startsWith('/') && (await isMsgAdmin())) {
         const applied = applyEditedThbReply(rawText, editSession);
         if (!applied.ok) {
           await sendTelegramPayload(
@@ -3613,10 +3812,10 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // 1c. Quick +/- THB & USDT & =rate commands (เฉพาะข้อความจากผู้ใช้ที่ไม่ใช่บอท)
+      // 1c. Quick +/- THB & USDT & =rate commands (เฉพาะแอดมินประจำห้องเท่านั้น)
       if (!msg?.from?.is_bot && rawText) {
         const quickParsed = parseQuickCommand(rawText);
-        if (quickParsed) {
+        if (quickParsed && (await isMsgAdmin())) {
           const roomRate = Number(room.rate || state.rate || 34);
           const curRemaining = getRoomRemainingUsdt(chatId);
           const equivalentAmount =
@@ -3655,18 +3854,16 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // 1d. TRON (TRC20) TxID Auto-Settle: วาง TxID หรือลิงก์ TronScan ในห้อง
+      // 1d. TRON (TRC20) TxID Auto-Settle: แอดมินวาง TxID หรือลิงก์ TronScan ในห้อง
       if (!msg?.from?.is_bot && rawText) {
         const tronHash = extractTronTxHash(rawText);
-        if (tronHash) {
+        if (tronHash && (await isMsgAdmin())) {
           const v = await verifyTronTrc20Transfer(tronHash);
           if (!v.ok || !v.amountUsdt) {
             await sendTelegramPayload(
               CFG,
               {
-                text: `⚠️ <b>ตรวจสอบ TxID ไม่สำเร็จ</b>
-<code>${escapeHtml(tronHash.slice(0, 16))}…</code>
-${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
+                text: `◈ <b>CE VAULT · ตรวจสอบ TxID ไม่สำเร็จ</b>\n<blockquote><code>${escapeHtml(tronHash.slice(0, 16))}…</code>\n${escapeHtml(v.error || 'ไม่พบข้อมูล')}</blockquote>`,
                 parse_mode: 'HTML',
               },
               { event: 'tron-verify-fail', overrideChatId: chatId }
@@ -3674,9 +3871,11 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
             return sendJson(res, 200, { ok: true, handled: 'tron-verify-fail', txHash: tronHash });
           }
 
-          const isMainOpsChat = String(chatId) === String(CFG.integrations.telegram.chatId);
+          const matchedCustChat = findRoomChatIdByCustomerWallet(v.toAddress) || chatId;
+          const settleChatId = isMainOpsChat && matchedCustChat ? matchedCustChat : chatId;
+          const isMainSettle = String(settleChatId) === String(CFG.integrations.telegram.chatId);
           const openBills = state.transactions.filter(
-            (t) => ['READY', 'PENDING', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === String(chatId) : isMainOpsChat)
+            (t) => ['READY', 'PENDING', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === String(settleChatId) : isMainSettle)
           );
           const exact = openBills.find((t) => Math.abs((t.usdtExpected - t.usdtSent) - v.amountUsdt) <= 0.5);
           const targets = exact ? [exact] : [...openBills].reverse();
@@ -3717,18 +3916,18 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
             `◈ <i>CE VAULT · Automated OTC Desk</i>`,
           ].join('\n');
 
-          const enrichedTronPayload = withDailyTotalsCard({ text, parse_mode: 'HTML' }, chatId);
+          const enrichedTronPayload = withDailyTotalsCard({ text, parse_mode: 'HTML' }, settleChatId);
           if (primaryTx && settledList.length > 0 && LIVE_BANNER_MODE !== 'off') {
             await sendLiveBannerCard(
-              liveTxData('TX_SETTLED', primaryTx, liveRoomLabelFor(chatId), chatId),
+              liveTxData('TX_SETTLED', primaryTx, liveRoomLabelFor(settleChatId), settleChatId),
               enrichedTronPayload,
-              { chatId, replyMarkup: rateAndSummaryKeyboard(), event: 'tron-auto-settle', effectId: TG_EFFECTS.party }
+              { chatId: settleChatId, replyMarkup: rateAndSummaryKeyboard(), event: 'tron-auto-settle', effectId: TG_EFFECTS.party }
             );
           } else {
             await sendTelegramPayload(
               CFG,
               { ...enrichedTronPayload, media: settledList.length > 0 ? 'settled.mp4' : 'in.mp4' },
-              { event: 'tron-auto-settle', overrideChatId: chatId, replyMarkup: rateAndSummaryKeyboard() }
+              { event: 'tron-auto-settle', overrideChatId: settleChatId, replyMarkup: rateAndSummaryKeyboard() }
             );
           }
           return sendJson(res, 200, {
@@ -3783,6 +3982,14 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
             event: 'webhook-pin-show',
           });
           return sendJson(res, 200, { ok: true, handled: 'pin-show', sent });
+        }
+
+        if (!(await isMsgAdmin())) {
+          const sent = await sendReply(
+            `🔒 <b>เฉพาะแอดมินประจำห้องเท่านั้นที่ตั้งบัญชี PIN ใหม่ได้</b>\n<i>พิมพ์ <code>/pin</code> เพื่อดูบัญชีรับเงินปัจจุบัน</i>`,
+            'webhook-pin-denied'
+          );
+          return sendJson(res, 200, { ok: true, handled: 'pin-denied', sent });
         }
 
         const parsed = parseSmartPinText(arg, room.limitThb || state.limitThb);
@@ -3863,6 +4070,16 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
             `🕐 ${nowHHMM()} น. · <i>พิมพ์ <code>/calc 50000</code> ออกใบเสนอราคาด่วน</i>`,
           ].join('\n');
         };
+
+        if (arg) {
+          if (!(await isMsgAdmin())) {
+            const sent = await sendReply(
+              `🔒 <b>เฉพาะแอดมินประจำห้องเท่านั้นที่ปรับเรทห้องได้</b>\n<i>พิมพ์ <code>/rate</code> เพื่อเช็กเรทปัจจุบัน</i>`,
+              'webhook-rate-denied'
+            );
+            return sendJson(res, 200, { ok: true, handled: 'rate-denied', sent });
+          }
+        }
 
         if (arg.toLowerCase() === 'auto') {
           room.rateMode = 'auto';
@@ -4050,9 +4267,154 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         return sendJson(res, 200, { ok: true, handled: cmd, sent: banner });
       }
 
+      if (cmd === 'setwallet' || cmd === 'cwallet' || cmd === 'mywallet') {
+        const roomLabel = liveRoomTag(liveRoomLabelFor(chatId));
+        const curCw = getRoomCustomerWallet(chatId);
+        if (!arg) {
+          const sent = await sendReply(buildCustomerWalletStatusCard(roomLabel, curCw), 'webhook-setwallet-status');
+          return sendJson(res, 200, { ok: true, handled: 'setwallet-status', customerWallet: curCw, sent });
+        }
+
+        const cleanArg = arg.trim();
+        if (/^(clear|del|remove|reset)$/i.test(cleanArg)) {
+          if (!(await isMsgAdmin())) {
+            const sent = await sendReply('🔒 <b>เฉพาะแอดมินประจำห้องเท่านั้นที่ลบกระเป๋าผูกประจำห้องได้</b>', 'webhook-setwallet-denied');
+            return sendJson(res, 200, { ok: true, handled: 'setwallet-denied', sent });
+          }
+          room.customerWallet = null;
+          if (isMainOpsChat) state.customerWallet = null;
+          saveState(state);
+          const sent = await sendReply(
+            `◈ <b>CE VAULT · ล้างกระเป๋ารับเหรียญประจำห้องแล้ว</b> · <code>${escapeHtml(roomLabel)}</code>`,
+            'webhook-setwallet-clear'
+          );
+          return sendJson(res, 200, { ok: true, handled: 'setwallet-clear', sent });
+        }
+
+        const parsedCw = parseCustomerWalletInput(cleanArg);
+        if (!parsedCw.ok || !parsedCw.address || !parsedCw.network) {
+          const sent = await sendReply(
+            `◈ <b>CE VAULT · รูปแบบกระเป๋าไม่ถูกต้อง</b>\n<blockquote>${escapeHtml(parsedCw.error || 'กรุณาตรวจสอบเลขกระเป๋าอีกครั้ง')}\n• TRC20: <code>/setwallet T...</code>\n• BEP20/ERC20: <code>/setwallet 0x... bep20</code>\n• UID เว็บเทรด: <code>/setwallet binance 123456789</code></blockquote>`,
+            'webhook-setwallet-invalid'
+          );
+          return sendJson(res, 200, { ok: true, handled: 'setwallet-invalid', sent });
+        }
+
+        const actorName = [msg?.from?.first_name, msg?.from?.last_name].filter(Boolean).join(' ') || msg?.from?.username || 'Member';
+        if (await isMsgAdmin()) {
+          const prevAddr = curCw?.address || '';
+          const record = {
+            network: parsedCw.network,
+            address: parsedCw.address,
+            isOnChain: Boolean(parsedCw.isOnChain),
+            updatedBy: actorName,
+            updatedAt: `${nowHHMM()} น.`,
+          };
+          room.customerWallet = record;
+          if (isMainOpsChat) state.customerWallet = record;
+          saveState(state);
+          const sent = await sendReply(
+            buildCustomerWalletBoundCard({
+              roomLabel,
+              network: record.network,
+              address: record.address,
+              approvedBy: actorName,
+              previousAddress: prevAddr,
+            }),
+            'webhook-setwallet-bound'
+          );
+          return sendJson(res, 200, { ok: true, handled: 'setwallet-bound', customerWallet: record, sent });
+        }
+
+        // Non-admin customer submission -> require 1-tap Admin Confirmation!
+        for (const [k, v] of pendingWalletBinds.entries()) {
+          if (Date.now() - v.createdAt > 60 * 60 * 1000) pendingWalletBinds.delete(k);
+        }
+        const bindId = `W${Date.now().toString(36).toUpperCase().slice(-5)}${Math.floor(Math.random() * 36).toString(36).toUpperCase()}`;
+        pendingWalletBinds.set(bindId, {
+          chatId,
+          network: parsedCw.network,
+          address: parsedCw.address,
+          isOnChain: Boolean(parsedCw.isOnChain),
+          requestedBy: actorName,
+          createdAt: Date.now(),
+        });
+        const pendingCard = buildCustomerWalletPendingCard({
+          bindId,
+          roomLabel,
+          network: parsedCw.network,
+          address: parsedCw.address,
+          requestedBy: actorName,
+          previousAddress: curCw?.address,
+        });
+        const sent = await sendTelegramDetailed(CFG, pendingCard.text, {
+          event: 'webhook-setwallet-pending',
+          overrideChatId: chatId,
+          replyMarkup: pendingCard.reply_markup,
+        });
+        return sendJson(res, 200, { ok: true, handled: 'setwallet-pending', bindId, sent });
+      }
+
+      if (cmd === 'admin' || cmd === 'admins') {
+        const parts = arg.split(/\s+/).filter(Boolean);
+        const sub = (parts[0] || '').toLowerCase();
+        const callerAdmin = await isMsgAdmin();
+        if (!sub || sub === 'list') {
+          if (!callerAdmin && !isMainOpsChat && (CFG.adminWhitelist || []).length > 0) {
+            const sent = await sendReply(
+              `🔒 <b>เฉพาะแอดมินเท่านั้นที่จัดการรายชื่อผู้ดูแลได้</b>\n🆔 ไอดีของคุณ: <code>${escapeHtml(String(msg?.from?.id || '-'))}</code>`,
+              'webhook-admin-denied'
+            );
+            return sendJson(res, 200, { ok: true, handled: 'admin-denied', sent });
+          }
+          const sent = await sendReply(
+            buildAdminListCard(CFG.adminWhitelist || [], msg?.from?.id, msg?.from?.username),
+            'webhook-admin-list'
+          );
+          return sendJson(res, 200, { ok: true, handled: 'admin-list', whitelist: CFG.adminWhitelist || [], sent });
+        }
+
+        if (!callerAdmin && !isMainOpsChat) {
+          const sent = await sendReply('🔒 <b>เฉพาะแอดมินเท่านั้นที่เพิ่มหรือลบรายชื่อผู้ดูแลได้</b>', 'webhook-admin-denied');
+          return sendJson(res, 200, { ok: true, handled: 'admin-denied', sent });
+        }
+
+        const targets = parts.slice(1).map(normalizeAdminEntry).filter(Boolean);
+        if (targets.length === 0) {
+          const sent = await sendReply(
+            `⚠️ กรุณาระบุ @username หรือ User ID เช่น <code>/admin add @operator1</code>`,
+            'webhook-admin-invalid'
+          );
+          return sendJson(res, 200, { ok: true, handled: 'admin-invalid', sent });
+        }
+
+        const currentSet = new Set((CFG.adminWhitelist || []).map(normalizeAdminEntry).filter(Boolean));
+        if (sub === 'add') {
+          for (const t of targets) currentSet.add(t);
+        } else if (sub === 'del' || sub === 'remove' || sub === 'rm') {
+          for (const t of targets) currentSet.delete(t);
+        } else {
+          const sent = await sendReply(`⚠️ ใช้คำสั่ง <code>/admin add @username</code> หรือ <code>/admin del @username</code>`, 'webhook-admin-invalid');
+          return sendJson(res, 200, { ok: true, handled: 'admin-invalid', sent });
+        }
+
+        const updatedList = [...currentSet];
+        saveRuntimeSettings(CFG, { adminWhitelist: updatedList });
+        clearAdminCacheForChat();
+        const sent = await sendReply(
+          buildAdminListCard(CFG.adminWhitelist || [], msg?.from?.id, msg?.from?.username),
+          `webhook-admin-${sub}`
+        );
+        return sendJson(res, 200, { ok: true, handled: `admin-${sub}`, whitelist: CFG.adminWhitelist, sent });
+      }
+
       if (cmd === 'wallet' || cmd === 'wallets') {
         if (!Array.isArray(state.watchedWallets)) state.watchedWallets = [];
         const parts = arg.split(/\s+/).filter(Boolean);
+        if (parts.length > 0 && !(await isMsgAdmin())) {
+          const sent = await sendReply('🔒 <b>เฉพาะแอดมินเท่านั้นที่ผูกหรือลบกระเป๋าโอนออกของร้านได้</b>\n<i>สำหรับลูกค้า: ใช้คำสั่ง <code>/setwallet &lt;Address&gt;</code> เพื่อผูกกระเป๋ารับเหรียญครับ</i>', 'webhook-wallet-denied');
+          return sendJson(res, 200, { ok: true, handled: 'wallet-denied', sent });
+        }
         if (parts[0]?.toLowerCase() === 'del' || parts[0]?.toLowerCase() === 'remove') {
           const target = String(parts[1] || '').trim().toLowerCase();
           const before = state.watchedWallets.length;
@@ -4158,8 +4520,8 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
             text: [
               `◈ <b>CE VAULT · โต๊ะแลกเปลี่ยนอัตโนมัติ</b> · <code>${escapeHtml(roomTag)}</code>`,
               `บริการแลกเปลี่ยน <b>THB ⇄ USDT</b> ตลอด 24 ชม. สะดวก รวดเร็ว ตรวจสอบแม่นยำ`,
-              `<blockquote>📌 <code>/pin</code> — บัญชีรับเงินปัจจุบัน / ตั้ง PIN\n💱 <code>/rate</code> — เช็กเรทสด / ตั้งเรทห้อง\n🧮 <code>/calc 50000</code> — คำนวณยอด & ออกใบเสนอราคา\n🧾 <code>/bill</code> — เช็กสถานะบิลล่าสุด\n📊 <code>/status</code> — สรุปยอดสะสมวันนี้\n👑 <code>/register</code> — สมัครสมาชิก VIP & ออกบัตร\n🔐 <code>/wallet</code> — ผูกกระเป๋าตัดบิลออโต้</blockquote>`,
-              `<i>👆 โอนเงินแล้วส่งรูปสลิปในแชทนี้ บอทสแกนยอดและคำนวณเหรียญให้อัตโนมัติทันที</i>`,
+              `<blockquote>📌 <code>/pin</code> — บัญชีรับเงินปัจจุบัน\n💱 <code>/rate</code> — เช็กเรทสดประจำห้อง\n🧮 <code>/calc 50000</code> — คำนวณยอด & ออกใบเสนอราคา\n💎 <code>/setwallet</code> — ผูกกระเป๋ารับเหรียญลูกค้าประจำห้อง\n🧾 <code>/bill</code> — เช็กสถานะบิลล่าสุด\n📊 <code>/status</code> — สรุปยอดสะสมวันนี้\n👑 <code>/register</code> — สมัครสมาชิก VIP & ออกบัตร</blockquote>`,
+              `<i>👆 โอนเงินแล้วส่งรูปสลิปในแชทนี้ บอทสแกนยอดและแสดงเลขกระเป๋ารับเหรียญให้อัตโนมัติทันที</i>`,
               ...(CFG.customBotNotice ? [`<blockquote>📢 <b>${escapeHtml(CFG.customBotNotice)}</b></blockquote>`] : []),
             ].join('\n'),
           },
@@ -4555,6 +4917,22 @@ const stalledTimer = setInterval(() => {
 }, STALLED_CHECK_INTERVAL_MS);
 stalledTimer.unref();
 
+function findRoomChatIdByCustomerWallet(toAddress) {
+  const target = String(toAddress || '').trim();
+  if (!target) return null;
+  const isEvm = target.startsWith('0x');
+  const eq = (a, b) => (isEvm ? String(a || '').toLowerCase() === String(b || '').toLowerCase() : String(a || '') === String(b || ''));
+  for (const [cid, r] of Object.entries(state.rooms || {})) {
+    if (r?.customerWallet?.address && eq(r.customerWallet.address, target)) {
+      return cid;
+    }
+  }
+  if (state.customerWallet?.address && eq(state.customerWallet.address, target)) {
+    return String(CFG.integrations.telegram.chatId || '').trim() || null;
+  }
+  return null;
+}
+
 const WALLET_POLL_INTERVAL_MS = Number(process.env.CE_WALLET_POLL_MS || 20000);
 let walletPollingBusy = false;
 const walletTimer = setInterval(async () => {
@@ -4568,8 +4946,9 @@ const walletTimer = setInterval(async () => {
     state.seenWalletHashes = walletWatcher.exportSeen(300);
 
     for (const tr of transfers) {
+      const matchedCustomerRoom = findRoomChatIdByCustomerWallet(tr.toAddress);
       const matchedWallet = wallets.find((w) => w.address.toLowerCase() === tr.fromAddress.toLowerCase());
-      const targetChat = String(matchedWallet?.chatId || CFG.integrations.telegram.chatId || '').trim();
+      const targetChat = String(matchedCustomerRoom || matchedWallet?.chatId || CFG.integrations.telegram.chatId || '').trim();
       if (!targetChat) continue;
       const isMainOpsTarget = targetChat === String(CFG.integrations.telegram.chatId || '');
 
@@ -4664,11 +5043,13 @@ async function bootstrapTelegramBotOnStart() {
           { command: 'pin', description: '📌 ขอบัญชีโอนเงิน / ปักหมุดบัญชีใหม่' },
           { command: 'rate', description: '💱 เช็กเรทสด Binance TH / ตั้งเรทห้อง' },
           { command: 'calc', description: '🧮 คำนวณยอดเงิน & ออกใบเสนอราคาด่วน' },
+          { command: 'setwallet', description: '💎 ผูกกระเป๋ารับเหรียญลูกค้าประจำห้อง' },
           { command: 'bill', description: '🧾 เช็กสถานะบิลล่าสุดในห้อง' },
           { command: 'status', description: '📊 ดูแบนเนอร์สรุปยอดสะสมวันนี้' },
           { command: 'welcome', description: '✨ การ์ดต้อนรับ & ปุ่มเมนูทางลัด' },
-          { command: 'wallet', description: '💎 ผูกกระเป๋า USDT ตัดบิลออโต้' },
-          { command: 'bots', description: '🤖 สถานะกองทัพบอทอัจฉริยะ' },
+          { command: 'wallet', description: '🔐 ผูกกระเป๋าโอนออกของร้านตัดบิลออโต้' },
+          { command: 'admin', description: '🛡️ จัดการรายชื่อแอดมินประจำห้อง' },
+          { command: 'bots', description: '🤖 สถานะระบบบอทอัจฉริยะ' },
         ],
       }),
     }).catch(() => null);

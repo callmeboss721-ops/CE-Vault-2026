@@ -242,6 +242,17 @@ export default function App() {
   const [spreadInput, setSpreadInput] = useState<string>('0.30');
   const [customApiUrlInput, setCustomApiUrlInput] = useState<string>('');
   const [customBotNoticeInput, setCustomBotNoticeInput] = useState<string>('');
+  const [adminWhitelist, setAdminWhitelist] = useState<string[]>([]);
+  const [newAdminInput, setNewAdminInput] = useState<string>('');
+  const [roomWallets, setRoomWallets] = useState<
+    Array<{
+      chatId: string;
+      title: string;
+      customerWallet: { network: string; address: string; updatedBy?: string; updatedAt?: string } | null;
+    }>
+  >([]);
+  const [cwRoomInput, setCwRoomInput] = useState<string>('');
+  const [cwAddressInput, setCwAddressInput] = useState<string>('');
   const [customTestMsg, setCustomTestMsg] = useState<string>('');
   const [deliveryLog, setDeliveryLog] = useState<DeliveryLogItem[]>([]);
   const [tgStatusBanner, setTgStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
@@ -302,6 +313,8 @@ export default function App() {
       setEngineMode(data.engineMode || 'backend-api-server');
       if (data.customApiBaseUrl !== undefined) setCustomApiUrlInput(data.customApiBaseUrl || '');
       if (data.customBotNotice !== undefined) setCustomBotNoticeInput(data.customBotNotice || '');
+      if (Array.isArray(data.adminWhitelist)) setAdminWhitelist(data.adminWhitelist);
+      if (Array.isArray(data.roomWallets)) setRoomWallets(data.roomWallets);
       if (data.rateSpread !== undefined) setSpreadInput(Number(data.rateSpread).toFixed(2));
       if (data.telegram) {
         setHasSavedToken(Boolean(data.telegram.hasToken));
@@ -310,6 +323,9 @@ export default function App() {
         setBotInfo(data.telegram.botInfo || null);
         if (data.telegram.customBotNotice !== undefined && !data.customBotNotice) {
           setCustomBotNoticeInput(data.telegram.customBotNotice || '');
+        }
+        if (Array.isArray(data.telegram.adminWhitelist) && !data.adminWhitelist) {
+          setAdminWhitelist(data.telegram.adminWhitelist);
         }
         if (data.telegram.notifyEvents) setNotifyEvents(data.telegram.notifyEvents);
         if (Array.isArray(data.telegram.deliveryLog)) setDeliveryLog(data.telegram.deliveryLog);
@@ -962,7 +978,7 @@ export default function App() {
     showToast(`📥 ส่งออกรายการบิล ${transactions.length} รายการเป็นไฟล์ CSV สำเร็จ!`);
   }
 
-  async function handleSaveSettings(clearToken = false) {
+  async function handleSaveSettings(clearToken = false, nextAdmins?: string[]) {
     setLoadingAction('save-settings');
     try {
       const res = await fetch('/api/settings', {
@@ -976,6 +992,7 @@ export default function App() {
           rateSpread: Number(spreadInput),
           customApiBaseUrl: customApiUrlInput,
           customBotNotice: customBotNoticeInput,
+          adminWhitelist: nextAdmins ?? adminWhitelist,
         }),
       });
       const data = await res.json();
@@ -985,6 +1002,8 @@ export default function App() {
         setHasSavedToken(Boolean(data.telegram?.hasToken));
         setMaskedToken(data.telegram?.maskedToken || '');
         if (data.telegram?.botInfo !== undefined) setBotInfo(data.telegram.botInfo);
+        if (Array.isArray(data.adminWhitelist)) setAdminWhitelist(data.adminWhitelist);
+        if (Array.isArray(data.roomWallets)) setRoomWallets(data.roomWallets);
         await Promise.all([fetchMarket(), fetchVault(), fetchSettings(), fetchBots()]);
         setTgStatusBanner({
           ok: true,
@@ -997,6 +1016,53 @@ export default function App() {
       }
     } catch (e) {
       showToast(`❌ เชื่อมต่อไม่สำเร็จ (Network error): ${String(e)}`);
+    } finally {
+      setLoadingAction(null);
+    }
+  }
+
+  async function handleAddAdminEntry() {
+    const cleaned = newAdminInput.trim().replace(/^@/, '').toLowerCase();
+    if (!cleaned) return;
+    const next = [...new Set([...adminWhitelist, cleaned])];
+    setAdminWhitelist(next);
+    setNewAdminInput('');
+    await handleSaveSettings(false, next);
+  }
+
+  async function handleRemoveAdminEntry(target: string) {
+    const next = adminWhitelist.filter((x) => x !== target);
+    setAdminWhitelist(next);
+    await handleSaveSettings(false, next);
+  }
+
+  async function handleBindCustomerWallet(action: 'set' | 'clear', targetChatId?: string) {
+    const cid = (targetChatId ?? cwRoomInput.trim()) || 'MAIN';
+    if (action === 'set' && !cwAddressInput.trim()) {
+      showToast('⚠️ กรุณาระบุเลขกระเป๋า (TRC20 / BEP20 / Solana / UID)');
+      return;
+    }
+    setLoadingAction('bind-cwallet');
+    try {
+      const res = await fetch('/api/dashboard/customer-wallet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          chatId: cid,
+          walletInput: action === 'set' ? cwAddressInput.trim() : '',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        if (Array.isArray(data.roomWallets)) setRoomWallets(data.roomWallets);
+        if (action === 'set') setCwAddressInput('');
+        showToast(action === 'clear' ? '🗑️ ล้างกระเป๋ารับเหรียญของห้องแล้ว' : '💎 ผูกกระเป๋ารับเหรียญลูกค้าสำเร็จ!');
+      } else {
+        showToast(`❌ ${data.message || 'ผูกกระเป๋าไม่สำเร็จ'}`);
+      }
+    } catch (e) {
+      showToast(`❌ เชื่อมต่อไม่สำเร็จ: ${String(e)}`);
     } finally {
       setLoadingAction(null);
     }
@@ -3346,6 +3412,186 @@ export default function App() {
                         </div>
                       )}
                     </div>
+                  </div>
+                </div>
+
+                {/* Admin Guard + Room Customer Wallet Management */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+                    gap: '16px',
+                    marginTop: '16px',
+                  }}
+                >
+                  <div
+                    style={{
+                      background: 'var(--b2)',
+                      border: '1px solid var(--gb)',
+                      borderRadius: '18px',
+                      padding: '20px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '12px',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--g)' }}>
+                        🛡️ ระบบจำกัดสิทธิ์แอดมิน (Admin Role Guard)
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '2px' }}>
+                        แอดมินกลุ่ม Telegram กดปุ่มจัดการบิลได้อัตโนมัติ · เพิ่มรายชื่อพนักงานเสริม (<code>@username</code> หรือ User ID) ได้ที่นี่หรือพิมพ์ <code>/admin add</code>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <input
+                        className="ce-input"
+                        placeholder="@username หรือ Telegram User ID"
+                        value={newAdminInput}
+                        onChange={(e) => setNewAdminInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleAddAdminEntry();
+                        }}
+                        style={{ flex: 1, fontFamily: "'Space Mono', monospace" }}
+                      />
+                      <CeButton variant="gold" size="sm" onClick={handleAddAdminEntry} loading={loadingAction === 'save-settings'}>
+                        + เพิ่มแอดมิน
+                      </CeButton>
+                    </div>
+                    {adminWhitelist.length === 0 ? (
+                      <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
+                        ใช้สิทธิ์แอดมินของกลุ่ม Telegram อัตโนมัติ (ยังไม่มีรายชื่อพนักงานเสริม)
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                        {adminWhitelist.map((adm) => (
+                          <span
+                            key={adm}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              padding: '5px 10px',
+                              borderRadius: '999px',
+                              background: 'var(--b1)',
+                              border: '1px solid var(--gb)',
+                              fontSize: '12px',
+                              fontFamily: "'Space Mono', monospace",
+                            }}
+                          >
+                            🛡️ {/^\d+$/.test(adm) ? adm : `@${adm}`}
+                            <button
+                              onClick={() => void handleRemoveAdminEntry(adm)}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                color: 'var(--al)',
+                                cursor: 'pointer',
+                                fontWeight: 800,
+                                padding: '0 2px',
+                              }}
+                              title="ลบรายชื่อแอดมิน"
+                            >
+                              ✕
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    style={{
+                      background: 'var(--b2)',
+                      border: '1px solid var(--cb)',
+                      borderRadius: '18px',
+                      padding: '20px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '12px',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--c)' }}>
+                        💎 กระเป๋ารับเหรียญลูกค้าประจำห้อง (<code>/setwallet</code>)
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '2px' }}>
+                        แสดง Address แตะคัดลอก 1 คลิกบนการ์ดสลิปทุกใบ และจับคู่ยอดโอนออกเข้าห้องลูกค้าอัตโนมัติ
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <input
+                        className="ce-input"
+                        placeholder="Chat ID ห้อง (ว่าง = ห้องหลัก)"
+                        value={cwRoomInput}
+                        onChange={(e) => setCwRoomInput(e.target.value)}
+                        style={{ flex: '1 1 130px', fontFamily: "'Space Mono', monospace" }}
+                      />
+                      <input
+                        className="ce-input"
+                        placeholder="T... / 0x... / binance 12345678"
+                        value={cwAddressInput}
+                        onChange={(e) => setCwAddressInput(e.target.value)}
+                        style={{ flex: '2 1 200px', fontFamily: "'Space Mono', monospace" }}
+                      />
+                      <CeButton
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void handleBindCustomerWallet('set')}
+                        loading={loadingAction === 'bind-cwallet'}
+                      >
+                        💾 ผูกกระเป๋า
+                      </CeButton>
+                    </div>
+                    {roomWallets.filter((r) => r.customerWallet?.address).length === 0 ? (
+                      <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
+                        ยังไม่มีกระเป๋าลูกค้าที่ผูกไว้ · ลูกค้าพิมพ์ <code>/setwallet &lt;Address&gt;</code> ในกลุ่มให้แอดมินกดยืนยันได้เลย
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '150px', overflowY: 'auto' }}>
+                        {roomWallets
+                          .filter((r) => r.customerWallet?.address)
+                          .map((r) => (
+                            <div
+                              key={r.chatId}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: '8px',
+                                padding: '8px 10px',
+                                borderRadius: '10px',
+                                background: 'var(--b1)',
+                                fontSize: '11.5px',
+                              }}
+                            >
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <strong>{r.title}</strong> · <span style={{ color: 'var(--c)' }}>{r.customerWallet?.network}</span>
+                                <div
+                                  onClick={() => copyText(r.customerWallet?.address || '')}
+                                  style={{
+                                    fontFamily: "'Space Mono', monospace",
+                                    color: 'var(--g)',
+                                    cursor: 'pointer',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                  }}
+                                  title="แตะคัดลอก Address"
+                                >
+                                  📋 {r.customerWallet?.address}
+                                </div>
+                              </div>
+                              <CeButton
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => void handleBindCustomerWallet('clear', r.chatId)}
+                              >
+                                ลบ
+                              </CeButton>
+                            </div>
+                          ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </>

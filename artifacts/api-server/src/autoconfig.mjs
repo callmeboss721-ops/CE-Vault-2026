@@ -99,6 +99,15 @@ export function loadAutoConfig(dataDir) {
     onNewCycle: runtime.notifyEvents?.onNewCycle ?? true,
   };
 
+  const envAdmins = String(process.env.CE_ADMIN_IDS || process.env.ADMIN_USER_IDS || '')
+    .split(/[\s,]+/)
+    .map((x) => x.trim().replace(/^@/, '').toLowerCase())
+    .filter(Boolean);
+  const savedAdmins = Array.isArray(runtime.adminWhitelist)
+    ? runtime.adminWhitelist.map((x) => String(x || '').trim().replace(/^@/, '').toLowerCase()).filter(Boolean)
+    : [];
+  const adminWhitelist = [...new Set([...envAdmins, ...savedAdmins])];
+
   return {
     dataDir,
     runtimeFile,
@@ -107,6 +116,7 @@ export function loadAutoConfig(dataDir) {
     rateRefreshMs: Number(process.env.CE_RATE_REFRESH_MS || 60000),
     botInfo: runtime.botInfo || null,
     customBotNotice: String(runtime.customBotNotice ?? '').trim().slice(0, 220),
+    adminWhitelist,
     notifyEvents,
     deliveryLog: Array.isArray(runtime.deliveryLog) ? runtime.deliveryLog.slice(0, 15) : [],
     integrations: {
@@ -144,6 +154,17 @@ export function saveRuntimeSettings(cfg, updates = {}) {
     const cleanNotice = String(updates.customBotNotice || '').trim().slice(0, 220);
     existing.customBotNotice = cleanNotice;
     cfg.customBotNotice = cleanNotice;
+  }
+  if (Array.isArray(updates.adminWhitelist)) {
+    const cleanedAdmins = [
+      ...new Set(
+        updates.adminWhitelist
+          .map((x) => String(x || '').trim().replace(/^@/, '').toLowerCase())
+          .filter(Boolean)
+      ),
+    ];
+    existing.adminWhitelist = cleanedAdmins;
+    cfg.adminWhitelist = cleanedAdmins;
   }
   if (updates.rateSpread !== undefined && Number.isFinite(Number(updates.rateSpread))) {
     existing.rateSpread = Number(updates.rateSpread);

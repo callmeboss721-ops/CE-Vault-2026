@@ -1,3 +1,4 @@
+// AUTO-GENERATED from ce-vault-live-banner.ts
 /**
  * CE VAULT · Giant Hero-Number Live Data Banner Engine (v4.0 Mobile-First · Cinema Edition)
  * ออกแบบให้ "ตัวเลขผลลัพธ์จริง" เด่นและใหญ่ที่สุดบนแบนเนอร์ (58px–68px) อ่านชัดใน 1 วินาทีบนมือถือ:
@@ -196,8 +197,11 @@ export function buildGiantLedgerHudSvg(input) {
       <text x="310" y="294" class="cyan">${fmtClean(input.remainingUsdt, 2)} U</text>
 
       <rect x="40" y="344" width="236" height="112" rx="16" fill="#08162a" fill-opacity="0.92" stroke="#d4af37" stroke-width="2"/>
-      <text x="58" y="374" class="clbl">NET PROFIT (กำไรสุทธิ)</text>
-      <text x="58" y="424" class="gold">${pSign}${fmtClean(Math.abs(input.netProfitThb), 0)} THB</text>
+      ${input.hideProfit
+        ? `<text x="58" y="374" class="clbl">SHOULD SEND (ต้องส่งรวม)</text>
+             <text x="58" y="424" class="gold">${fmtClean((input.totalOutUsdt || 0) + (input.remainingUsdt || 0), 2)} U</text>`
+        : `<text x="58" y="374" class="clbl">NET PROFIT (กำไรสุทธิ)</text>
+             <text x="58" y="424" class="gold">${pSign}${fmtClean(Math.abs(input.netProfitThb), 0)} THB</text>`}
 
       <rect x="292" y="344" width="236" height="112" rx="16" fill="#08162a" fill-opacity="0.92" stroke="#44d895" stroke-opacity="0.7" stroke-width="2"/>
       <text x="310" y="374" class="clbl">SELL RATE (เรทขาย)</text>
@@ -248,6 +252,7 @@ export function buildLiveHudSvg(data) {
             totalOutUsdt: data.totalOutUsdt ?? 0,
             remainingUsdt: data.remainingUsdt ?? 0,
             netProfitThb: data.netProfitThb ?? 0,
+            hideProfit: data.hideProfit,
             sellRate: data.sellRate ?? data.rate ?? 0,
             txCount: data.txCount ?? 0,
             updatedAt: data.updatedAt || "LIVE",

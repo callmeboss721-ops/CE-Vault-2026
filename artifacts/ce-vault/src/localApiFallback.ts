@@ -45,6 +45,18 @@ interface DeliveryEntry {
   detail: string;
 }
 
+interface LocalRoomWalletEntry {
+  chatId: string;
+  title: string;
+  customerWallet: {
+    network: string;
+    address: string;
+    isOnChain: boolean;
+    updatedBy: string;
+    updatedAt: string;
+  } | null;
+}
+
 interface LocalSettings {
   botToken: string;
   chatId: string;
@@ -52,6 +64,8 @@ interface LocalSettings {
   rateSpread: number;
   customApiBaseUrl: string;
   customBotNotice: string;
+  adminWhitelist: string[];
+  roomWallets: LocalRoomWalletEntry[];
   notifyEvents: {
     onScan: boolean;
     onSettle: boolean;
@@ -68,6 +82,8 @@ const DEFAULT_SETTINGS: LocalSettings = {
   rateSpread: 0.3,
   customApiBaseUrl: '',
   customBotNotice: '',
+  adminWhitelist: [],
+  roomWallets: [],
   notifyEvents: {
     onScan: true,
     onSettle: true,
@@ -1034,6 +1050,8 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       engineMode: 'browser-standalone',
       customApiBaseUrl: settings.customApiBaseUrl,
       customBotNotice: settings.customBotNotice || '',
+      adminWhitelist: settings.adminWhitelist || [],
+      roomWallets: settings.roomWallets || [],
       rateSpread: settings.rateSpread,
       rateMode: state.rateMode || 'auto',
       telegram: {
@@ -1043,6 +1061,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
         chatId: settings.chatId,
         botInfo: settings.botInfo,
         customBotNotice: settings.customBotNotice || '',
+        adminWhitelist: settings.adminWhitelist || [],
         notifyEvents: settings.notifyEvents,
         deliveryLog: settings.deliveryLog || [],
       },
@@ -1070,6 +1089,12 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     if (typeof body.customBotNotice === 'string') {
       settings.customBotNotice = body.customBotNotice.trim().slice(0, 220);
     }
+    if (Array.isArray(body.adminWhitelist)) {
+      const normalizedAdmins: string[] = (body.adminWhitelist as unknown[])
+        .map((x) => String(x || '').trim().replace(/^@/, '').toLowerCase())
+        .filter(Boolean);
+      settings.adminWhitelist = Array.from(new Set<string>(normalizedAdmins));
+    }
     if (typeof body.customApiBaseUrl === 'string') {
       settings.customApiBaseUrl = body.customApiBaseUrl.trim().replace(/\/+$/, '');
       if (settings.customApiBaseUrl) staticMode = null;
@@ -1093,6 +1118,8 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       ok: true,
       customApiBaseUrl: settings.customApiBaseUrl,
       customBotNotice: settings.customBotNotice || '',
+      adminWhitelist: settings.adminWhitelist || [],
+      roomWallets: settings.roomWallets || [],
       rateSpread: settings.rateSpread,
       telegram: {
         enabled: Boolean(settings.botToken && settings.chatId),
@@ -1101,10 +1128,47 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
         chatId: settings.chatId,
         botInfo: settings.botInfo,
         customBotNotice: settings.customBotNotice || '',
+        adminWhitelist: settings.adminWhitelist || [],
         notifyEvents: settings.notifyEvents,
         deliveryLog: settings.deliveryLog || [],
       },
     });
+  }
+
+  if (method === 'POST' && pathname === '/api/dashboard/customer-wallet') {
+    const targetKey = String(body.chatId || settings.chatId || 'MAIN').trim();
+    const act = String(body.action || 'set').toLowerCase();
+    if (!Array.isArray(settings.roomWallets)) settings.roomWallets = [];
+    if (act === 'clear') {
+      settings.roomWallets = settings.roomWallets.filter((r) => r.chatId !== targetKey);
+      saveSettings(settings);
+      return jsonRes(200, { ok: true, cleared: true, roomWallets: settings.roomWallets });
+    }
+    const rawW = String(body.walletInput || '').trim();
+    const trc = rawW.match(/\b(T[1-9A-HJ-NP-Za-km-z]{33})\b/);
+    const evm = rawW.match(/\b(0x[a-fA-F0-9]{40})\b/);
+    const uid = rawW.match(/^(?:(binance|okx|bitkub|bybit)\s*(?:uid)?|uid)?\s*[:#-]?\s*(\d{5,15})$/i);
+    const sol = !trc && !evm && !uid ? rawW.match(/\b([1-9A-HJ-NP-Za-km-z]{43,44})\b/) : null;
+    if (!trc && !evm && !uid && !sol) {
+      return jsonRes(400, { ok: false, message: 'รูปแบบกระเป๋าไม่ถูกต้อง (รองรับ TRC20, BEP20/ERC20, Solana หรือ UID)' });
+    }
+    const network = trc
+      ? 'TRC20'
+      : evm
+      ? rawW.toLowerCase().includes('erc20')
+        ? 'ERC20'
+        : 'BEP20/ERC20'
+      : uid
+      ? `${(uid[1] || 'BINANCE').toUpperCase()} UID`
+      : 'SOLANA';
+    const address = trc ? trc[1] : evm ? evm[1] : uid ? uid[2] : sol![1];
+    const cw = { network, address, isOnChain: !uid, updatedBy: 'Web Desk', updatedAt: nowHHMM() };
+    const title = String(body.roomTitle || '').trim() || (targetKey === 'MAIN' ? `${state.cycle} (ห้องหลัก)` : targetKey);
+    const idx = settings.roomWallets.findIndex((r) => r.chatId === targetKey);
+    if (idx >= 0) settings.roomWallets[idx] = { chatId: targetKey, title, customerWallet: cw };
+    else settings.roomWallets.unshift({ chatId: targetKey, title, customerWallet: cw });
+    saveSettings(settings);
+    return jsonRes(200, { ok: true, customerWallet: cw, roomWallets: settings.roomWallets });
   }
 
   if (method === 'POST' && pathname === '/api/telegram/verify') {
