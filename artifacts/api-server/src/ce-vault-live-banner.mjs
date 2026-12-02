@@ -130,10 +130,22 @@ export function buildGiantTxHudSvg(input, hasSlip) {
       <text x="62" y="308" class="sec">${thbNum}</text>
       <text x="62" y="352" class="meta">เรท ${fmtClean(input.rate, 2)} · ธนาคาร ${bank}</text>
 
-      <!-- Bottom Room & TX ID Bar -->
-      <rect x="40" y="402" width="${boxW}" height="84" rx="14" fill="#08162a" fill-opacity="0.86" stroke="#3fe0ff" stroke-opacity="0.40" stroke-width="1.2"/>
-      <text x="62" y="430" class="lbl">CE VAULT · SECURE LEDGER</text>
-      <text x="62" y="464" class="foot">บิล ${escXml(input.txId)} · ห้อง ${escXml(input.room)}</text>
+      <!-- Bottom Daily Totals + Room/TX Bar -->
+      <rect x="40" y="394" width="${boxW}" height="102" rx="14" fill="#08162a" fill-opacity="0.90" stroke="#3fe0ff" stroke-opacity="0.45" stroke-width="1.4"/>
+      <text x="58" y="421" class="lbl">บิล ${escXml(input.txId)} · ห้อง ${escXml(input.room)}</text>
+      ${input.todayInThb !== undefined
+        ? (() => {
+            const net = Number((input.todayNetPendingUsdt ?? 0).toFixed(2));
+            const netTxt = net > 0.005
+                ? `ค้างส่ง ${fmtClean(net, 2)}U`
+                : net < -0.005
+                    ? `ส่งเกิน +${fmtClean(Math.abs(net), 2)}U`
+                    : `ส่งครบ 0U`;
+            const netCol = net > 0.005 ? "#f0d77b" : net < -0.005 ? "#c084fc" : "#44d895";
+            return `<text x="58" y="452" style="font:700 15px 'Noto Sans Thai','DejaVu Sans',sans-serif;fill:#f4f7fa;">รับวันนี้ <tspan fill="#44d895">฿${fmtClean(input.todayInThb, 0)}</tspan> · ส่งแล้ว <tspan fill="#3fe0ff">${fmtClean(input.todaySentUsdt ?? 0, 2)}U</tspan></text>
+                      <text x="58" y="480" style="font:700 15px 'Noto Sans Thai','DejaVu Sans',sans-serif;fill:${netCol};">สถานะวันนี้: ${netTxt}</text>`;
+        })()
+        : `<text x="58" y="460" class="foot">CE VAULT · SECURE LEDGER</text>`}
 
       ${hasSlip
         ? `<rect x="434" y="44" width="174" height="442" rx="16" fill="#081224" fill-opacity="0.95" stroke="${st.color}" stroke-width="2"/>
@@ -210,6 +222,9 @@ export function buildLiveHudSvg(data) {
             usdt: data.usdt ?? 0,
             rate: data.rate ?? 0,
             bankCode: data.bankCode || "BANK",
+            todayInThb: data.todayInThb,
+            todaySentUsdt: data.todaySentUsdt,
+            todayNetPendingUsdt: data.todayNetPendingUsdt,
             slipImageBuffer: data.slipImageBuffer,
         }, Boolean(data.slipImageBuffer));
     }
@@ -222,6 +237,9 @@ export function buildLiveHudSvg(data) {
             usdt: data.usdt ?? 0,
             rate: data.rate ?? 0,
             bankCode: data.bankCode || "USDT",
+            todayInThb: data.todayInThb,
+            todaySentUsdt: data.todaySentUsdt,
+            todayNetPendingUsdt: data.todayNetPendingUsdt,
         }, false);
     }
     if (data.kind === "TODAY_LEDGER") {
@@ -364,6 +382,9 @@ export async function renderGiantTxBannerMp4(input, mediaDir, fallbackBasePng) {
         thb: input.thb,
         usdt: input.usdt,
         rate: input.rate,
+        todayInThb: input.todayInThb,
+        todaySentUsdt: input.todaySentUsdt,
+        todayNetPendingUsdt: input.todayNetPendingUsdt,
         hasSlip: Boolean(input.slipImageBuffer),
     }))
         .digest("hex")

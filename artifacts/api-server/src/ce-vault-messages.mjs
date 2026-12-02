@@ -11,6 +11,29 @@
 const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
 const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
 const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+export function buildDailyTotalsLines(s) {
+    if (!s ||
+        (s.todayInThb === undefined &&
+            s.todaySentUsdt === undefined &&
+            s.todayNetPendingUsdt === undefined)) {
+        return [];
+    }
+    const tIn = Number(s.todayInThb ?? 0);
+    const tSent = Number(s.todaySentUsdt ?? 0);
+    const net = Number((s.todayNetPendingUsdt ?? 0).toFixed(2));
+    const netLine = net > 0.005
+        ? `⏳ ค้างส่งวันนี้  <b>${fmtClean(net)} USDT</b>`
+        : net < -0.005
+            ? `🟣 ส่งเกินวันนี้  <b>+${fmtClean(Math.abs(net))} USDT</b>`
+            : `✅ สถานะยอดวันนี้  <b>ส่งครบพอดี (0 USDT)</b>`;
+    return [
+        SUB_DIV,
+        `📊 <b>สรุปยอดห้องวันนี้</b>`,
+        `💰 ยอดรับเงินบาทวันนี้  <b>${fmtClean(tIn, 0)} THB</b>`,
+        `📤 ยอดส่ง USDT วันนี้  <b>${fmtClean(tSent)} USDT</b>`,
+        netLine,
+    ];
+}
 function headerBlock(title, room) {
     const roomPart = room ? ` · ${escapeHtml(room)}` : "";
     return [
@@ -164,6 +187,19 @@ export function formatTxCard(s) {
     if (s.alertLine) {
         lines.push(SUB_DIV, `⚠️ <b>${escapeHtml(s.alertLine)}</b>`);
     }
+    if (s.todayInThb !== undefined ||
+        s.todaySentUsdt !== undefined ||
+        s.todayNetPendingUsdt !== undefined) {
+        const tIn = Number(s.todayInThb ?? 0);
+        const tSent = Number(s.todaySentUsdt ?? 0);
+        const net = Number((s.todayNetPendingUsdt ?? 0).toFixed(2));
+        const netLine = net > 0.005
+            ? `⏳ ค้างส่งวันนี้  <b>${fmtClean(net)} USDT</b>`
+            : net < -0.005
+                ? `🟣 ส่งเกินวันนี้  <b>+${fmtClean(Math.abs(net))} USDT</b>`
+                : `✅ สถานะยอดวันนี้  <b>ส่งครบพอดี (0 USDT)</b>`;
+        lines.push(SUB_DIV, `📊 <b>สรุปยอดห้องวันนี้</b>`, `💰 ยอดรับเงินบาทวันนี้  <b>${fmtClean(tIn, 0)} THB</b>`, `📤 ยอดส่ง USDT วันนี้  <b>${fmtClean(tSent)} USDT</b>`, netLine);
+    }
     lines.push(FOOTER_LINE);
     return {
         media: s.media,
@@ -210,6 +246,9 @@ export const CE_TEMPLATES = {
         account: s.account,
         slipTime: s.slip_time,
         media: "in.mp4",
+        todayInThb: s.todayInThb,
+        todaySentUsdt: s.todaySentUsdt,
+        todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
     OCR_FAIL: () => ({
         media: "alert.mp4",
@@ -235,6 +274,9 @@ export const CE_TEMPLATES = {
         blocked: true,
         alertLine: "ภาพสลิปไม่ชัดเจน กรุณาตรวจสอบก่อนกดยืนยัน",
         media: "match.mp4",
+        todayInThb: s.todayInThb,
+        todaySentUsdt: s.todaySentUsdt,
+        todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
     SLIP_DATE_MISMATCH: (s) => formatTxCard({
         id: s.id,
@@ -249,6 +291,9 @@ export const CE_TEMPLATES = {
         blocked: true,
         alertLine: "เวลาในสลิปไม่ตรงกับวันปัจจุบัน · พักรายการอัตโนมัติ",
         media: "alert.mp4",
+        todayInThb: s.todayInThb,
+        todaySentUsdt: s.todaySentUsdt,
+        todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
     BANK_MISMATCH: (s) => ({
         media: "alert.mp4",
@@ -302,6 +347,9 @@ export const CE_TEMPLATES = {
         account: s.account,
         slipTime: s.slip_time,
         media: "wait.mp4",
+        todayInThb: s.todayInThb,
+        todaySentUsdt: s.todaySentUsdt,
+        todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
     TX_SETTLED: (s) => formatTxCard({
         id: s.id,
@@ -315,6 +363,9 @@ export const CE_TEMPLATES = {
         account: s.account,
         slipTime: s.slip_time,
         media: "settled.mp4",
+        todayInThb: s.todayInThb,
+        todaySentUsdt: s.todaySentUsdt,
+        todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
     TX_SHORT: (s) => formatTxCard({
         id: s.id,
@@ -329,6 +380,9 @@ export const CE_TEMPLATES = {
         slipTime: s.slip_time,
         alertLine: `ยอดขาด ${fmtClean(s.usdt_short)} USDT · รอส่งชดเชย`,
         media: "alert.mp4",
+        todayInThb: s.todayInThb,
+        todaySentUsdt: s.todaySentUsdt,
+        todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
     LIMIT_EXCEEDED: (s) => ({
         media: "alert.mp4",
@@ -356,6 +410,9 @@ export const CE_TEMPLATES = {
         account: s.account,
         slipTime: s.slip_time,
         media: "in.mp4",
+        todayInThb: s.todayInThb,
+        todaySentUsdt: s.todaySentUsdt,
+        todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
     TX_QUEUED: (s) => formatTxCard({
         id: s.id,
@@ -369,6 +426,9 @@ export const CE_TEMPLATES = {
         account: s.account,
         slipTime: s.slip_time,
         media: "wait.mp4",
+        todayInThb: s.todayInThb,
+        todaySentUsdt: s.todaySentUsdt,
+        todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
     TX_SHORT_RECOVERY: (s) => ({
         media: "wait.mp4",

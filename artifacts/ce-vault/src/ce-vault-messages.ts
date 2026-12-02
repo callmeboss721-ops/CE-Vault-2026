@@ -60,6 +60,11 @@ export interface TxCardInput {
   blocked?: boolean;
   alertLine?: string;
   media?: VaultMediaKey;
+  /** สรุปยอดสะสมของห้องวันนี้ (แสดงท้ายการ์ดธุรกรรมทุกใบ) */
+  todayInThb?: number;
+  todaySentUsdt?: number;
+  /** ค่าบวก = ค้างส่ง USDT, ค่าลบ = ส่งเกิน USDT, 0 = ส่งครบพอดี */
+  todayNetPendingUsdt?: number;
 }
 
 export interface LedgerEntryItem {
@@ -96,6 +101,33 @@ export interface TodaySummaryInput {
 const HEADER_BAR = "🔷 ━━━━━━━━━━━━━";
 const SUB_DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
 const FOOTER_LINE = "⬢ <i>CE VAULT · secure ledger</i>";
+
+export function buildDailyTotalsLines(s?: Record<string, any>): string[] {
+  if (
+    !s ||
+    (s.todayInThb === undefined &&
+      s.todaySentUsdt === undefined &&
+      s.todayNetPendingUsdt === undefined)
+  ) {
+    return [];
+  }
+  const tIn = Number(s.todayInThb ?? 0);
+  const tSent = Number(s.todaySentUsdt ?? 0);
+  const net = Number((s.todayNetPendingUsdt ?? 0).toFixed(2));
+  const netLine =
+    net > 0.005
+      ? `⏳ ค้างส่งวันนี้  <b>${fmtClean(net)} USDT</b>`
+      : net < -0.005
+      ? `🟣 ส่งเกินวันนี้  <b>+${fmtClean(Math.abs(net))} USDT</b>`
+      : `✅ สถานะยอดวันนี้  <b>ส่งครบพอดี (0 USDT)</b>`;
+  return [
+    SUB_DIV,
+    `📊 <b>สรุปยอดห้องวันนี้</b>`,
+    `💰 ยอดรับเงินบาทวันนี้  <b>${fmtClean(tIn, 0)} THB</b>`,
+    `📤 ยอดส่ง USDT วันนี้  <b>${fmtClean(tSent)} USDT</b>`,
+    netLine,
+  ];
+}
 
 function headerBlock(title: string, room?: string): string[] {
   const roomPart = room ? ` · ${escapeHtml(room)}` : "";
@@ -266,6 +298,31 @@ export function formatTxCard(s: TxCardInput): TelegramCardPayload {
   if (s.alertLine) {
     lines.push(SUB_DIV, `⚠️ <b>${escapeHtml(s.alertLine)}</b>`);
   }
+
+  if (
+    s.todayInThb !== undefined ||
+    s.todaySentUsdt !== undefined ||
+    s.todayNetPendingUsdt !== undefined
+  ) {
+    const tIn = Number(s.todayInThb ?? 0);
+    const tSent = Number(s.todaySentUsdt ?? 0);
+    const net = Number((s.todayNetPendingUsdt ?? 0).toFixed(2));
+    const netLine =
+      net > 0.005
+        ? `⏳ ค้างส่งวันนี้  <b>${fmtClean(net)} USDT</b>`
+        : net < -0.005
+        ? `🟣 ส่งเกินวันนี้  <b>+${fmtClean(Math.abs(net))} USDT</b>`
+        : `✅ สถานะยอดวันนี้  <b>ส่งครบพอดี (0 USDT)</b>`;
+
+    lines.push(
+      SUB_DIV,
+      `📊 <b>สรุปยอดห้องวันนี้</b>`,
+      `💰 ยอดรับเงินบาทวันนี้  <b>${fmtClean(tIn, 0)} THB</b>`,
+      `📤 ยอดส่ง USDT วันนี้  <b>${fmtClean(tSent)} USDT</b>`,
+      netLine
+    );
+  }
+
   lines.push(FOOTER_LINE);
 
   return {
@@ -323,6 +380,9 @@ export const CE_TEMPLATES = {
       account: s.account,
       slipTime: s.slip_time,
       media: "in.mp4",
+      todayInThb: s.todayInThb,
+      todaySentUsdt: s.todaySentUsdt,
+      todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
 
   OCR_FAIL: (): TelegramCardPayload => ({
@@ -351,6 +411,9 @@ export const CE_TEMPLATES = {
       blocked: true,
       alertLine: "ภาพสลิปไม่ชัดเจน กรุณาตรวจสอบก่อนกดยืนยัน",
       media: "match.mp4",
+      todayInThb: s.todayInThb,
+      todaySentUsdt: s.todaySentUsdt,
+      todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
 
   SLIP_DATE_MISMATCH: (s: Record<string, any>): TelegramCardPayload =>
@@ -367,6 +430,9 @@ export const CE_TEMPLATES = {
       blocked: true,
       alertLine: "เวลาในสลิปไม่ตรงกับวันปัจจุบัน · พักรายการอัตโนมัติ",
       media: "alert.mp4",
+      todayInThb: s.todayInThb,
+      todaySentUsdt: s.todaySentUsdt,
+      todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
 
   BANK_MISMATCH: (s: Record<string, any>): TelegramCardPayload => ({
@@ -425,6 +491,9 @@ export const CE_TEMPLATES = {
       account: s.account,
       slipTime: s.slip_time,
       media: "wait.mp4",
+      todayInThb: s.todayInThb,
+      todaySentUsdt: s.todaySentUsdt,
+      todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
 
   TX_SETTLED: (s: Record<string, any>): TelegramCardPayload =>
@@ -440,6 +509,9 @@ export const CE_TEMPLATES = {
       account: s.account,
       slipTime: s.slip_time,
       media: "settled.mp4",
+      todayInThb: s.todayInThb,
+      todaySentUsdt: s.todaySentUsdt,
+      todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
 
   TX_SHORT: (s: Record<string, any>): TelegramCardPayload =>
@@ -456,6 +528,9 @@ export const CE_TEMPLATES = {
       slipTime: s.slip_time,
       alertLine: `ยอดขาด ${fmtClean(s.usdt_short)} USDT · รอส่งชดเชย`,
       media: "alert.mp4",
+      todayInThb: s.todayInThb,
+      todaySentUsdt: s.todaySentUsdt,
+      todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
 
   LIMIT_EXCEEDED: (s: Record<string, any>): TelegramCardPayload => ({
@@ -486,6 +561,9 @@ export const CE_TEMPLATES = {
       account: s.account,
       slipTime: s.slip_time,
       media: "in.mp4",
+      todayInThb: s.todayInThb,
+      todaySentUsdt: s.todaySentUsdt,
+      todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
 
   TX_QUEUED: (s: Record<string, any>): TelegramCardPayload =>
@@ -501,6 +579,9 @@ export const CE_TEMPLATES = {
       account: s.account,
       slipTime: s.slip_time,
       media: "wait.mp4",
+      todayInThb: s.todayInThb,
+      todaySentUsdt: s.todaySentUsdt,
+      todayNetPendingUsdt: s.todayNetPendingUsdt,
     }),
 
   TX_SHORT_RECOVERY: (s: Record<string, any>): TelegramCardPayload => ({
