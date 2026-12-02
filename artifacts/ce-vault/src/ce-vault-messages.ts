@@ -247,10 +247,10 @@ export function formatPinCard(s: PinCardInput & { notice?: string }): TelegramCa
   const limitText = `${fmtClean(s.limitThb ?? 0, 0)} THB`;
 
   const fullCopyForm = [
-    `ชื่อบัญชี: ${escapeHtml(s.holder)}`,
-    `ธนาคาร: ${bankLabel}`,
-    `เลขบัญชี: ${escapeHtml(s.account)}`,
-    `วงเงินรับ: ${limitText}`,
+    `👤 ชื่อบัญชี: ${escapeHtml(s.holder)}`,
+    `🏦 ธนาคาร: ${bankLabel}`,
+    `💳 เลขบัญชี: ${escapeHtml(s.account)}`,
+    `💰 วงเงินรับ: ${limitText}`,
   ].join("\n");
 
   const lines: string[] = [

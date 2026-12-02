@@ -141,10 +141,10 @@ export function formatPinCard(s) {
     const bankLabel = s.thaiBank ? `${escapeHtml(s.thaiBank)} (${escapeHtml(code)})` : escapeHtml(code);
     const limitText = `${fmtClean(s.limitThb ?? 0, 0)} THB`;
     const fullCopyForm = [
-        `ชื่อบัญชี: ${escapeHtml(s.holder)}`,
-        `ธนาคาร: ${bankLabel}`,
-        `เลขบัญชี: ${escapeHtml(s.account)}`,
-        `วงเงินรับ: ${limitText}`,
+        `👤 ชื่อบัญชี: ${escapeHtml(s.holder)}`,
+        `🏦 ธนาคาร: ${bankLabel}`,
+        `💳 เลขบัญชี: ${escapeHtml(s.account)}`,
+        `💰 วงเงินรับ: ${limitText}`,
     ].join("\n");
     const lines = [
         ...headerBlock("บัญชีรับเงินวันนี้", s.room),

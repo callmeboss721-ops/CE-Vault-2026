@@ -2791,7 +2791,7 @@ export default function App() {
               {/* Visual Real Thai Bank Logo Picker */}
               <div>
                 <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--t2)', marginBottom: '8px' }}>
-                  เลือกธนาคารในสลิป (Select Bank)
+                  🏦 เลือกธนาคารในสลิป (Select Bank)
                 </div>
                 <div className="ce-bank-picker">
                   {POPULAR_BANK_CODES.map((code) => {
@@ -2814,7 +2814,7 @@ export default function App() {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <div>
-                  <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>ยอดโอน (THB)</label>
+                  <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>💵 ยอดโอน (THB)</label>
                   <input
                     className="ce-input"
                     type="number"
@@ -2824,7 +2824,7 @@ export default function App() {
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>เลขบัญชีในสลิป</label>
+                  <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>💳 เลขบัญชีในสลิป</label>
                   <input
                     className="ce-input"
                     value={scanAccount}
@@ -2833,11 +2833,11 @@ export default function App() {
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>ชื่อผู้โอน</label>
+                  <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>👤 ชื่อผู้โอน</label>
                   <input className="ce-input" value={scanSender} onChange={(e) => setScanSender(e.target.value)} />
                 </div>
                 <div>
-                  <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>วันที่/เวลาสลิป (พ.ศ.)</label>
+                  <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>🕐 วันที่/เวลาสลิป (พ.ศ.)</label>
                   <input
                     className="ce-input"
                     value={scanSlipDate}

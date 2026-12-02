@@ -3962,14 +3962,14 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         const pinMeta = activePin?.code ? findBankMeta(activePin.code) : null;
         const quoteLines = [
           `👑 ใบเสนอราคา CE EMPIRE (${liveRoomLabelFor(chatId)})`,
-          `ยอดโอนเงินบาท: ${thbAmount.toLocaleString('en-US')} THB`,
-          `เรทแลกเปลี่ยน: ${fmtNum(rVal)} THB/USDT`,
-          `ยอดรับเหรียญสุทธิ: ${fmtNum(usdtAmount)} USDT`,
+          `💵 ยอดโอนเงินบาท: ${thbAmount.toLocaleString('en-US')} THB`,
+          `💱 เรทแลกเปลี่ยน: ${fmtNum(rVal)} THB/USDT`,
+          `💎 ยอดรับเหรียญสุทธิ: ${fmtNum(usdtAmount)} USDT`,
           ...(activePin?.account
             ? [
-                `ธนาคาร: ${pinMeta?.thai || activePin.code} (${activePin.code})`,
-                `เลขบัญชี: ${activePin.account}`,
-                `ชื่อบัญชี: ${activePin.holder || '-'}`,
+                `🏦 ธนาคาร: ${pinMeta?.thai || activePin.code} (${activePin.code})`,
+                `💳 เลขบัญชี: ${activePin.account}`,
+                `👤 ชื่อบัญชี: ${activePin.holder || '-'}`,
               ]
             : []),
         ].join('\n');
@@ -4465,17 +4465,17 @@ ${escapeHtml(v.error || 'ไม่พบข้อมูล')}`,
         let telegram = null;
         if (body.sendToTelegram && CFG.integrations.telegram.token) {
           const copyLines = [
-            `ชื่อ-นามสกุล: ${fullName}`,
-            `เลขบัตร ปปช: ${nationalId || '-'}`,
-            `เบอร์โทร: ${phone || '-'}`,
-            `อีเมล: ${email || '-'}`,
-            `รหัส PIN: ${pinCode || '-'}`,
-            `ธนาคาร: ${bankCode} (${bankName})`,
-            `เลขบัญชี: ${rawAcc || '-'}`,
-            `รหัสห้อง: ${room}`,
+            `👤 ชื่อ-นามสกุล: ${fullName}`,
+            `🪪 เลขบัตร ปปช: ${nationalId || '-'}`,
+            `📱 เบอร์โทร: ${phone || '-'}`,
+            `✉️ อีเมล: ${email || '-'}`,
+            `🔐 รหัส PIN: ${pinCode || '-'}`,
+            `🏦 ธนาคาร: ${bankCode} (${bankName})`,
+            `💳 เลขบัญชี: ${rawAcc || '-'}`,
+            `🏷️ รหัสห้อง: ${room}`,
           ];
           if (tgUsername) {
-            copyLines.push(`Telegram: @${tgUsername}`);
+            copyLines.push(`✈️ Telegram: @${tgUsername}`);
           }
           const copyForm = copyLines.join('\n');
 

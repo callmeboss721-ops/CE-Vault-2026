@@ -621,7 +621,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(244, 247, 250, 0.58)';
     ctx.font = '600 12px "Noto Sans Thai", "Space Grotesk", sans-serif';
-    ctx.fillText('ชื่อ - นามสกุล (FULL NAME)', rightX, 166);
+    ctx.fillText('👤 ชื่อ - นามสกุล (FULL NAME)', rightX, 166);
 
     const displayName = fullName.trim() || 'รอระบุชื่อ - นามสกุล';
     ctx.fillStyle = fullName.trim() ? '#f4f7fa' : 'rgba(244, 247, 250, 0.42)';
@@ -638,12 +638,12 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
 
     ctx.fillStyle = '#9fb4cc';
     ctx.font = '600 12.5px "Noto Sans Thai", "Space Grotesk", sans-serif';
-    ctx.fillText(`ธนาคาร: ${selectedBank.thaiName} (${selectedBank.code})`, rightX + 18, 249);
+    ctx.fillText(`🏦 ธนาคาร: ${selectedBank.thaiName} (${selectedBank.code})`, rightX + 18, 249);
 
     const displayAcc = accountNo.trim() || 'XXX-X-XXXXX-X';
     ctx.fillStyle = accountNo.trim() ? '#3fe0ff' : 'rgba(63, 224, 255, 0.45)';
     ctx.font = '800 29px "Space Grotesk", monospace';
-    ctx.fillText(truncateText(ctx, displayAcc, rightW - 36), rightX + 18, 290);
+    ctx.fillText(truncateText(ctx, `💳 ${displayAcc}`, rightW - 36), rightX + 18, 290);
 
     // National ID Row
     drawRoundedRect(ctx, rightX, 320, rightW, 56, 13);
@@ -654,7 +654,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     ctx.stroke();
     ctx.fillStyle = '#8fa6c0';
     ctx.font = '600 11.5px "Noto Sans Thai", "Space Grotesk", sans-serif';
-    ctx.fillText('เลขบัตรประชาชน (NATIONAL ID)', rightX + 16, 341);
+    ctx.fillText('🪪 เลขบัตรประชาชน (NATIONAL ID)', rightX + 16, 341);
     ctx.fillStyle = '#f0d77b';
     ctx.font = '700 17.5px "Space Grotesk", monospace';
     ctx.fillText(truncateText(ctx, nationalId.trim() || '-', rightW - 32), rightX + 16, 365);
@@ -668,7 +668,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     ctx.stroke();
     ctx.fillStyle = '#8fa6c0';
     ctx.font = '600 11px "Noto Sans Thai", sans-serif';
-    ctx.fillText('เบอร์โทรศัพท์ (PHONE)', rightX + 16, 408);
+    ctx.fillText('📱 เบอร์โทรศัพท์ (PHONE)', rightX + 16, 408);
     ctx.fillStyle = '#f4f7fa';
     ctx.font = '700 16px "Space Grotesk", sans-serif';
     ctx.fillText(truncateText(ctx, phone.trim() || '-', colW - 28), rightX + 16, 431);
@@ -681,7 +681,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     ctx.stroke();
     ctx.fillStyle = '#8fa6c0';
     ctx.font = '600 11px "Noto Sans Thai", sans-serif';
-    ctx.fillText('วันที่ลงทะเบียน', col2X + 16, 408);
+    ctx.fillText('🗓️ วันที่ลงทะเบียน', col2X + 16, 408);
     ctx.fillStyle = '#f4f7fa';
     ctx.font = '700 16px "Space Grotesk", sans-serif';
     ctx.fillText(truncateText(ctx, startDate, colW - 28), col2X + 16, 431);
@@ -694,7 +694,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
     ctx.stroke();
     ctx.fillStyle = '#8fa6c0';
     ctx.font = '600 11px "Noto Sans Thai", sans-serif';
-    ctx.fillText('อีเมล (EMAIL)', rightX + 16, 470);
+    ctx.fillText('✉️ อีเมล (EMAIL)', rightX + 16, 470);
     ctx.fillStyle = '#f4f7fa';
     ctx.font = '600 14.5px "Space Grotesk", sans-serif';
     ctx.fillText(truncateText(ctx, email.trim() || '-', rightW - 32), rightX + 16, 490);
@@ -1272,7 +1272,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                     cursor: 'pointer',
                   }}
                 >
-                  ข้อมูลส่วนตัว
+                  🪪 1. ข้อมูลส่วนตัว
                 </button>
                 <button
                   type="button"
@@ -1286,7 +1286,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                     cursor: 'pointer',
                   }}
                 >
-                  ข้อมูลบัญชี
+                  🏦 2. ข้อมูลบัญชี
                 </button>
               </div>
               <div style={{ position: 'relative', height: '2px', background: 'rgba(228, 190, 87, 0.32)', borderRadius: '99px' }}>
@@ -1331,7 +1331,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
             {vipStep === 1 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '13px' }}>
                 <div>
-                  <label style={vipLabelStyle}>ชื่อ - นามสกุล *</label>
+                  <label style={vipLabelStyle}>👤 ชื่อ - นามสกุล *</label>
                   <input
                     type="text"
                     value={fullName}
@@ -1342,7 +1342,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                 </div>
 
                 <div>
-                  <label style={vipLabelStyle}>เลขบัตรประชาชน (13 หลัก) *</label>
+                  <label style={vipLabelStyle}>🪪 เลขบัตรประชาชน (13 หลัก) *</label>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -1356,7 +1356,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                 </div>
 
                 <div>
-                  <label style={vipLabelStyle}>เบอร์โทรศัพท์ *</label>
+                  <label style={vipLabelStyle}>📱 เบอร์โทรศัพท์ *</label>
                   <input
                     type="tel"
                     inputMode="tel"
@@ -1369,7 +1369,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                 </div>
 
                 <div>
-                  <label style={vipLabelStyle}>อีเมล *</label>
+                  <label style={vipLabelStyle}>✉️ อีเมล *</label>
                   <input
                     type="email"
                     inputMode="email"
@@ -1381,7 +1381,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                 </div>
 
                 <div>
-                  <label style={vipLabelStyle}>รหัส PIN *</label>
+                  <label style={vipLabelStyle}>🔐 รหัส PIN *</label>
                   <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                     <input
                       type={showPin ? 'text' : 'password'}
@@ -1439,7 +1439,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                     boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.8), 0 6px 18px rgba(216,175,67,0.35)',
                   }}
                 >
-                  ถัดไป
+                  ➡️ ถัดไป
                 </button>
               </div>
             )}
@@ -1448,7 +1448,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
             {vipStep === 2 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 <div>
-                  <label style={vipLabelStyle}>เลือกธนาคาร</label>
+                  <label style={vipLabelStyle}>🏦 เลือกธนาคารรับยอด *</label>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
                     {PRE_REG_BANKS.map((b) => {
                       const active = bankCode === b.code;
@@ -1485,7 +1485,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                 </div>
 
                 <div>
-                  <label style={vipLabelStyle}>เลขที่บัญชีธนาคาร *</label>
+                  <label style={vipLabelStyle}>💳 เลขที่บัญชีธนาคาร *</label>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -1498,7 +1498,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                 </div>
 
                 <div>
-                  <label style={vipLabelStyle}>รหัสผู้แนะนำ / รหัสห้อง (ถ้ามี)</label>
+                  <label style={vipLabelStyle}>🏷️ รหัสผู้แนะนำ / รหัสห้อง (ถ้ามี)</label>
                   <input
                     type="text"
                     value={roomCode}
@@ -1565,10 +1565,10 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                     onChange={(e) => setSyncToVaultBanks(e.target.checked)}
                     style={{ accentColor: '#f5c84c', width: '15px', height: '15px' }}
                   />
-                  ซิงก์เลขบัญชีนี้เข้าคลังบัญชีของโต๊ะแลกเปลี่ยนอัตโนมัติ
+                  🔄 ซิงก์เลขบัญชีนี้เข้าคลังบัญชีของโต๊ะแลกเปลี่ยนอัตโนมัติ
                 </label>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '106px 1fr', gap: '10px', marginTop: '4px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '112px 1fr', gap: '10px', marginTop: '4px' }}>
                   <button
                     type="button"
                     onClick={() => setVipStep(1)}
@@ -1583,7 +1583,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                       cursor: 'pointer',
                     }}
                   >
-                    ย้อนกลับ
+                    ⬅️ ย้อนกลับ
                   </button>
                   <button
                     type="button"
@@ -1601,7 +1601,7 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                       boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.8), 0 6px 18px rgba(216,175,67,0.35)',
                     }}
                   >
-                    {sendingTg ? 'กำลังส่งบัตร...' : 'ยืนยันการสมัคร & ส่งเข้าบอท'}
+                    {sendingTg ? '⏳ กำลังส่งบัตร...' : '✅ ยืนยันการสมัคร & ส่งเข้าบอท'}
                   </button>
                 </div>
               </div>
@@ -1938,14 +1938,14 @@ export const PreRegistrationView: React.FC<PreRegistrationViewProps> = ({
                       type="button"
                       onClick={async () => {
                         const copyBlock = [
-                          `ชื่อ-นามสกุล: ${rec.fullName}`,
-                          `เลขบัตร ปปช: ${rec.nationalId || '-'}`,
-                          `เบอร์โทร: ${rec.phone || '-'}`,
-                          `อีเมล: ${rec.email || '-'}`,
-                          `รหัส PIN: ${rec.pinCode || '-'}`,
-                          `ธนาคาร: ${rec.bankCode} (${rec.bankName || rec.bankCode})`,
-                          `เลขบัญชี: ${rec.accountNo || '-'}`,
-                          `รหัสห้อง: ${rec.room}`,
+                          `👤 ชื่อ-นามสกุล: ${rec.fullName}`,
+                          `🪪 เลขบัตร ปปช: ${rec.nationalId || '-'}`,
+                          `📱 เบอร์โทร: ${rec.phone || '-'}`,
+                          `✉️ อีเมล: ${rec.email || '-'}`,
+                          `🔐 รหัส PIN: ${rec.pinCode || '-'}`,
+                          `🏦 ธนาคาร: ${rec.bankCode} (${rec.bankName || rec.bankCode})`,
+                          `💳 เลขบัญชี: ${rec.accountNo || '-'}`,
+                          `🏷️ รหัสห้อง: ${rec.room}`,
                         ].join('\n');
                         try {
                           await navigator.clipboard.writeText(copyBlock);
