@@ -718,6 +718,114 @@ try {
     okStep('Process 13: Anti-OOM 3x Concurrent OCR Stress + Confirm Pool Reconcile + Thai ยู Quick Cmd');
   }
 
+  // =========================================================================
+  // PROCESS 14: Exact Room-Rate Division (10,000 / rate room) & Live Unpaid Bill Repricing
+  // =========================================================================
+  {
+    // 14a. Set VIP_ROOM_HEART rate = 34.34 via quick command, then scan two 10,000 THB MISMATCH slips (KBANK != SCB)
+    const setR1 = await sendWebhookMsg('=34.34', { chatId: VIP_ROOM_HEART, title: '❤️', from: ADMIN_USER });
+    assert.equal(setR1.json.handled, 'quick-cmd-preview');
+    await sendWebhookCb(`qcmd:ok:${setR1.json.actionId}`, { chatId: VIP_ROOM_HEART, title: '❤️', from: ADMIN_USER });
+
+    const m1 = await api('POST', '/api/transactions/scan', {
+      thb: 10000,
+      bank: 'KBANK',
+      account: '0912345678',
+      sender: 'ลูกค้าโอนบัญชีสำรอง A',
+      confidence: 97.5,
+      chatId: VIP_ROOM_HEART,
+      roomTitle: '❤️',
+      transRef: '20261203ROOMRATE10KA',
+      sendingBankId: '004',
+      qrCrcValid: true,
+    });
+    assert.equal(m1.status, 201);
+    assert.equal(m1.json.tx.status, 'MISMATCH');
+    assert.equal(m1.json.tx.rate, 34.34);
+    assert.equal(m1.json.tx.usdtExpected, 291.21); // 10000 / 34.34 = 291.2055 -> 291.21
+
+    const m2 = await api('POST', '/api/transactions/scan', {
+      thb: 10000,
+      bank: 'KBANK',
+      account: '0912345678',
+      sender: 'ลูกค้าโอนบัญชีสำรอง B',
+      confidence: 97.5,
+      chatId: VIP_ROOM_HEART,
+      roomTitle: '❤️',
+      transRef: '20261203ROOMRATE10KB',
+      sendingBankId: '004',
+      qrCrcValid: true,
+    });
+    assert.equal(m2.status, 201);
+    assert.equal(m2.json.tx.status, 'MISMATCH');
+    assert.equal(m2.json.tx.usdtExpected, 291.21);
+
+    // 14b. Change room rate via =34.50 -> unpaid 10,000 THB bills in VIP_ROOM_HEART immediately reprice to 289.86!
+    const setR2 = await sendWebhookMsg('=34.50', { chatId: VIP_ROOM_HEART, title: '❤️', from: ADMIN_USER });
+    await sendWebhookCb(`qcmd:ok:${setR2.json.actionId}`, { chatId: VIP_ROOM_HEART, title: '❤️', from: ADMIN_USER });
+    let v = await api('GET', '/api/dashboard/vault');
+    let txA = v.json.transactions.find((t) => t.id === m1.json.tx.id);
+    assert.equal(txA.rate, 34.5);
+    assert.equal(txA.usdtExpected, 289.86); // 10000 / 34.50 = 289.855 -> 289.86
+
+    // 14c. Change room rate via /rate 32.00 -> unpaid 10,000 THB bills immediately reprice to 312.50 USDT!
+    const cmdRate = await sendWebhookMsg('/rate 32.00', { chatId: VIP_ROOM_HEART, title: '❤️', from: ADMIN_USER });
+    assert.equal(cmdRate.json.handled, 'rate-set');
+    v = await api('GET', '/api/dashboard/vault');
+    txA = v.json.transactions.find((t) => t.id === m1.json.tx.id);
+    assert.equal(txA.rate, 32);
+    assert.equal(txA.usdtExpected, 312.5); // 10000 / 32.00 = 312.50
+
+    // 14d. Override m1 WITHOUT explicit rate -> uses live room rate 32.00 (312.50 USDT), NEVER stale 34.36 (291.04)!
+    const ov1 = await api('POST', `/api/transactions/${encodeURIComponent(m1.json.tx.id)}/override`, {
+      reason: 'ลูกค้าโอนเข้าบัญชีสำรอง ยืนยันสลิปถูกต้อง (Verified Backup Account)',
+    });
+    assert.equal(ov1.status, 200);
+    assert.equal(ov1.json.tx.status, 'READY');
+    assert.equal(ov1.json.tx.rate, 32);
+    assert.equal(ov1.json.tx.usdtExpected, 312.5);
+
+    // 14e. Override m2 WITH explicit room rate 34.80 from Web Desk -> m2 & unpaid peer m1 in VIP_ROOM_HEART both reprice to 287.36!
+    const ov2 = await api('POST', `/api/transactions/${encodeURIComponent(m2.json.tx.id)}/override`, {
+      reason: 'ลูกค้าโอนเข้าบัญชีสำรอง ยืนยันสลิปถูกต้อง (Verified Backup Account)',
+      rate: 34.8,
+    });
+    assert.equal(ov2.status, 200);
+    assert.equal(ov2.json.tx.status, 'READY');
+    assert.equal(ov2.json.tx.rate, 34.8);
+    assert.equal(ov2.json.tx.usdtExpected, 287.36); // 10000 / 34.80 = 287.356 -> 287.36
+    const peerA = ov2.json.transactions.find((t) => t.id === m1.json.tx.id);
+    assert.equal(peerA.rate, 34.8);
+    assert.equal(peerA.usdtExpected, 287.36);
+    const heartRoom = ov2.json.rooms.find((r) => String(r.chatId) === VIP_ROOM_HEART);
+    assert.equal(heartRoom.rate, 34.8);
+    assert.equal(heartRoom.rateMode, 'manual');
+
+    // 14f. Update Web Desk rate to 36.00 -> fresh 'inherit' room divides 10,000 / 36.00 = 277.78, while manual VIP_ROOM_HEART stays 34.8!
+    const deskR = await api('POST', '/api/dashboard/rate', { rate: 36.0 });
+    assert.equal(deskR.status, 200);
+    const VIP_ROOM_INHERIT = '-1005977409999';
+    const mInherit = await api('POST', '/api/transactions/scan', {
+      thb: 10000,
+      bank: 'SCB',
+      account: '3074087884',
+      sender: 'ลูกค้าห้องเรทกลาง',
+      confidence: 98.0,
+      chatId: VIP_ROOM_INHERIT,
+      roomTitle: 'VIP Inherit',
+      transRef: '20261203ROOMRATEINHERIT',
+      sendingBankId: '014',
+      qrCrcValid: true,
+    });
+    assert.equal(mInherit.status, 201);
+    assert.equal(mInherit.json.tx.rate, 36);
+    assert.equal(mInherit.json.tx.usdtExpected, 277.78); // 10000 / 36.00 = 277.777 -> 277.78
+    const vFinal = await api('GET', '/api/dashboard/vault');
+    const heartAfterDesk = vFinal.json.rooms.find((r) => String(r.chatId) === VIP_ROOM_HEART);
+    assert.equal(heartAfterDesk.rate, 34.8, 'Manual room rate must stay locked when global desk rate changes');
+    okStep('Process 14: Exact 10,000 / rate room Division + Live Repricing (=rate, /rate, Override, Inherit vs Manual)');
+  }
+
   console.log(`\n✅ ALL ${passed} END-TO-END PROCESS SUITES PASSED WITH ZERO ERRORS!`);
 } catch (err) {
   console.error('\n❌ E2E SUITE FAILED:', err);

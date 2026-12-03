@@ -476,7 +476,7 @@ export const CE_TEMPLATES = {
         parse_mode: "HTML",
         text: [
             headerLine("ตรวจซ้ำผ่าน", s.room),
-            `<blockquote>🟢 <b>ตรงกับบัญชี PIN แล้ว · พร้อมโอน</b>\n💵 ยอดรับ: <b>${fmtClean(s.thb)} THB</b>\n🎯 ต้องส่ง: <code>${fmtClean(s.usdt)}</code> <b>USDT</b></blockquote>`,
+            `<blockquote>🟢 <b>ตรงกับบัญชี PIN แล้ว · พร้อมโอน</b>\n💵 ยอดรับ: <b>${fmtClean(s.thb)} THB</b>${s.rate ? `  <i>(เรทห้อง ${fmtClean(s.rate)})</i>` : ""}\n🎯 ต้องส่ง: <code>${fmtClean(s.usdt)}</code> <b>USDT</b></blockquote>`,
             FOOTER_LINE,
         ].join("\n"),
     }),
@@ -485,7 +485,7 @@ export const CE_TEMPLATES = {
         parse_mode: "HTML",
         text: [
             headerLine("อนุมัติพิเศษ", s.room),
-            `<blockquote>⚡ <b>อนุมัติพิเศษสำเร็จ · พร้อมโอน</b>\n💵 ยอดรับ: <b>${fmtClean(s.thb)} THB</b>\n🎯 ต้องส่ง: <code>${fmtClean(s.usdt)}</code> <b>USDT</b>${s.operator ? `\n👤 อนุมัติโดย: <b>${escapeHtml(s.operator)}</b>${s.time ? ` (${escapeHtml(s.time)})` : ""}` : ""}${s.reason ? `\n📝 <i>${escapeHtml(s.reason)}</i>` : ""}</blockquote>`,
+            `<blockquote>⚡ <b>อนุมัติพิเศษสำเร็จ · พร้อมโอน</b>\n💵 ยอดรับ: <b>${fmtClean(s.thb)} THB</b>${s.rate ? `  <i>(เรทห้อง ${fmtClean(s.rate)})</i>` : ""}\n🎯 ต้องส่ง: <code>${fmtClean(s.usdt)}</code> <b>USDT</b>${s.operator ? `\n👤 อนุมัติโดย: <b>${escapeHtml(s.operator)}</b>${s.time ? ` (${escapeHtml(s.time)})` : ""}` : ""}${s.reason ? `\n📝 <i>${escapeHtml(s.reason)}</i>` : ""}</blockquote>`,
             FOOTER_LINE,
         ].join("\n"),
     }),

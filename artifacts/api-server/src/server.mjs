@@ -1088,6 +1088,10 @@ async function sendAndPinAccountCard({
 }
 
 // Per-room (Telegram chatId) rate & PIN isolation so each room uses its own rate and PIN!
+// rateMode values:
+//   'manual'    -> locked room-specific rate set via /rate X or =X (or per-room Desk override)
+//   'room-auto' -> explicitly set via /rate auto in this room (floats with market + spread)
+//   'inherit'   -> default before /rate is set in this room (follows state.rate whether manual or auto)
 function getRoom(state, chatId) {
   if (!state.rooms || typeof state.rooms !== 'object') state.rooms = {};
   const key = String(chatId || '').trim();
@@ -1097,17 +1101,80 @@ function getRoom(state, chatId) {
   if (!state.rooms[key]) {
     state.rooms[key] = {
       rate: Number(state.rate) || 34.0,
-      rateMode: state.rateMode || 'auto',
+      rateMode: 'inherit',
       limitThb: Number(state.limitThb) || 500000,
       pinnedBank: state.pinnedBank ? { ...state.pinnedBank } : { ...NO_PIN },
       title: '',
     };
   }
   const r = state.rooms[key];
-  if (r.rateMode === 'auto' && market.rate) {
-    r.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+  if (r.rateMode === 'room-auto') {
+    if (market.rate) r.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+  } else if (r.rateMode === 'inherit' || r.rateMode === 'auto') {
+    if (state.rateMode === 'manual') {
+      r.rate = Number(state.rate) || r.rate;
+    } else if (market.rate) {
+      r.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+    }
   }
   return r;
+}
+
+function getEffectiveRoomRate(state, chatId) {
+  const key = String(chatId || '').trim();
+  if (key) {
+    const r = getRoom(state, key);
+    const rv = Number(r?.rate);
+    if (Number.isFinite(rv) && rv > 0) return rv;
+  }
+  const opsKey = String(CFG.integrations.telegram.chatId || '').trim();
+  if (opsKey && state.rooms?.[opsKey]?.rateMode === 'manual') {
+    const opsRate = Number(state.rooms[opsKey].rate);
+    if (Number.isFinite(opsRate) && opsRate > 0) return opsRate;
+  }
+  return Number(state.rate) || 34.0;
+}
+
+// เมื่อเรทห้องเปลี่ยน ให้คำนวณยอดต้องโอน USDT ใหม่ทันทีสำหรับบิลเงินบาทในห้องนั้นที่ยังไม่ได้โอนเหรียญออก (usdtSent === 0)
+function repriceUnpaidRoomBills(chatId, newRate) {
+  const rVal = Number(newRate);
+  if (!Number.isFinite(rVal) || rVal <= 0) return [];
+  const key = String(chatId || '').trim();
+  const isMainOps = !key || key === String(CFG.integrations.telegram.chatId || '').trim();
+  const unpaidStatuses = new Set(['READY', 'PENDING', 'REVIEW', 'MISMATCH', 'OCR']);
+  const repriced = [];
+  for (const tx of state.transactions) {
+    if (tx.isOutgoingPayout) continue;
+    if (!unpaidStatuses.has(tx.status)) continue;
+    if (Number(tx.thb || 0) <= 0 || Number(tx.usdtSent || 0) > 0.005) continue;
+    const matchRoom = tx.chatId ? String(tx.chatId) === key : isMainOps;
+    if (!matchRoom) continue;
+    tx.rate = Number(rVal.toFixed(4));
+    tx.usdtExpected = Number((Number(tx.thb) / tx.rate).toFixed(2));
+    repriced.push(tx);
+  }
+  if (repriced.length > 0) {
+    const poolTouched = reconcileRoomUsdtPool(key || CFG.integrations.telegram.chatId);
+    for (const b of poolTouched) {
+      if (!repriced.includes(b)) repriced.push(b);
+    }
+  }
+  return repriced;
+}
+
+function listActiveRooms() {
+  const out = [];
+  for (const [cid, r] of Object.entries(state.rooms || {})) {
+    if (!r) continue;
+    const eff = getRoom(state, cid);
+    out.push({
+      chatId: cid,
+      title: r.title || (cid === String(CFG.integrations.telegram.chatId || '') ? state.cycle : cid),
+      rate: Number(eff.rate || state.rate || 34),
+      rateMode: eff.rateMode || 'inherit',
+    });
+  }
+  return out;
 }
 
 function computeSummary(state) {
@@ -2264,7 +2331,12 @@ async function refreshMarket() {
   }
   if (state.rooms && typeof state.rooms === 'object') {
     for (const r of Object.values(state.rooms)) {
-      if (r && r.rateMode === 'auto') r.rate = autoDesk;
+      if (!r) continue;
+      if (r.rateMode === 'room-auto') {
+        r.rate = autoDesk;
+      } else if ((r.rateMode === 'inherit' || r.rateMode === 'auto') && state.rateMode === 'auto') {
+        r.rate = autoDesk;
+      }
     }
   }
   saveState(state);
@@ -2625,6 +2697,7 @@ const server = http.createServer(async (req, res) => {
         summary: computeSummary(state),
         transactions: state.transactions,
         banks: state.banks,
+        rooms: listActiveRooms(),
         cycleHistory: state.cycleHistory,
       });
     }
@@ -2700,8 +2773,14 @@ const server = http.createServer(async (req, res) => {
       const slipDatePart = slipDate.split(' ')[0];
       const dateMismatch = Boolean(body.dateMismatch) || (Boolean(slipDatePart) && slipDatePart !== todayThaiDate);
 
+      const targetChatId = String(body.chatId || CFG.integrations.telegram.chatId || '').trim();
+      const targetRoomObj = targetChatId ? getRoom(state, targetChatId) : null;
+      const activeRoomRate =
+        Number(body.rate) > 0
+          ? Number(Number(body.rate).toFixed(4))
+          : getEffectiveRoomRate(state, targetChatId);
       const summary = computeSummary(state);
-      const usdtExpected = Number((thb / state.rate).toFixed(2));
+      const usdtExpected = Number((thb / activeRoomRate).toFixed(2));
       const transRef = body.transRef ? String(body.transRef).trim() : '';
       const sendingBankId = body.sendingBankId ? String(body.sendingBankId).trim() : '';
       const sendingBankCode = body.sendingBankCode ? String(body.sendingBankCode).trim() : '';
@@ -2789,7 +2868,8 @@ const server = http.createServer(async (req, res) => {
         thb,
         usdtExpected,
         usdtSent: 0,
-        rate: state.rate,
+        rate: activeRoomRate,
+        ...(body.chatId ? { chatId: String(body.chatId), roomTitle: targetRoomObj?.title || '' } : {}),
         bank,
         account,
         sender,
@@ -2825,12 +2905,12 @@ const server = http.createServer(async (req, res) => {
 
       state.transactions.unshift(newTx);
       const deskPoolTouched =
-        newTx.status === 'READY' ? reconcileRoomUsdtPool(CFG.integrations.telegram.chatId) : [];
+        newTx.status === 'READY' ? reconcileRoomUsdtPool(targetChatId) : [];
       saveState(state);
       for (const touched of deskPoolTouched) {
         if (touched.id !== newTx.id) void syncBillCardInChat(touched);
       }
-      maybeAlertPinLimit(CFG.integrations.telegram.chatId);
+      maybeAlertPinLimit(targetChatId);
       const shouldNotify =
         newTx.status === 'MISMATCH' || dateMismatch ? CFG.notifyEvents.onMismatch : CFG.notifyEvents.onScan;
       if (shouldNotify) {
@@ -2838,7 +2918,7 @@ const server = http.createServer(async (req, res) => {
         const cardPayload = dateMismatch
           ? CE_TEMPLATES.SLIP_DATE_MISMATCH({
               thb,
-              rate: state.rate,
+              rate: activeRoomRate,
               usdt: usdtExpected,
               bank,
               account,
@@ -2847,7 +2927,7 @@ const server = http.createServer(async (req, res) => {
           : newTx.status === 'MISMATCH'
           ? CE_TEMPLATES.BANK_MISMATCH({
               thb,
-              rate: state.rate,
+              rate: activeRoomRate,
               usdt: usdtExpected,
               bank,
               account,
@@ -2864,7 +2944,7 @@ const server = http.createServer(async (req, res) => {
           : newTx.status === 'REVIEW'
           ? CE_TEMPLATES.OCR_LOW_CONFIDENCE({
               thb,
-              rate: state.rate,
+              rate: activeRoomRate,
               usdt: usdtExpected,
               bank,
               account,
@@ -2874,7 +2954,7 @@ const server = http.createServer(async (req, res) => {
           ? CE_TEMPLATES.TX_SETTLED({
               id: newTx.id,
               thb,
-              rate: state.rate,
+              rate: activeRoomRate,
               usdt: newTx.usdtSent,
               bank,
               account,
@@ -2884,7 +2964,7 @@ const server = http.createServer(async (req, res) => {
           ? CE_TEMPLATES.TX_SHORT({
               id: newTx.id,
               thb,
-              rate: state.rate,
+              rate: activeRoomRate,
               usdt_expected: usdtExpected,
               usdt_sent: newTx.usdtSent,
               usdt_short: Math.max(0, Number((usdtExpected - newTx.usdtSent).toFixed(2))),
@@ -2894,7 +2974,7 @@ const server = http.createServer(async (req, res) => {
             })
           : CE_TEMPLATES.OCR_READY({
               thb,
-              rate: state.rate,
+              rate: activeRoomRate,
               usdt: usdtExpected,
               usdt_sent: newTx.usdtSent,
               usdt_outstanding: Math.max(0, Number((usdtExpected - newTx.usdtSent).toFixed(2))),
@@ -2903,20 +2983,22 @@ const server = http.createServer(async (req, res) => {
               slip_time: slipDate,
             });
         void (async () => {
-          const enrichedScanCard = withDailyTotalsCard(cardPayload, CFG.integrations.telegram.chatId);
+          const enrichedScanCard = withDailyTotalsCard(cardPayload, targetChatId);
           if ((newTx.status === 'READY' || newTx.status === 'SETTLED') && LIVE_BANNER_MODE !== 'off') {
             const bannerKind = newTx.status === 'SETTLED' ? 'TX_SETTLED' : 'OCR_RESULT';
-            await sendLiveBannerCard(liveTxData(bannerKind, newTx, liveRoomLabelFor(CFG.integrations.telegram.chatId), CFG.integrations.telegram.chatId), enrichedScanCard, {
+            await sendLiveBannerCard(liveTxData(bannerKind, newTx, liveRoomLabelFor(targetChatId), targetChatId), enrichedScanCard, {
+              chatId: targetChatId || undefined,
               replyMarkup: keyboardForStatus(newTx.status, newTx.id),
               event: 'slip-scan',
             });
           } else {
             await sendTelegramPayload(CFG, enrichedScanCard, {
               event: dateMismatch ? 'date-mismatch' : newTx.status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan',
+              overrideChatId: targetChatId || undefined,
               replyMarkup: keyboardForStatus(newTx.status, newTx.id),
             });
           }
-          await sendRoomBanner(state, CFG.integrations.telegram.chatId, 'banner-after-scan');
+          await sendRoomBanner(state, targetChatId, 'banner-after-scan');
         })();
       }
 
@@ -2966,6 +3048,31 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 409, { ok: false, error: 'invalid_transition', message: 'โอนเหรียญไปแล้วบางส่วน ใช้ "ย้อนกลับ" แทน (Partially settled — reverse instead)' });
       }
 
+      // หากผู้ดูแลระบุเรทห้องใหม่มาด้วย หรือกดยืนยัน/อนุมัติพิเศษ (confirm/override/recheck) บิลเงินบาทที่ยังไม่โอนเหรียญออก
+      // ให้คำนวณยอดต้องโอน = ยอดเงินบาท ÷ เรทห้องเวลานั้นๆ ทันที (10,000 / rate room)
+      const explicitActionRate = Number(body.rate);
+      const hasExplicitRate = Number.isFinite(explicitActionRate) && explicitActionRate > 0;
+      let repricedPeerBills = [];
+      if (hasExplicitRate && tx.chatId) {
+        const txRoom = getRoom(state, tx.chatId);
+        txRoom.rate = Number(explicitActionRate.toFixed(4));
+        txRoom.rateMode = 'manual';
+        repricedPeerBills = repriceUnpaidRoomBills(tx.chatId, txRoom.rate).filter((b) => b.id !== tx.id);
+      }
+      const syncTxToLiveRoomRate = () => {
+        if (tx.isOutgoingPayout || Number(tx.thb || 0) <= 0 || Number(tx.usdtSent || 0) > 0.005) return;
+        const liveRoomRate = hasExplicitRate
+          ? Number(explicitActionRate.toFixed(4))
+          : getEffectiveRoomRate(state, tx.chatId);
+        if (Number.isFinite(liveRoomRate) && liveRoomRate > 0) {
+          tx.rate = liveRoomRate;
+          tx.usdtExpected = Number((Number(tx.thb) / liveRoomRate).toFixed(2));
+        }
+      };
+      if (hasExplicitRate) {
+        syncTxToLiveRoomRate();
+      }
+
       if (action === 'reopen') {
         if (tx.status === 'REVERSED') {
           tx.usdtSent = 0;
@@ -2974,6 +3081,7 @@ const server = http.createServer(async (req, res) => {
         tx.status = 'REVIEW';
         tx.notes = 'เปิดรายการใหม่ รอตรวจสอบ (Reopened · REVIEW)';
       } else if (action === 'confirm') {
+        syncTxToLiveRoomRate();
         tx.status = body.toPending ? 'PENDING' : 'READY';
         tx.dateMismatch = false;
         tx.notes = body.toPending
@@ -3032,6 +3140,7 @@ const server = http.createServer(async (req, res) => {
           );
         }
       } else if (action === 'override') {
+        syncTxToLiveRoomRate();
         const reason = String(body.reason || 'ยืนยันโดยเจ้าหน้าที่ (Approved by Operator)').trim();
         tx.status = 'READY';
         tx.dateMismatch = false;
@@ -3043,7 +3152,9 @@ const server = http.createServer(async (req, res) => {
             CFG,
             withDailyTotalsCard(
               CE_TEMPLATES.OVERRIDE_SUCCESS({
+                room: tx.chatId ? liveRoomLabelFor(tx.chatId) : undefined,
                 thb: tx.thb,
+                rate: tx.rate,
                 usdt: tx.usdtExpected,
                 operator: body.operator || 'OPERATOR',
                 time: nowHHMM(),
@@ -3060,13 +3171,22 @@ const server = http.createServer(async (req, res) => {
         }
       } else if (action === 'recheck') {
         if (String(tx.bank).toUpperCase() === String(state.pinnedBank.code).toUpperCase()) {
+          syncTxToLiveRoomRate();
           tx.status = 'READY';
           tx.notes = 'ตรวจสอบซ้ำผ่าน ✓ บัญชีตรงกับ PIN ปัจจุบันแล้ว (Recheck Passed)';
           reconcileRoomUsdtPool(tx.chatId || CFG.integrations.telegram.chatId);
           if (CFG.notifyEvents.onMismatch) {
             void sendTelegramPayload(
               CFG,
-              withDailyTotalsCard(CE_TEMPLATES.MISMATCH_CLEARED({ thb: tx.thb, usdt: tx.usdtExpected }), tx.chatId),
+              withDailyTotalsCard(
+                CE_TEMPLATES.MISMATCH_CLEARED({
+                  room: tx.chatId ? liveRoomLabelFor(tx.chatId) : undefined,
+                  thb: tx.thb,
+                  rate: tx.rate,
+                  usdt: tx.usdtExpected,
+                }),
+                tx.chatId
+              ),
               {
                 event: 'recheck-cleared',
                 overrideChatId: tx.chatId || undefined,
@@ -3292,11 +3412,15 @@ const server = http.createServer(async (req, res) => {
 
       saveState(state);
       void syncBillCardInChat(tx);
+      for (const peerBill of repricedPeerBills) {
+        void syncBillCardInChat(peerBill);
+      }
       return sendJson(res, 200, {
         ok: true,
         tx,
         summary: computeSummary(state),
         transactions: state.transactions,
+        rooms: listActiveRooms(),
       });
     }
 
@@ -3877,6 +4001,10 @@ const server = http.createServer(async (req, res) => {
               state.rate = room.rate;
               state.rateMode = 'manual';
             }
+            const repriced = repriceUnpaidRoomBills(cbChatId, room.rate);
+            for (const b of repriced) {
+              if (!touchedQcmdBills.includes(b)) touchedQcmdBills.push(b);
+            }
           } else if (parsed.type === 'ADJUST_USDT' && parsed.sign < 0) {
             // FIFO ตัดยอด / settle บิลค้างในห้องนี้ตามจริง + แจ้งเตือนส่งขาด (SHORT) หรือส่งเกิน (isOutgoingPayout)
             let left = parsed.amount;
@@ -4100,6 +4228,11 @@ const server = http.createServer(async (req, res) => {
               tx.operator = cbActor;
               changed++;
             } else if (bAct === 'confirm' && ['REVIEW', 'OCR'].includes(tx.status)) {
+              const liveRate = getEffectiveRoomRate(state, tx.chatId || cbChatId);
+              if (!tx.isOutgoingPayout && Number(tx.thb) > 0 && Number(tx.usdtSent || 0) <= 0.005 && liveRate > 0) {
+                tx.rate = liveRate;
+                tx.usdtExpected = Number((Number(tx.thb) / liveRate).toFixed(2));
+              }
               tx.status = 'READY';
               tx.dateMismatch = false;
               tx.notes = 'ยืนยันสลิปทั้งชุดผ่าน Telegram (READY)';
@@ -4107,6 +4240,11 @@ const server = http.createServer(async (req, res) => {
               changed++;
             } else if (bAct === 'recheck' && tx.status === 'MISMATCH') {
               if (pinCode && String(tx.bank || '').toUpperCase() === pinCode) {
+                const liveRate = getEffectiveRoomRate(state, tx.chatId || cbChatId);
+                if (!tx.isOutgoingPayout && Number(tx.thb) > 0 && Number(tx.usdtSent || 0) <= 0.005 && liveRate > 0) {
+                  tx.rate = liveRate;
+                  tx.usdtExpected = Number((Number(tx.thb) / liveRate).toFixed(2));
+                }
                 tx.status = 'READY';
                 tx.notes = `ตรวจสอบซ้ำผ่าน: ตรงกับบัญชี PIN (${pinCode})`;
                 tx.operator = cbActor;
@@ -4176,11 +4314,18 @@ const server = http.createServer(async (req, res) => {
           tx.operator = cbActor;
           let cardPayload;
           if (matched) {
+            const liveRate = getEffectiveRoomRate(state, tx.chatId || cbChatId);
+            if (!tx.isOutgoingPayout && Number(tx.thb) > 0 && Number(tx.usdtSent || 0) <= 0.005 && liveRate > 0) {
+              tx.rate = liveRate;
+              tx.usdtExpected = Number((Number(tx.thb) / liveRate).toFixed(2));
+            }
             tx.status = 'READY';
             tx.notes = `ตรวจสอบซ้ำผ่าน: ตรงกับบัญชี PIN (${pinCode})`;
             reconcileRoomUsdtPool(cbChatId);
             cardPayload = CE_TEMPLATES.MISMATCH_CLEARED({
+              room: liveRoomLabelFor(cbChatId),
               thb: tx.thb,
+              rate: tx.rate,
               usdt: tx.usdtExpected,
             });
           } else {
@@ -4320,6 +4465,11 @@ const server = http.createServer(async (req, res) => {
           }
 
           if (act === 'confirm') {
+            const liveRate = getEffectiveRoomRate(state, tx.chatId || cbChatId);
+            if (!tx.isOutgoingPayout && Number(tx.thb) > 0 && Number(tx.usdtSent || 0) <= 0.005 && liveRate > 0) {
+              tx.rate = liveRate;
+              tx.usdtExpected = Number((Number(tx.thb) / liveRate).toFixed(2));
+            }
             tx.status = 'READY';
             tx.dateMismatch = false;
             tx.notes = 'ยืนยันสลิปผ่าน Telegram (READY)';
@@ -4369,6 +4519,11 @@ const server = http.createServer(async (req, res) => {
           }
 
           if (act === 'override') {
+            const liveRate = getEffectiveRoomRate(state, tx.chatId || cbChatId);
+            if (!tx.isOutgoingPayout && Number(tx.thb) > 0 && Number(tx.usdtSent || 0) <= 0.005 && liveRate > 0) {
+              tx.rate = liveRate;
+              tx.usdtExpected = Number((Number(tx.thb) / liveRate).toFixed(2));
+            }
             tx.status = 'READY';
             tx.dateMismatch = false;
             tx.overrideReason = 'ยืนยันโดยเจ้าหน้าที่ผ่าน Telegram';
@@ -4376,7 +4531,9 @@ const server = http.createServer(async (req, res) => {
             reconcileRoomUsdtPool(cbChatId);
             saveState(state);
             const card = CE_TEMPLATES.OVERRIDE_SUCCESS({
+              room: liveRoomLabelFor(cbChatId),
               thb: tx.thb,
+              rate: tx.rate,
               usdt: tx.usdtExpected,
               operator: cbActor,
               time: nowHHMM(),
@@ -5239,12 +5396,13 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (arg.toLowerCase() === 'auto') {
-          room.rateMode = 'auto';
+          room.rateMode = 'room-auto';
           if (market.rate) room.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
           if (isMainOpsChat) {
             state.rateMode = 'auto';
             state.rate = room.rate;
           }
+          const repricedAuto = repriceUnpaidRoomBills(chatId, room.rate);
           saveState(state);
           const sent = await sendRateCard(
             {
@@ -5254,6 +5412,7 @@ const server = http.createServer(async (req, res) => {
             },
             'webhook-rate'
           );
+          for (const b of repricedAuto) void syncBillCardInChat(b);
           return sendJson(res, 200, { ok: true, handled: 'rate-auto', sent });
         }
         if (arg) {
@@ -5269,12 +5428,13 @@ const server = http.createServer(async (req, res) => {
             );
             return sendJson(res, 200, { ok: true, handled: 'rate-invalid', sent });
           }
-          room.rate = Number(val.toFixed(2));
+          room.rate = Number(val.toFixed(4));
           room.rateMode = 'manual';
           if (isMainOpsChat) {
             state.rate = room.rate;
             state.rateMode = 'manual';
           }
+          const repricedManual = repriceUnpaidRoomBills(chatId, room.rate);
           saveState(state);
           const sent = await sendRateCard(
             {
@@ -5284,13 +5444,14 @@ const server = http.createServer(async (req, res) => {
             },
             'webhook-rate'
           );
+          for (const b of repricedManual) void syncBillCardInChat(b);
           return sendJson(res, 200, { ok: true, handled: 'rate-set', sent, roomRate: room.rate });
         }
         const sent = await sendRateCard(
           {
             media: 'rate.mp4',
             parse_mode: 'HTML',
-            text: buildLuxuryRateText('CE VAULT · เรทแลกเปลี่ยนสด', room.rateMode === 'auto' ? 'AUTO' : 'VIP FIXED'),
+            text: buildLuxuryRateText('CE VAULT · เรทแลกเปลี่ยนสด', room.rateMode === 'manual' ? 'VIP FIXED' : 'AUTO'),
           },
           'webhook-rate'
         );
@@ -5790,32 +5951,99 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // Update Desk Rate
+    // Update Desk Rate (or specific Room Rate when body.chatId is provided)
     if (req.method === 'POST' && pathname === '/api/dashboard/rate') {
       const body = await parseJsonBody(req);
+      const targetRoomChatId = body.chatId ? String(body.chatId).trim() : '';
       if (body.auto) {
-        state.rateMode = 'auto';
         await refreshMarket();
+        if (targetRoomChatId) {
+          const rObj = getRoom(state, targetRoomChatId);
+          rObj.rateMode = 'room-auto';
+          if (market.rate) rObj.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+          const touched = repriceUnpaidRoomBills(targetRoomChatId, rObj.rate);
+          saveState(state);
+          for (const b of touched) void syncBillCardInChat(b);
+          return sendJson(res, 200, {
+            ok: true,
+            chatId: targetRoomChatId,
+            rate: rObj.rate,
+            rateMode: 'room-auto',
+            rooms: listActiveRooms(),
+            transactions: state.transactions,
+            summary: computeSummary(state),
+          });
+        }
+        state.rateMode = 'auto';
         if (market.rate) state.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+        const touchedAuto = [];
+        for (const [cid, r] of Object.entries(state.rooms || {})) {
+          if (r && (r.rateMode === 'inherit' || r.rateMode === 'auto')) {
+            r.rate = state.rate;
+            touchedAuto.push(...repriceUnpaidRoomBills(cid, state.rate));
+          }
+        }
+        touchedAuto.push(...repriceUnpaidRoomBills('', state.rate));
         saveState(state);
-        return sendJson(res, 200, { ok: true, rate: state.rate, rateMode: 'auto', summary: computeSummary(state) });
+        for (const b of [...new Set(touchedAuto)]) void syncBillCardInChat(b);
+        return sendJson(res, 200, {
+          ok: true,
+          rate: state.rate,
+          rateMode: 'auto',
+          rooms: listActiveRooms(),
+          transactions: state.transactions,
+          summary: computeSummary(state),
+        });
       }
       const nextRate = Number(body.rate);
       if (isNaN(nextRate) || nextRate <= 0) {
         return sendJson(res, 400, { ok: false, error: 'invalid_rate' });
       }
-      state.rate = Number(nextRate.toFixed(4));
+      const cleanRate = Number(nextRate.toFixed(4));
+      if (targetRoomChatId) {
+        const rObj = getRoom(state, targetRoomChatId);
+        rObj.rate = cleanRate;
+        rObj.rateMode = 'manual';
+        if (targetRoomChatId === String(CFG.integrations.telegram.chatId || '').trim()) {
+          state.rate = cleanRate;
+          state.rateMode = 'manual';
+        }
+        const touchedRoom = repriceUnpaidRoomBills(targetRoomChatId, cleanRate);
+        saveState(state);
+        for (const b of touchedRoom) void syncBillCardInChat(b);
+        return sendJson(res, 200, {
+          ok: true,
+          chatId: targetRoomChatId,
+          rate: rObj.rate,
+          rateMode: 'manual',
+          rooms: listActiveRooms(),
+          transactions: state.transactions,
+          summary: computeSummary(state),
+        });
+      }
+      state.rate = cleanRate;
       state.rateMode = 'manual';
       if (body.marketRate) {
         state.marketRate = Number(Number(body.marketRate).toFixed(4));
       } else if (!market.rate) {
         state.marketRate = Number((state.rate - CFG.rateSpread).toFixed(4));
       }
+      const touchedAll = [];
+      for (const [cid, r] of Object.entries(state.rooms || {})) {
+        if (r && (r.rateMode === 'inherit' || r.rateMode === 'auto')) {
+          r.rate = state.rate;
+          touchedAll.push(...repriceUnpaidRoomBills(cid, state.rate));
+        }
+      }
+      touchedAll.push(...repriceUnpaidRoomBills('', state.rate));
       saveState(state);
+      for (const b of [...new Set(touchedAll)]) void syncBillCardInChat(b);
       return sendJson(res, 200, {
         ok: true,
         rate: state.rate,
         rateMode: 'manual',
+        rooms: listActiveRooms(),
+        transactions: state.transactions,
         summary: computeSummary(state),
       });
     }

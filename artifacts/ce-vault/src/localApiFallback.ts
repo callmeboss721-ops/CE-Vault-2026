@@ -1549,6 +1549,12 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       return jsonRes(409, { ok: false, error: 'invalid_transition', message: 'โอนเหรียญไปแล้วบางส่วน ใช้ "ย้อนกลับ" แทน (Partially settled — reverse instead)' });
     }
 
+    const explicitActionRate = Number(body.rate);
+    if (Number.isFinite(explicitActionRate) && explicitActionRate > 0 && tx.thb > 0 && tx.usdtSent <= 0.005) {
+      tx.rate = Number(explicitActionRate.toFixed(4));
+      tx.usdtExpected = Number((tx.thb / tx.rate).toFixed(2));
+    }
+
     if (action === 'reopen') {
       if (tx.status === 'REVERSED') {
         tx.usdtSent = 0;
@@ -1557,6 +1563,11 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       tx.status = 'REVIEW';
       tx.notes = 'เปิดรายการใหม่ รอตรวจสอบ (Reopened · REVIEW)';
     } else if (action === 'confirm') {
+      const liveRate = Number(body.rate) > 0 ? Number(Number(body.rate).toFixed(4)) : state.rate;
+      if (tx.thb > 0 && tx.usdtSent <= 0.005 && liveRate > 0) {
+        tx.rate = liveRate;
+        tx.usdtExpected = Number((tx.thb / liveRate).toFixed(2));
+      }
       tx.status = body.toPending ? 'PENDING' : 'READY';
       tx.dateMismatch = false;
       tx.notes = body.toPending
@@ -1608,6 +1619,11 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
         );
       }
     } else if (action === 'override') {
+      const liveRate = Number(body.rate) > 0 ? Number(Number(body.rate).toFixed(4)) : state.rate;
+      if (tx.thb > 0 && tx.usdtSent <= 0.005 && liveRate > 0) {
+        tx.rate = liveRate;
+        tx.usdtExpected = Number((tx.thb / liveRate).toFixed(2));
+      }
       const reason = String(body.reason || 'ยืนยันโดยเจ้าหน้าที่ (Approved by Operator)').trim();
       tx.status = 'READY';
       tx.dateMismatch = false;
@@ -1617,6 +1633,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
         void browserSendTelegramPayload(
           CE_TEMPLATES.OVERRIDE_SUCCESS({
             thb: tx.thb,
+            rate: tx.rate,
             usdt: tx.usdtExpected,
             operator: body.operator || 'OPERATOR',
             time: nowHHMM(),
@@ -1630,11 +1647,16 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       }
     } else if (action === 'recheck') {
       if (tx.bank.toUpperCase() === state.pinnedBank.code.toUpperCase()) {
+        const liveRate = Number(body.rate) > 0 ? Number(Number(body.rate).toFixed(4)) : state.rate;
+        if (tx.thb > 0 && tx.usdtSent <= 0.005 && liveRate > 0) {
+          tx.rate = liveRate;
+          tx.usdtExpected = Number((tx.thb / liveRate).toFixed(2));
+        }
         tx.status = 'READY';
         tx.notes = 'ตรวจสอบซ้ำผ่าน ✓ บัญชีตรงกับ PIN ปัจจุบันแล้ว (Recheck Passed)';
         if (tgEnabled && settings.notifyEvents.onMismatch) {
           void browserSendTelegramPayload(
-            CE_TEMPLATES.MISMATCH_CLEARED({ thb: tx.thb, usdt: tx.usdtExpected }),
+            CE_TEMPLATES.MISMATCH_CLEARED({ thb: tx.thb, rate: tx.rate, usdt: tx.usdtExpected }),
             'recheck-cleared',
             undefined,
             undefined,

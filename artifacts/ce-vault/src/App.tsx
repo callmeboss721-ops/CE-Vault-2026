@@ -275,6 +275,8 @@ export default function App() {
   const [tgStatusBanner, setTgStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Action form states
+  const [activeRooms, setActiveRooms] = useState<Array<{ chatId: string; title: string; rate: number; rateMode: string }>>([]);
+  const [actionRoomRate, setActionRoomRate] = useState<string>('');
   const [settleAmount, setSettleAmount] = useState<string>('');
   const [overrideReason, setOverrideReason] = useState<string>('ลูกค้าโอนเข้าบัญชีสำรอง ยืนยันสลิปถูกต้อง (Verified Backup Account)');
   const [rateInput, setRateInput] = useState<string>('34.23');
@@ -367,6 +369,7 @@ export default function App() {
         setSummary(data.summary);
         setTransactions(data.transactions || []);
         setBanks(data.banks || []);
+        if (Array.isArray(data.rooms)) setActiveRooms(data.rooms);
         setCycleHistory(data.cycleHistory || []);
         setRateInput(String(data.summary?.rate ?? 34.23));
         setPinCodeInput(String(data.summary?.pinnedBank?.code ?? 'BBL'));
@@ -420,6 +423,24 @@ export default function App() {
   }, [fetchMarket, fetchVault, fetchBots]);
 
   const selectedTx = transactions.find((t) => t.id === selectedTxId) || transactions[0] || null;
+  const selectedTxRoom = selectedTx?.chatId
+    ? activeRooms.find((r) => String(r.chatId) === String(selectedTx.chatId)) || null
+    : null;
+  const parsedActionRate = Number(actionRoomRate);
+  const selectedTxIsUnpaidThb = Boolean(
+    selectedTx &&
+      !selectedTx.isOutgoingPayout &&
+      selectedTx.thb > 0 &&
+      selectedTx.usdtSent <= 0.005 &&
+      ['MISMATCH', 'REVIEW', 'OCR', 'READY', 'PENDING'].includes(selectedTx.status)
+  );
+  const selectedTxLiveExpectedUsdt = selectedTx
+    ? selectedTxIsUnpaidThb && Number.isFinite(parsedActionRate) && parsedActionRate > 0
+      ? Number((selectedTx.thb / parsedActionRate).toFixed(2))
+      : selectedTx.usdtExpected
+    : 0;
+  const selectedTxRatePayload =
+    selectedTxIsUnpaidThb && Number.isFinite(parsedActionRate) && parsedActionRate > 0 ? parsedActionRate : undefined;
 
   // On narrow screens the action panel sits below the queue — bring it into view after a tap.
   const actionPanelRef = React.useRef<HTMLDivElement | null>(null);
@@ -437,10 +458,22 @@ export default function App() {
 
   useEffect(() => {
     if (selectedTx) {
-      const rem = Math.max(0, Number((selectedTx.usdtExpected - selectedTx.usdtSent).toFixed(2)));
-      setSettleAmount(rem > 0 ? String(rem) : String(selectedTx.usdtExpected));
+      const matchedRoom = selectedTx.chatId
+        ? activeRooms.find((r) => String(r.chatId) === String(selectedTx.chatId))
+        : null;
+      const liveR = matchedRoom?.rate || selectedTx.rate || summary?.rate || 34;
+      setActionRoomRate(String(liveR));
+      const expectedAtLive =
+        !selectedTx.isOutgoingPayout &&
+        selectedTx.thb > 0 &&
+        selectedTx.usdtSent <= 0.005 &&
+        ['MISMATCH', 'REVIEW', 'OCR', 'READY', 'PENDING'].includes(selectedTx.status)
+          ? Number((selectedTx.thb / liveR).toFixed(2))
+          : selectedTx.usdtExpected;
+      const rem = Math.max(0, Number((expectedAtLive - selectedTx.usdtSent).toFixed(2)));
+      setSettleAmount(rem > 0 ? String(rem) : String(expectedAtLive));
     }
-  }, [selectedTx?.id, selectedTx?.usdtSent, selectedTx?.usdtExpected]);
+  }, [selectedTx?.id, selectedTx?.usdtSent, selectedTx?.usdtExpected, selectedTx?.rate, activeRooms]);
 
   async function handleTxAction(txId: string, action: string, payload: Record<string, unknown> = {}) {
     setLoadingAction(`${txId}:${action}`);
@@ -457,6 +490,7 @@ export default function App() {
       }
       setSummary(data.summary);
       setTransactions(data.transactions);
+      if (Array.isArray(data.rooms)) setActiveRooms(data.rooms);
       setSelectedTxId(data.tx.id);
       fetchSettings();
       showToast(`✅ อัปเดต ${data.tx.id} → ${data.tx.status}`);
@@ -785,8 +819,10 @@ export default function App() {
       const data = await res.json();
       if (res.ok && data.ok) {
         setSummary(data.summary);
+        if (Array.isArray(data.transactions)) setTransactions(data.transactions);
+        if (Array.isArray(data.rooms)) setActiveRooms(data.rooms);
         fetchMarket();
-        showToast(`💱 ตั้งเรทโต๊ะเป็น ${data.rate.toFixed(2)} THB แล้ว`);
+        showToast(`💱 ตั้งเรทโต๊ะเป็น ${data.rate.toFixed(2)} THB แล้ว (คำนวณยอดต้องส่งใหม่ทันที)`);
         setPanelMode('tx');
       } else {
         showToast(`❌ ${data.message || data.error || 'ตั้งเรทไม่สำเร็จ'}`);
@@ -809,6 +845,8 @@ export default function App() {
       const data = await res.json();
       if (res.ok && data.ok) {
         setSummary(data.summary);
+        if (Array.isArray(data.transactions)) setTransactions(data.transactions);
+        if (Array.isArray(data.rooms)) setActiveRooms(data.rooms);
         setRateInput(String(data.rate));
         fetchMarket();
         showToast(`🤖 ตั้งเรทอัตโนมัติตาม Binance TH: ${data.rate.toFixed(2)} THB`);
@@ -2333,10 +2371,62 @@ export default function App() {
                         fontSize: '13px',
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span style={{ color: 'var(--t3)' }}>ยอดต้องโอน (Expected)</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ color: 'var(--t3)' }}>
+                          เรทห้องเวลานั้น (Room Rate)
+                          {(selectedTxRoom?.title || selectedTx.roomTitle) && (
+                            <span style={{ marginLeft: '6px', color: 'var(--g)', fontWeight: 700 }}>
+                              · {selectedTxRoom?.title || selectedTx.roomTitle}
+                            </span>
+                          )}
+                        </span>
+                        {selectedTxIsUnpaidThb ? (
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <input
+                              className="ce-input"
+                              type="number"
+                              step="0.01"
+                              value={actionRoomRate}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setActionRoomRate(val);
+                                const nextR = Number(val);
+                                if (Number.isFinite(nextR) && nextR > 0) {
+                                  const nextExp = Number((selectedTx.thb / nextR).toFixed(2));
+                                  setSettleAmount(String(Math.max(0, Number((nextExp - selectedTx.usdtSent).toFixed(2)))));
+                                }
+                              }}
+                              style={{
+                                width: '96px',
+                                padding: '4px 8px',
+                                fontSize: '13px',
+                                fontWeight: 700,
+                                textAlign: 'right',
+                                fontFamily: "'Space Mono', monospace",
+                                color: 'var(--g)',
+                              }}
+                            />
+                            <span style={{ fontSize: '11.5px', color: 'var(--t3)', fontFamily: "'Space Mono', monospace" }}>
+                              THB/U
+                            </span>
+                          </div>
+                        ) : (
+                          <strong style={{ color: 'var(--g)', fontFamily: "'Space Mono', monospace" }}>
+                            {Number(selectedTx.rate || 0).toFixed(2)} THB/USDT
+                          </strong>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' }}>
+                        <span style={{ color: 'var(--t3)' }}>
+                          ยอดต้องโอน (Expected)
+                          {selectedTxIsUnpaidThb && Number.isFinite(parsedActionRate) && parsedActionRate > 0 && (
+                            <span style={{ marginLeft: '6px', fontSize: '11px', color: 'var(--t3)', fontFamily: "'Space Mono', monospace" }}>
+                              ({fmtThb(selectedTx.thb)} ÷ {parsedActionRate})
+                            </span>
+                          )}
+                        </span>
                         <strong style={{ color: 'var(--c)', fontFamily: "'Space Mono', monospace", fontSize: '15px' }}>
-                          {fmtUsdt(selectedTx.usdtExpected)} USDT
+                          {fmtUsdt(selectedTxLiveExpectedUsdt)} USDT
                         </strong>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -2446,7 +2536,12 @@ export default function App() {
                           <CeButton
                             variant="warning"
                             fullWidth
-                            onClick={() => handleTxAction(selectedTx.id, 'override', { reason: overrideReason })}
+                            onClick={() =>
+                              handleTxAction(selectedTx.id, 'override', {
+                                reason: overrideReason,
+                                rate: selectedTxRatePayload,
+                              })
+                            }
                             loading={loadingAction === `${selectedTx.id}:override`}
                           >
                             ⚡ อนุมัติพิเศษ (Override → Ready)
@@ -2454,7 +2549,7 @@ export default function App() {
                           <CeButton
                             variant="outline"
                             size="sm"
-                            onClick={() => handleTxAction(selectedTx.id, 'recheck')}
+                            onClick={() => handleTxAction(selectedTx.id, 'recheck', { rate: selectedTxRatePayload })}
                             loading={loadingAction === `${selectedTx.id}:recheck`}
                           >
                             ตรวจซ้ำ (Recheck)
@@ -2477,7 +2572,7 @@ export default function App() {
                         <CeButton
                           variant="success"
                           fullWidth
-                          onClick={() => handleTxAction(selectedTx.id, 'confirm')}
+                          onClick={() => handleTxAction(selectedTx.id, 'confirm', { rate: selectedTxRatePayload })}
                           loading={loadingAction === `${selectedTx.id}:confirm`}
                           icon={<CeIcon name="check" size={15} color="var(--on-c)" />}
                         >
@@ -2501,8 +2596,8 @@ export default function App() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '12px' }}>
                           <span style={{ color: selectedTx.status === 'SHORT' ? 'var(--al)' : 'var(--t2)', fontWeight: 700 }}>
                             {selectedTx.status === 'SHORT'
-                              ? `ยอดส่งขาด (Shortfall): ${fmtUsdt(selectedTx.usdtExpected - selectedTx.usdtSent)} USDT`
-                              : `ยอดโอนครั้งนี้ (Remaining: ${fmtUsdt(selectedTx.usdtExpected - selectedTx.usdtSent)} USDT)`}
+                              ? `ยอดส่งขาด (Shortfall): ${fmtUsdt(selectedTxLiveExpectedUsdt - selectedTx.usdtSent)} USDT`
+                              : `ยอดโอนครั้งนี้ (Remaining: ${fmtUsdt(selectedTxLiveExpectedUsdt - selectedTx.usdtSent)} USDT)`}
                           </span>
                           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                             <button
@@ -2511,7 +2606,7 @@ export default function App() {
                               style={{ color: 'var(--s)', borderColor: 'var(--sb)' }}
                               onClick={() =>
                                 setSettleAmount(
-                                  String(Number(Math.max(0, selectedTx.usdtExpected - selectedTx.usdtSent).toFixed(2)))
+                                  String(Number(Math.max(0, selectedTxLiveExpectedUsdt - selectedTx.usdtSent).toFixed(2)))
                                 )
                               }
                             >
@@ -2521,7 +2616,7 @@ export default function App() {
                               type="button"
                               onClick={() =>
                                 setSettleAmount(
-                                  String(Number(Math.max(1, selectedTx.usdtExpected - selectedTx.usdtSent - 2.56).toFixed(2)))
+                                  String(Number(Math.max(1, selectedTxLiveExpectedUsdt - selectedTx.usdtSent - 2.56).toFixed(2)))
                                 )
                               }
                               style={{ background: 'none', border: 'none', color: 'var(--t3)', fontSize: '11px', cursor: 'pointer', textDecoration: 'underline' }}
@@ -2551,7 +2646,9 @@ export default function App() {
                             handleTxAction(
                               selectedTx.id,
                               selectedTx.status === 'SHORT' ? 'recover-short' : 'settle',
-                              { usdt: Number(settleAmount) }
+                              selectedTx.status === 'SHORT'
+                                ? { usdt: Number(settleAmount) }
+                                : { usdt: Number(settleAmount), rate: selectedTxRatePayload }
                             )
                           }
                           loading={loadingAction === `${selectedTx.id}:settle` || loadingAction === `${selectedTx.id}:recover-short`}
