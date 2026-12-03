@@ -108,6 +108,10 @@ import {
   buildAdminListCard,
 } from './ce-vault-admin-wallet.mjs';
 import {
+  decodeSlipQrFromImageBuffer,
+  buildCloseCycleConfirmCard,
+} from './ce-vault-thai-qr.mjs';
+import {
   loadBotFleet,
   saveBotFleet,
   sanitizeBot,
@@ -1215,9 +1219,15 @@ async function analyzeSlip({ fileId, chatId, operator }) {
         };
       }
     }
-    const ocr = await runOpenThaiOcrBuffer(imgBuf, path.extname(filePath) || '.jpg');
+    const [ocr, qrInfo] = await Promise.all([
+      runOpenThaiOcrBuffer(imgBuf, path.extname(filePath) || '.jpg'),
+      decodeSlipQrFromImageBuffer(imgBuf),
+    ]);
     if (!ocr.ok) {
       return { kind: 'fail', handled: 'slip-ocr-fail', card: CE_TEMPLATES.OCR_FAIL(), event: 'webhook-slip-fail', note: 'อ่านสลิปไม่สำเร็จ' };
+    }
+    if (qrInfo?.rawPayload) {
+      ocr.qrPayload = qrInfo.transRef ? `ref:${qrInfo.sendingBankId || ''}:${qrInfo.transRef}` : qrInfo.rawPayload;
     }
     const roomPin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
     const roomRate = Number(room.rate || state.rate || 34.0);
@@ -1307,6 +1317,7 @@ async function analyzeSlip({ fileId, chatId, operator }) {
     const dateMismatch = Boolean(parsed.slipDate) && parsed.slipDate.split(' ')[0] !== todayDate;
     const bankMatch = !pinAcct || parsed.bank.toUpperCase() === pinCode;
     const confOk = parsed.confidence >= 90;
+    const qrTampered = Boolean(qrInfo?.rawPayload && qrInfo.crcValid === false);
     const roomLimit = Number(room.limitThb || state.limitThb || 500000);
     const roomUsedThb = state.transactions
       .filter((t) => ['READY', 'PENDING', 'SETTLED', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === String(chatId) : String(chatId) === String(CFG.integrations.telegram.chatId)))
@@ -1317,7 +1328,10 @@ async function analyzeSlip({ fileId, chatId, operator }) {
     let status = 'READY';
     let alertNote = '';
 
-    if (!pinAcct) {
+    if (qrTampered) {
+      status = 'REVIEW';
+      alertNote = '🚨 ข้อมูล QR บนสลิปไม่ผ่าน CRC-16 (กรุณาตรวจสอบสลิปจริงก่อนยืนยัน)';
+    } else if (!pinAcct) {
       status = 'REVIEW';
       alertNote = 'กรุณาตั้ง /pin ก่อนยืนยัน หรือกดยืนยันสลิปด้านล่าง';
     } else if (dateMismatch) {
@@ -1359,8 +1373,14 @@ async function analyzeSlip({ fileId, chatId, operator }) {
         };
       }
     }
-    const fp = `FP-${parsed.thb}-${parsed.bank}-${parsed.sender}-${parsed.slipDate}`;
-    const dupTx = state.transactions.find((t) => t.fingerprint === fp && t.status !== 'REJECTED');
+    const fp = qrInfo?.transRef
+      ? `QRREF-${qrInfo.sendingBankId || ''}-${qrInfo.transRef}`
+      : `FP-${parsed.thb}-${parsed.bank}-${parsed.sender}-${parsed.slipDate}`;
+    const dupTx = state.transactions.find(
+      (t) =>
+        t.status !== 'REJECTED' &&
+        (t.fingerprint === fp || (qrInfo?.transRef && t.transRef === qrInfo.transRef))
+    );
     if (dupTx) {
       return {
         kind: 'dup',
@@ -1378,6 +1398,7 @@ async function analyzeSlip({ fileId, chatId, operator }) {
     }, state.live ? 0 : 45);
     const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
     state.txSeq = nextNum;
+    const qrVerifyBadge = qrInfo?.transRef && qrInfo.crcValid ? ` · QR Ref ${qrInfo.transRef.slice(-8)} ✓` : '';
     const newTx = {
       id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
       thb: parsed.thb,
@@ -1390,6 +1411,8 @@ async function analyzeSlip({ fileId, chatId, operator }) {
       bank: parsed.bank,
       account: parsed.account || pinAcct || '-',
       sender: parsed.sender,
+      transRef: qrInfo?.transRef || undefined,
+      qrVerified: Boolean(qrInfo?.isThaiSlipQr && qrInfo?.crcValid),
       time: nowHHMM(),
       createdAtMs: Date.now(),
       slipDate: parsed.slipDate,
@@ -1398,7 +1421,7 @@ async function analyzeSlip({ fileId, chatId, operator }) {
       confidence: parsed.confidence,
       fingerprint: fp,
       settlements: [],
-      notes: alertNote || '◈ CE VISION ✓ · รับสลิปผ่าน Telegram',
+      notes: alertNote || `◈ CE VISION ✓ · รับสลิปผ่าน Telegram${qrVerifyBadge}`,
     };
     const guardRecord = {
       key: imgGuardKey,
@@ -2076,7 +2099,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: 'invalid_image', message: 'ไฟล์รูปไม่ถูกต้องหรือใหญ่เกิน 10MB' });
       }
       const ext = /\.png$/i.test(String(body.filename || '')) ? '.png' : '.jpg';
-      const ocr = await runOpenThaiOcrBuffer(buf, ext);
+      const [ocr, qrInfo] = await Promise.all([
+        runOpenThaiOcrBuffer(buf, ext),
+        decodeSlipQrFromImageBuffer(buf),
+      ]);
       if (!ocr.ok) {
         return sendJson(res, 503, { ok: false, error: ocr.error || 'ocr_unavailable', message: 'ระบบสแกนสลิป CE VISION ไม่พร้อมใช้งานชั่วคราว' });
       }
@@ -2087,6 +2113,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         ocr: { engine: 'ce-vision', text: ocr.text, confidence: ocr.confidence, lineCount: ocr.lineCount },
+        qr: qrInfo || null,
         parsed,
         roomRate,
       });
@@ -2791,6 +2818,106 @@ const server = http.createServer(async (req, res) => {
           await answerCallbackQuery(CFG, cb.id, `✅ ยืนยันผูกกระเป๋า ${record.network} เรียบร้อย`);
           const edited = await updateCardInPlace(cbChatId, cbMsgId, boundText, rateAndSummaryKeyboard());
           return sendJson(res, 200, { ok: true, handled: 'cb-wbind-ok', customerWallet: record, edited });
+        }
+
+        // 0-cycle-close. 1-Tap Shift / Cycle Close & Executive Summary: cycle:close:<nextCycle> | cycle:cancel
+        const cycleCbMatch = data.match(/^cycle:(close|cancel)(?::([A-Za-z0-9_-]+))?$/);
+        if (cycleCbMatch) {
+          const [, cycAct, requestedNext] = cycleCbMatch;
+          if (cycAct === 'cancel') {
+            await answerCallbackQuery(CFG, cb.id, '✕ ยกเลิกการปิดรอบงานแล้ว');
+            await updateCardInPlace(
+              cbChatId,
+              cbMsgId,
+              `◈ <b>CE VAULT · ยกเลิกการปิดรอบงานแล้ว</b> · <code>${escapeHtml(state.cycle)}</code>\n<blockquote>ยังคงเปิดรับยอดในรอบ <b>${escapeHtml(state.cycle)}</b> ตามปกติ</blockquote>`,
+              rateAndSummaryKeyboard()
+            );
+            return sendJson(res, 200, { ok: true, handled: 'cb-cycle-cancel', cycle: state.cycle });
+          }
+
+          const summary = computeSummary(state);
+          const oldCycle = state.cycle;
+          const numMatch = String(oldCycle || '').match(/\d+/);
+          const nextNum = numMatch ? Number(numMatch[0]) + 1 : 45;
+          const nextCycle = (requestedNext || `CE${nextNum}`).toUpperCase();
+
+          if (nextCycle === String(oldCycle || '').toUpperCase()) {
+            await answerCallbackQuery(CFG, cb.id, `ℹ️ เปิดรอบ ${nextCycle} เรียบร้อยแล้ว`, true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-cycle-already-opened', cycle: state.cycle });
+          }
+
+          const closedCyclePayload = CE_TEMPLATES.CYCLE_SUMMARY({
+            cycle_current: oldCycle,
+            thb: summary.receivedThb,
+            used: summary.usedThb,
+            limit: state.limitThb,
+            usdt: summary.sentUsdt,
+            usdt_expected: summary.pendingUsdt,
+            usdt_short: summary.shortfallUsdt,
+            profit: summary.profitThb,
+            rate: state.rate,
+            hideProfit: false,
+          });
+
+          state.cycleHistory.unshift({
+            cycle: oldCycle,
+            closedAt: `${nowHHMM()} น.`,
+            closedBy: cbActor,
+            receivedThb: summary.receivedThb,
+            sentUsdt: summary.sentUsdt,
+            profitThb: summary.profitThb,
+            settledCount: summary.counts.SETTLED,
+          });
+
+          state.cycle = nextCycle;
+          state.transactions = state.transactions.filter(
+            (tx) => tx.status === 'PENDING' || tx.status === 'SHORT' || tx.status === 'READY'
+          );
+          saveState(state);
+
+          const openedPayload = CE_TEMPLATES.NEW_CYCLE_OPENED({
+            cycle_new: nextCycle,
+            cycle_current: oldCycle,
+            limit: state.limitThb,
+            rate: state.rate,
+          });
+
+          await answerCallbackQuery(CFG, cb.id, `✅ ปิดรอบ ${oldCycle} → เปิดรอบ ${nextCycle} เรียบร้อย`);
+          const edited = await updateCardInPlace(cbChatId, cbMsgId, openedPayload.text, rateAndSummaryKeyboard());
+
+          // ส่งรายงานสรุปผู้บริหารพร้อมกำไรสุทธิเข้าห้องแอดมินหลัก (OPS_CHAT_ID) เท่านั้น
+          if (CFG.integrations.telegram.chatId && CFG.integrations.telegram.token) {
+            void (async () => {
+              await sendLiveBannerCard(
+                {
+                  kind: 'TODAY_LEDGER',
+                  room: oldCycle,
+                  totalInThb: Math.round(summary.receivedThb),
+                  totalOutUsdt: Number(summary.sentUsdt.toFixed(2)),
+                  remainingUsdt: Number(summary.pendingUsdt.toFixed(2)),
+                  netProfitThb: Math.round(summary.profitThb),
+                  sellRate: state.rate,
+                  txCount: summary.counts.SETTLED,
+                  updatedAt: nowHHMM(),
+                },
+                closedCyclePayload,
+                {
+                  chatId: CFG.integrations.telegram.chatId,
+                  replyMarkup: rateAndSummaryKeyboard(),
+                  event: 'tg-closecycle-summary',
+                  semantic: 'summary',
+                }
+              );
+            })();
+          }
+
+          return sendJson(res, 200, {
+            ok: true,
+            handled: 'cb-cycle-close',
+            oldCycle,
+            newCycle: nextCycle,
+            edited,
+          });
         }
 
         // 0-bank-rotate. Auto-Switch Bank Rotation: bank:rotate:<room>:<nextCode>
@@ -4267,6 +4394,41 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, handled: cmd, sent: banner });
       }
 
+      if (cmd === 'closecycle' || cmd === 'newcycle') {
+        if (!(await isMsgAdmin())) {
+          const sent = await sendReply(
+            '🔒 <b>เฉพาะแอดมินเท่านั้นที่สั่งปิดกะ / เปิดรอบงานใหม่ได้</b>',
+            'webhook-closecycle-denied'
+          );
+          return sendJson(res, 200, { ok: true, handled: 'closecycle-denied', sent });
+        }
+        const summary = computeSummary(state);
+        const currentCycle = state.cycle || 'CE45';
+        const numMatch = String(currentCycle).match(/\d+/);
+        const nextNum = numMatch ? Number(numMatch[0]) + 1 : 45;
+        const cleanArg = String(arg || '').trim().toUpperCase();
+        const nextCycle = /^[A-Z0-9_-]{2,16}$/.test(cleanArg) && cleanArg !== currentCycle.toUpperCase()
+          ? cleanArg
+          : `CE${nextNum}`;
+        const pendingCount = (summary.counts.PENDING || 0) + (summary.counts.READY || 0) + (summary.counts.SHORT || 0);
+        const confirmCard = buildCloseCycleConfirmCard({
+          currentCycle,
+          nextCycle,
+          receivedThb: summary.receivedThb,
+          sentUsdt: summary.sentUsdt,
+          pendingUsdt: summary.pendingUsdt + summary.shortfallUsdt,
+          pendingCount,
+          settledCount: summary.counts.SETTLED || 0,
+          rate: state.rate,
+        });
+        const sent = await sendTelegramDetailed(CFG, confirmCard.text, {
+          event: 'webhook-closecycle-confirm',
+          overrideChatId: chatId,
+          replyMarkup: confirmCard.reply_markup,
+        });
+        return sendJson(res, 200, { ok: true, handled: 'closecycle-confirm', currentCycle, nextCycle, sent });
+      }
+
       if (cmd === 'setwallet' || cmd === 'cwallet' || cmd === 'mywallet') {
         const roomLabel = liveRoomTag(liveRoomLabelFor(chatId));
         const curCw = getRoomCustomerWallet(chatId);
@@ -5048,6 +5210,7 @@ async function bootstrapTelegramBotOnStart() {
           { command: 'status', description: '📊 ดูแบนเนอร์สรุปยอดสะสมวันนี้' },
           { command: 'welcome', description: '✨ การ์ดต้อนรับ & ปุ่มเมนูทางลัด' },
           { command: 'wallet', description: '🔐 ผูกกระเป๋าโอนออกของร้านตัดบิลออโต้' },
+          { command: 'closecycle', description: '🔄 ปิดกะ/เปิดรอบงานใหม่ & ส่งรายงานสรุป' },
           { command: 'admin', description: '🛡️ จัดการรายชื่อแอดมินประจำห้อง' },
           { command: 'bots', description: '🤖 สถานะระบบบอทอัจฉริยะ' },
         ],
