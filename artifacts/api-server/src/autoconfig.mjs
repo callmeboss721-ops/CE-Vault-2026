@@ -209,54 +209,41 @@ export function publicConfig(cfg) {
   };
 }
 
-// Live USDT/THB market rate — Binance TH primary (no API key required).
+// Live USDT/THB market rate — fast parallel race across Binance TH & Bitkub (no API key required).
 export async function fetchMarketRate() {
-  const attempts = [
-    async () => {
-      const r = await fetch('https://api.binance.th/api/v1/ticker/24hr?symbol=USDTTHB', { signal: AbortSignal.timeout(6000) });
-      const j = await r.json();
-      const last = Number(j?.lastPrice);
-      if (!last) throw new Error('binance th 24hr: no price');
-      return {
-        rate: Number(last.toFixed(2)),
-        source: 'Binance TH',
-        bid: Number(j.bidPrice || last),
-        ask: Number(j.askPrice || last),
-        high24h: Number(j.highPrice || last),
-        low24h: Number(j.lowPrice || last),
-        changePercent: Number(j.priceChangePercent || 0),
-      };
-    },
-    async () => {
-      const r = await fetch('https://api.binance.th/api/v1/ticker/price?symbol=USDTTHB', { signal: AbortSignal.timeout(6000) });
-      const j = await r.json();
-      const p = Number(j?.price);
-      if (!p) throw new Error('binance th: no price');
-      return { rate: Number(p.toFixed(2)), source: 'Binance TH' };
-    },
-    async () => {
-      const r = await fetch('https://api.bitkub.com/api/v3/market/ticker?sym=USDT_THB', { signal: AbortSignal.timeout(6000) });
-      const j = await r.json();
-      const last = Number(Array.isArray(j) ? j[0]?.last : NaN);
-      if (!last) throw new Error('bitkub: no price');
-      return { rate: Number(last.toFixed(2)), source: 'Bitkub (fallback)' };
-    },
-    async () => {
-      const r = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=tether&vs_currencies=thb', { signal: AbortSignal.timeout(6000) });
+  const fetchBinance24h = async () => {
+    const r = await fetch('https://api.binance.th/api/v1/ticker/24hr?symbol=USDTTHB', { signal: AbortSignal.timeout(2500) });
+    const j = await r.json();
+    const last = Number(j?.lastPrice);
+    if (!last) throw new Error('binance th 24hr: no price');
+    return {
+      rate: Number(last.toFixed(2)),
+      source: 'Binance TH',
+      bid: Number(j.bidPrice || last),
+      ask: Number(j.askPrice || last),
+      high24h: Number(j.highPrice || last),
+      low24h: Number(j.lowPrice || last),
+      changePercent: Number(j.priceChangePercent || 0),
+    };
+  };
+  const fetchBitkub = async () => {
+    const r = await fetch('https://api.bitkub.com/api/v3/market/ticker?sym=USDT_THB', { signal: AbortSignal.timeout(2500) });
+    const j = await r.json();
+    const last = Number(Array.isArray(j) ? j[0]?.last : NaN);
+    if (!last) throw new Error('bitkub: no price');
+    return { rate: Number(last.toFixed(2)), source: 'Bitkub' };
+  };
+  try {
+    return await Promise.any([fetchBinance24h(), fetchBitkub()]);
+  } catch {
+    try {
+      const r = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=tether&vs_currencies=thb', { signal: AbortSignal.timeout(3000) });
       const j = await r.json();
       const p = Number(j?.tether?.thb);
-      if (!p) throw new Error('coingecko: no price');
-      return { rate: Number(p.toFixed(2)), source: 'CoinGecko (fallback)' };
-    },
-  ];
-  for (const fn of attempts) {
-    try {
-      return await fn();
-    } catch {
-      /* try next */
-    }
+      if (p) return { rate: Number(p.toFixed(2)), source: 'CoinGecko (fallback)' };
+    } catch {}
+    return null;
   }
-  return null;
 }
 
 export async function verifyTelegramBot(token) {
@@ -342,6 +329,18 @@ export async function detectTelegramChats(token) {
   }
 }
 
+let deliverySaveTimer = null;
+function scheduleDeliverySave(cfg) {
+  if (deliverySaveTimer) return;
+  deliverySaveTimer = setTimeout(() => {
+    deliverySaveTimer = null;
+    try {
+      saveRuntimeSettings(cfg, { deliveryLog: cfg.deliveryLog });
+    } catch {}
+  }, 1500);
+  if (deliverySaveTimer.unref) deliverySaveTimer.unref();
+}
+
 function recordDelivery(cfg, event, chatId, res) {
   const detail = res.ok
     ? `${res.method === 'sendPhoto' ? 'Photo' : res.method === 'sendAnimation' ? 'Animation' : 'Message'} #${res.messageId}${res.cached ? ' (cached)' : ''}`
@@ -357,8 +356,8 @@ function recordDelivery(cfg, event, chatId, res) {
     latencyMs: res.latencyMs || 0,
     detail,
   };
-  const nextLog = [entry, ...(cfg.deliveryLog || [])].slice(0, 15);
-  saveRuntimeSettings(cfg, { deliveryLog: nextLog });
+  cfg.deliveryLog = [entry, ...(cfg.deliveryLog || [])].slice(0, 15);
+  scheduleDeliverySave(cfg);
   return entry;
 }
 
@@ -432,6 +431,7 @@ export async function sendTelegramPhoto(
     replyMarkup,
     effectId,
     semantic,
+    cacheKey,
   } = {}
 ) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
@@ -449,6 +449,7 @@ export async function sendTelegramPhoto(
       caption,
       replyMarkup,
       effectId: smoothEffect,
+      cacheKey,
     })
   );
   const entry = recordDelivery(cfg, event, chatId, res);

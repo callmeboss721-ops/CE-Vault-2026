@@ -11,7 +11,7 @@
 import { safeCallback } from "./ce-vault-keyboards.mjs";
 import { escapeHtml, FOOTER_LINE } from "./ce-vault-messages.mjs";
 const ADMIN_MEMBER_CACHE = new Map();
-const ADMIN_CACHE_TTL_MS = 60_000;
+const ADMIN_CACHE_TTL_MS = 300_000;
 export function normalizeAdminEntry(raw) {
     return String(raw ?? "")
         .trim()
@@ -54,7 +54,7 @@ export async function checkTelegramAdminAccess(params) {
             return { allowed: cached.allowed, reason: cached.allowed ? "group-admin-cache" : "member-cache" };
         }
         try {
-            const res = await fetch(`https://api.telegram.org/bot${String(token).trim()}/getChatMember?chat_id=${encodeURIComponent(cleanChatId)}&user_id=${encodeURIComponent(userId)}`, { signal: AbortSignal.timeout(6000) });
+            const res = await fetch(`https://api.telegram.org/bot${String(token).trim()}/getChatMember?chat_id=${encodeURIComponent(cleanChatId)}&user_id=${encodeURIComponent(userId)}`, { signal: AbortSignal.timeout(3500) });
             const j = (await res.json().catch(() => ({})));
             if (res.ok && j?.ok && j?.result?.status) {
                 const st = String(j.result.status);

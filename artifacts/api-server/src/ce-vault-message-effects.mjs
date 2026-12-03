@@ -92,17 +92,26 @@ export async function sendSmoothChatAction(opts) {
  * ป้องกันข้อความในห้องเดียวกันแซงคิวกันและเว้นจังหวะสั้น ๆ (80ms) ให้แอนิเมชัน Telegram ไหลลื่น
  */
 const chatQueues = new Map();
-export function enqueueSmoothChatTask(chatId, fn, minGapMs = 80) {
+const lastDoneAtByChat = new Map();
+export function enqueueSmoothChatTask(chatId, fn, minGapMs = 35) {
     const key = String(chatId || "global").trim();
     const prev = chatQueues.get(key) || Promise.resolve();
     const next = prev
         .catch(() => { })
         .then(async () => {
-        const res = await fn();
         if (minGapMs > 0) {
-            await new Promise((r) => setTimeout(r, minGapMs));
+            const prevDone = lastDoneAtByChat.get(key) || 0;
+            const waitMs = prevDone + minGapMs - Date.now();
+            if (waitMs > 2) {
+                await new Promise((r) => setTimeout(r, waitMs));
+            }
         }
-        return res;
+        try {
+            return await fn();
+        }
+        finally {
+            lastDoneAtByChat.set(key, Date.now());
+        }
     });
     chatQueues.set(key, next.finally(() => {
         if (chatQueues.get(key) === next) {

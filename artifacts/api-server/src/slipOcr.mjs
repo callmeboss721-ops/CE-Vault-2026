@@ -1,7 +1,8 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { THAI_BANKS, formatThaiSlipDateTime } from './smartPin.mjs';
@@ -11,9 +12,19 @@ sharp.concurrency(1);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = path.join(__dirname, 'ocr_runner.py');
+const DAEMON = path.join(__dirname, 'ocr_daemon.py');
 const FX_RUNNER = path.join(__dirname, 'render_scan_fx.py');
 const VENV_PY = path.resolve(__dirname, '..', '..', '..', '.venv', 'bin', 'python3');
 const PYTHON_BIN = fs.existsSync(VENV_PY) ? VENV_PY : 'python3';
+const FAST_TMP_DIR = (() => {
+  try {
+    if (fs.existsSync('/dev/shm')) {
+      fs.accessSync('/dev/shm', fs.constants.W_OK);
+      return '/dev/shm';
+    }
+  } catch {}
+  return os.tmpdir();
+})();
 
 // Global single-flight queue for CPU/RAM-heavy child processes (Python OCR / FX)
 // Prevents 2+ concurrent slips from exceeding Render's 512Mi cgroup RAM limit.
@@ -24,13 +35,155 @@ export function runHeavyTaskSerial(fn) {
   return next;
 }
 
+// Persistent Warm OCR Daemon Controller (~5x faster slip OCR, zero cold-start)
+let daemonProc = null;
+let daemonReadyPromise = null;
+let daemonPending = null;
+let daemonReqSeq = 0;
+
+function killOcrDaemon() {
+  const p = daemonProc;
+  daemonProc = null;
+  daemonReadyPromise = null;
+  if (daemonPending) {
+    const pend = daemonPending;
+    daemonPending = null;
+    pend.resolve(null);
+  }
+  if (p && !p.killed) {
+    try { p.kill('SIGTERM'); } catch {}
+  }
+}
+
+process.once('exit', () => {
+  if (daemonProc && !daemonProc.killed) {
+    try { daemonProc.kill('SIGTERM'); } catch {}
+  }
+});
+
+function ensureOcrDaemon() {
+  if (process.env.CE_DISABLE_OCR_DAEMON === '1' || !fs.existsSync(DAEMON)) {
+    return Promise.resolve(false);
+  }
+  if (daemonProc && !daemonProc.killed && daemonReadyPromise) {
+    return daemonReadyPromise;
+  }
+  daemonReadyPromise = new Promise((resolve) => {
+    let settledReady = false;
+    const child = spawn(PYTHON_BIN, [DAEMON], {
+      stdio: ['pipe', 'pipe', 'ignore'],
+      env: { ...process.env, CE_OCR_THREADS: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1' },
+    });
+    child.unref();
+    if (child.stdin?.unref) child.stdin.unref();
+    daemonProc = child;
+
+    const readyTimer = setTimeout(() => {
+      if (!settledReady) {
+        settledReady = true;
+        killOcrDaemon();
+        resolve(false);
+      }
+    }, 20000);
+    if (readyTimer.unref) readyTimer.unref();
+
+    const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    rl.on('line', (line) => {
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (!settledReady && Object.prototype.hasOwnProperty.call(msg, 'ready')) {
+        settledReady = true;
+        clearTimeout(readyTimer);
+        if (!msg.ready) {
+          killOcrDaemon();
+          resolve(false);
+        } else {
+          if (child.stdout?.unref) child.stdout.unref();
+          resolve(true);
+        }
+        return;
+      }
+      if (daemonPending && msg.id === daemonPending.id) {
+        const cur = daemonPending;
+        daemonPending = null;
+        clearTimeout(cur.timer);
+        if (msg.recycle) {
+          daemonProc = null;
+          daemonReadyPromise = null;
+        }
+        cur.resolve(msg);
+      }
+    });
+
+    const onExit = () => {
+      clearTimeout(readyTimer);
+      if (daemonProc === child) {
+        daemonProc = null;
+        daemonReadyPromise = null;
+      }
+      if (!settledReady) {
+        settledReady = true;
+        resolve(false);
+      }
+      if (daemonPending) {
+        const cur = daemonPending;
+        daemonPending = null;
+        clearTimeout(cur.timer);
+        cur.resolve(null);
+      }
+    };
+    child.once('exit', onExit);
+    child.once('error', onExit);
+  });
+  return daemonReadyPromise;
+}
+
+export function warmupOcrEngine() {
+  if (process.env.CE_DISABLE_OCR_WARMUP === '1') return Promise.resolve(false);
+  return runHeavyTaskSerial(() => ensureOcrDaemon());
+}
+
+async function queryOcrDaemon(tmpFile) {
+  const ready = await ensureOcrDaemon();
+  if (!ready || !daemonProc || daemonProc.killed) return null;
+  // Ref stdout briefly while awaiting the active request so Node never exits mid-OCR
+  if (daemonProc.stdout?.ref) daemonProc.stdout.ref();
+  try {
+    return await new Promise((resolve) => {
+      const id = ++daemonReqSeq;
+      const timer = setTimeout(() => {
+        if (daemonPending?.id === id) {
+          daemonPending = null;
+          killOcrDaemon();
+          resolve(null);
+        }
+      }, 22000);
+      daemonPending = { id, timer, resolve };
+      try {
+        daemonProc.stdin.write(`${JSON.stringify({ id, path: tmpFile })}\n`);
+      } catch {
+        clearTimeout(timer);
+        daemonPending = null;
+        killOcrDaemon();
+        resolve(null);
+      }
+    });
+  } finally {
+    if (daemonProc?.stdout?.unref) daemonProc.stdout.unref();
+  }
+}
+
 export function renderDynamicScanMp4({ slipBuffer, ext = '.jpg', thb = 0, rate = 34, usdt = 0, bank = 'BANK', kind = 'ok' } = {}) {
   return runHeavyTaskSerial(
     () =>
       new Promise((resolve) => {
         const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        const tmpSlip = slipBuffer ? path.join(os.tmpdir(), `ce-fx-slip-${id}${ext}`) : '-';
-        const outMp4 = path.join(os.tmpdir(), `ce-fx-out-${id}.mp4`);
+        const tmpSlip = slipBuffer ? path.join(FAST_TMP_DIR, `ce-fx-slip-${id}${ext}`) : '-';
+        const outMp4 = path.join(FAST_TMP_DIR, `ce-fx-out-${id}.mp4`);
         try {
           if (slipBuffer) fs.writeFileSync(tmpSlip, slipBuffer);
         } catch {
@@ -66,10 +219,10 @@ export function runOpenThaiOcrBuffer(buffer, ext = '.jpg') {
     let ocrExt = ext || '.jpg';
     try {
       const meta = await sharp(buffer).metadata();
-      if ((meta.width && meta.width > 1440) || (meta.height && meta.height > 1800) || buffer.length > 900 * 1024) {
+      if ((meta.width && meta.width > 1120) || (meta.height && meta.height > 1480) || buffer.length > 550 * 1024) {
         ocrBuf = await sharp(buffer)
-          .resize({ width: 1360, height: 1800, fit: 'inside', withoutEnlargement: true })
-          .jpeg({ quality: 88 })
+          .resize({ width: 1080, height: 1440, fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 86 })
           .toBuffer();
         ocrExt = '.jpg';
       }
@@ -77,37 +230,47 @@ export function runOpenThaiOcrBuffer(buffer, ext = '.jpg') {
       ocrBuf = buffer;
     }
 
-    return new Promise((resolve) => {
-      const tmpFile = path.join(os.tmpdir(), `ce-slip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${ocrExt}`);
-      try {
-        fs.writeFileSync(tmpFile, ocrBuf);
-      } catch (err) {
-        return resolve({ ok: false, error: 'write_failed', message: String(err) });
+    const tmpFile = path.join(FAST_TMP_DIR, `ce-slip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${ocrExt}`);
+    try {
+      fs.writeFileSync(tmpFile, ocrBuf);
+    } catch (err) {
+      return { ok: false, error: 'write_failed', message: String(err) };
+    }
+
+    try {
+      const warmRes = await queryOcrDaemon(tmpFile);
+      if (warmRes && warmRes.ok) {
+        return warmRes;
       }
-      execFile(
-        PYTHON_BIN,
-        [RUNNER, tmpFile],
-        {
-          timeout: 30000,
-          maxBuffer: 4 * 1024 * 1024,
-          env: { ...process.env, CE_OCR_THREADS: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1' },
-        },
-        (err, stdout, stderr) => {
-          try { fs.unlinkSync(tmpFile); } catch {}
-          const raw = String(stdout || '').trim();
-          if (raw) {
-            try {
-              return resolve(JSON.parse(raw));
-            } catch {}
+
+      // Fallback to one-shot runner if daemon was unavailable
+      return await new Promise((resolve) => {
+        execFile(
+          PYTHON_BIN,
+          [RUNNER, tmpFile],
+          {
+            timeout: 30000,
+            maxBuffer: 4 * 1024 * 1024,
+            env: { ...process.env, CE_OCR_THREADS: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1' },
+          },
+          (err, stdout, stderr) => {
+            const raw = String(stdout || '').trim();
+            if (raw) {
+              try {
+                return resolve(JSON.parse(raw));
+              } catch {}
+            }
+            resolve({
+              ok: false,
+              error: 'ocr_exec_failed',
+              message: String(stderr || err?.message || 'OCR execution failed').slice(0, 300),
+            });
           }
-          resolve({
-            ok: false,
-            error: 'ocr_exec_failed',
-            message: String(stderr || err?.message || 'OCR execution failed').slice(0, 300),
-          });
-        }
-      );
-    });
+        );
+      });
+    } finally {
+      try { fs.unlinkSync(tmpFile); } catch {}
+    }
   });
 }
 

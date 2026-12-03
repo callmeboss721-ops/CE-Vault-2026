@@ -210,7 +210,7 @@ export async function sendAnimation({ token, chatId, media, caption, replyMarkup
   }
 }
 
-export async function sendPhoto({ token, chatId, photo, filename, caption, replyMarkup, effectId }) {
+export async function sendPhoto({ token, chatId, photo, filename, caption, replyMarkup, effectId, cacheKey: explicitCacheKey }) {
   const cleanToken = String(token || '').trim();
   const cleanChatId = String(chatId || '').trim();
   const t0 = Date.now();
@@ -224,15 +224,21 @@ export async function sendPhoto({ token, chatId, photo, filename, caption, reply
     return sendMessage({ token: cleanToken, chatId: cleanChatId, text: caption, replyMarkup });
   }
 
-  const baseName = isBuf ? filename || 'pin-card.png' : path.basename(filePath);
+  const isJpegBuf = isBuf && photo[0] === 0xff && photo[1] === 0xd8;
+  const rawName = isBuf ? filename || (isJpegBuf ? 'pin-card.jpg' : 'pin-card.png') : path.basename(filePath);
+  const baseName = isJpegBuf && /\.png$/i.test(rawName) ? rawName.replace(/\.png$/i, '.jpg') : rawName;
   const statSize = isBuf ? 0 : fs.statSync(filePath).size;
-  const cacheKey = !isBuf ? `${cleanToken.slice(-8)}:${baseName}:${statSize}` : '';
+  const cacheKey = explicitCacheKey
+    ? `${cleanToken.slice(-8)}:${explicitCacheKey}`
+    : !isBuf
+    ? `${cleanToken.slice(-8)}:${baseName}:${statSize}`
+    : '';
   const cachedId = cacheKey ? PHOTO_FILE_ID_CACHE.get(cacheKey) : null;
   const safeCap = safeHtmlCaption(caption);
 
   const uploadOnce = async () => {
     const raw = isBuf ? photo : fs.readFileSync(filePath);
-    const mime = /\.jpe?g$/i.test(baseName) ? 'image/jpeg' : 'image/png';
+    const mime = isJpegBuf || /\.jpe?g$/i.test(baseName) ? 'image/jpeg' : 'image/png';
     const form = new FormData();
     form.append('chat_id', cleanChatId);
     form.append('caption', safeCap.caption);
@@ -626,10 +632,11 @@ export async function sendLiveBanner({ token, chatId, buffer, fileId, format = '
     }
     if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
     if (withEffect) form.append('message_effect_id', String(effectId));
+    const isJpeg = !isMp4 && Buffer.isBuffer(buffer) && buffer[0] === 0xff && buffer[1] === 0xd8;
     form.append(
       field,
-      new Blob([buffer], { type: isMp4 ? 'video/mp4' : 'image/png' }),
-      isMp4 ? 'ce-live-banner.mp4' : 'ce-live-banner.png'
+      new Blob([buffer], { type: isMp4 ? 'video/mp4' : isJpeg ? 'image/jpeg' : 'image/png' }),
+      isMp4 ? 'ce-live-banner.mp4' : isJpeg ? 'ce-live-banner.jpg' : 'ce-live-banner.png'
     );
     return fetch(`https://api.telegram.org/bot${cleanToken}/${method}`, {
       method: 'POST',
@@ -705,10 +712,11 @@ export async function editLiveBannerMedia({ token, chatId, messageId, buffer, fi
     form.append('message_id', String(Number(messageId)));
     form.append('media', JSON.stringify(mediaObj('attach://live')));
     if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+    const isJpeg = !isMp4 && Buffer.isBuffer(buffer) && buffer[0] === 0xff && buffer[1] === 0xd8;
     form.append(
       'live',
-      new Blob([buffer], { type: isMp4 ? 'video/mp4' : 'image/png' }),
-      isMp4 ? 'ce-live-banner.mp4' : 'ce-live-banner.png'
+      new Blob([buffer], { type: isMp4 ? 'video/mp4' : isJpeg ? 'image/jpeg' : 'image/png' }),
+      isMp4 ? 'ce-live-banner.mp4' : isJpeg ? 'ce-live-banner.jpg' : 'ce-live-banner.png'
     );
     return fetch(`https://api.telegram.org/bot${cleanToken}/editMessageMedia`, {
       method: 'POST',

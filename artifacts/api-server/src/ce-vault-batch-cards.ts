@@ -202,20 +202,21 @@ export class SlipBatchCollector<T> {
   private readonly windowMs: number;
   private readonly onFlush: (chatKey: string, items: T[]) => Promise<void> | void;
 
-  constructor(onFlush: (chatKey: string, items: T[]) => Promise<void> | void, windowMs = 3000) {
+  constructor(onFlush: (chatKey: string, items: T[]) => Promise<void> | void, windowMs = 350) {
     this.onFlush = onFlush;
     this.windowMs = windowMs;
   }
 
-  push(chatKey: string, item: T): void {
+  push(chatKey: string, item: T, customWindowMs?: number): void {
+    const waitMs = typeof customWindowMs === "number" && customWindowMs >= 0 ? customWindowMs : this.windowMs;
     const existing = this.buckets.get(chatKey);
     if (existing) {
       clearTimeout(existing.timer);
       existing.items.push(item);
-      existing.timer = setTimeout(() => this.flush(chatKey), this.windowMs);
+      existing.timer = setTimeout(() => this.flush(chatKey), waitMs);
       return;
     }
-    const timer = setTimeout(() => this.flush(chatKey), this.windowMs);
+    const timer = setTimeout(() => this.flush(chatKey), waitMs);
     this.buckets.set(chatKey, { items: [item], timer });
   }
 

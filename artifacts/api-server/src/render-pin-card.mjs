@@ -237,7 +237,7 @@ export async function renderNewPinnedAccountCard(input) {
     return sharp(tplPath)
         .resize(1376, 768, { fit: "cover" })
         .composite(layers)
-        .png({ compressionLevel: 8 })
+        .jpeg({ quality: 92, chromaSubsampling: "4:4:4" })
         .toBuffer();
 }
 export async function renderPinnedAccountCard(input) {
@@ -281,7 +281,7 @@ export async function renderNewLiveRateCard(input) {
     return sharp(tplPath)
         .resize(1376, 768, { fit: "cover" })
         .composite([{ input: svg, left: 0, top: 0 }])
-        .png({ compressionLevel: 8 })
+        .jpeg({ quality: 92, chromaSubsampling: "4:4:4" })
         .toBuffer();
 }
 export function getSummaryBannerPath(assetsDir = DEFAULT_ASSETS_DIR) {

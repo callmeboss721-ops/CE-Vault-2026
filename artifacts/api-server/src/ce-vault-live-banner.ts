@@ -645,18 +645,16 @@ async function encodeSmoothLuxuryMp4(srcVideo: string, overlayPngPath: string, s
         "-y",
         "-threads", "1",
         "-i", srcVideo,
-        "-loop", "1", "-t", "4", "-i", overlayPngPath,
-        "-loop", "1", "-t", "4", "-i", sheenPngPath,
+        "-loop", "1", "-t", "2.4", "-i", overlayPngPath,
+        "-loop", "1", "-t", "2.4", "-i", sheenPngPath,
         "-filter_complex",
-        "[0:v]fps=30[bg];[1:v]format=rgba,fade=t=in:st=0:d=0.24:alpha=1[hud];[bg][hud]overlay=0:0:shortest=1[v1];[2:v]format=rgba[sh];[v1][sh]overlay=x='-220+520*(t-0.20)':y=0:shortest=1:enable='between(t,0.20,1.45)'[outv]",
+        "[0:v]fps=20[bg];[1:v]format=rgba,fade=t=in:st=0:d=0.20:alpha=1[hud];[bg][hud]overlay=0:0:shortest=1[v1];[2:v]format=rgba[sh];[v1][sh]overlay=x='-220+560*(t-0.15)':y=0:shortest=1:enable='between(t,0.15,1.25)'[outv]",
         "-map", "[outv]",
         "-an",
         "-threads", "1",
         "-c:v", "libx264",
-        "-profile:v", "high",
-        "-preset", "superfast",
-        "-crf", "20",
-        "-x264-params", "rc-lookahead=5:ref=1:bframes=0",
+        "-preset", "ultrafast",
+        "-crf", "22",
         "-pix_fmt", "yuv420p",
         "-movflags", "+faststart",
         outMp4Path,
@@ -667,7 +665,7 @@ async function encodeSmoothLuxuryMp4(srcVideo: string, overlayPngPath: string, s
 }
 
 /**
- * 3. เรนเดอร์การ์ดขั้นตอน (Fast Live PNG ~35ms)
+ * 3. เรนเดอร์การ์ดขั้นตอน (Fast Live 4:4:4 JPEG ~30ms · ~100KB)
  */
 export async function renderGiantTxBannerPng(
   input: GiantTxBannerInput,
@@ -679,7 +677,7 @@ export async function renderGiantTxBannerPng(
   if (input.slipImageBuffer) {
     const slipThumb = await sharp(input.slipImageBuffer)
       .resize(156, 386, { fit: "contain", background: { r: 7, g: 17, b: 32, alpha: 1 } })
-      .png()
+      .jpeg({ quality: 88 })
       .toBuffer();
     layers.push({ input: slipThumb, left: 443, top: 80 });
   }
@@ -687,12 +685,12 @@ export async function renderGiantTxBannerPng(
   return sharp(baseImagePath)
     .resize(W, H, { fit: "cover" })
     .composite(layers)
-    .png({ compressionLevel: 7 })
+    .jpeg({ quality: 92, chromaSubsampling: "4:4:4" })
     .toBuffer();
 }
 
 /**
- * 4. เรนเดอร์การ์ดยอดวันนี้ (Fast Live PNG ~35ms)
+ * 4. เรนเดอร์การ์ดยอดวันนี้ (Fast Live 4:4:4 JPEG ~30ms · ~100KB)
  */
 export async function renderGiantLedgerBannerPng(
   input: GiantLedgerBannerInput,
@@ -701,7 +699,7 @@ export async function renderGiantLedgerBannerPng(
   return sharp(baseImagePath)
     .resize(W, H, { fit: "cover" })
     .composite([{ input: buildGiantLedgerHudSvg(input), left: 0, top: 0 }])
-    .png({ compressionLevel: 7 })
+    .jpeg({ quality: 92, chromaSubsampling: "4:4:4" })
     .toBuffer();
 }
 
@@ -890,7 +888,7 @@ export async function renderLiveBannerPng(
   if (data.kind === "OCR_RESULT" && data.slipImageBuffer) {
     const slipThumb = await sharp(data.slipImageBuffer)
       .resize(156, 386, { fit: "contain", background: { r: 7, g: 17, b: 32, alpha: 1 } })
-      .png()
+      .jpeg({ quality: 88 })
       .toBuffer();
     layers.push({ input: slipThumb, left: 443, top: 80 });
   }
@@ -898,7 +896,7 @@ export async function renderLiveBannerPng(
   const buffer = await sharp(baseImagePath)
     .resize(W, H, { fit: "cover" })
     .composite(layers)
-    .png({ compressionLevel: 7 })
+    .jpeg({ quality: 92, chromaSubsampling: "4:4:4" })
     .toBuffer();
 
   liveBannerCache.set(cacheKey, { buffer });

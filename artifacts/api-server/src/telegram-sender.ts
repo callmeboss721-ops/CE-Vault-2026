@@ -283,7 +283,9 @@ export async function sendPhoto(opts: {
     });
   }
 
-  const baseName = isBuffer ? opts.filename || "pin-card.png" : path.basename(filePath);
+  const isJpegBuf = isBuffer && (opts.photo as Buffer)[0] === 0xff && (opts.photo as Buffer)[1] === 0xd8;
+  const rawName = isBuffer ? opts.filename || (isJpegBuf ? "pin-card.jpg" : "pin-card.png") : path.basename(filePath);
+  const baseName = isJpegBuf && /\.png$/i.test(rawName) ? rawName.replace(/\.png$/i, ".jpg") : rawName;
   const statSize = isBuffer ? 0 : fs.statSync(filePath).size;
   const cacheKey = !isBuffer ? `${token.slice(-8)}:${baseName}:${statSize}` : "";
   const cachedId = cacheKey ? PHOTO_FILE_ID_CACHE.get(cacheKey) : undefined;
@@ -291,7 +293,7 @@ export async function sendPhoto(opts: {
 
   const uploadOnce = async () => {
     const raw = isBuffer ? (opts.photo as Buffer) : fs.readFileSync(filePath);
-    const mime = /\.jpe?g$/i.test(baseName) ? "image/jpeg" : "image/png";
+    const mime = isJpegBuf || /\.jpe?g$/i.test(baseName) ? "image/jpeg" : "image/png";
     const form = new FormData();
     form.append("chat_id", chatId);
     form.append("caption", safePhotoCap.caption);
@@ -748,10 +750,11 @@ export async function sendLiveBanner(
     }
     if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup));
     if (withEffect) form.append("message_effect_id", String(effectId));
+    const isJpeg = !isMp4 && Buffer.isBuffer(buffer) && buffer[0] === 0xff && buffer[1] === 0xd8;
     form.append(
       field,
-      new Blob([new Uint8Array(buffer as Buffer)], { type: isMp4 ? "video/mp4" : "image/png" }),
-      isMp4 ? "ce-live-banner.mp4" : "ce-live-banner.png"
+      new Blob([new Uint8Array(buffer as Buffer)], { type: isMp4 ? "video/mp4" : isJpeg ? "image/jpeg" : "image/png" }),
+      isMp4 ? "ce-live-banner.mp4" : isJpeg ? "ce-live-banner.jpg" : "ce-live-banner.png"
     );
     return fetch(`https://api.telegram.org/bot${cleanToken}/${method}`, {
       method: "POST",
@@ -830,10 +833,11 @@ export async function editLiveBannerMedia(
     form.append("message_id", String(Number(messageId)));
     form.append("media", JSON.stringify(mediaObj("attach://live")));
     if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup));
+    const isJpeg = !isMp4 && Buffer.isBuffer(buffer) && buffer[0] === 0xff && buffer[1] === 0xd8;
     form.append(
       "live",
-      new Blob([new Uint8Array(buffer as Buffer)], { type: isMp4 ? "video/mp4" : "image/png" }),
-      isMp4 ? "ce-live-banner.mp4" : "ce-live-banner.png"
+      new Blob([new Uint8Array(buffer as Buffer)], { type: isMp4 ? "video/mp4" : isJpeg ? "image/jpeg" : "image/png" }),
+      isMp4 ? "ce-live-banner.mp4" : isJpeg ? "ce-live-banner.jpg" : "ce-live-banner.png"
     );
     return fetch(`https://api.telegram.org/bot${cleanToken}/editMessageMedia`, {
       method: "POST",

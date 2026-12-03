@@ -35,7 +35,7 @@ export interface ParsedCustomerWallet {
 }
 
 const ADMIN_MEMBER_CACHE = new Map<string, { allowed: boolean; expiresAt: number }>();
-const ADMIN_CACHE_TTL_MS = 60_000;
+const ADMIN_CACHE_TTL_MS = 300_000;
 
 export function normalizeAdminEntry(raw: unknown): string {
   return String(raw ?? "")

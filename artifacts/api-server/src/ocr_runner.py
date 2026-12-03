@@ -35,8 +35,8 @@ ocr = LineOCR(
     model_dir,
     threads=threads,
     runtime={"ort_low_memory": True},
-    det={"limit": 1152, "rescan_max": 1440},
-    rec={"batch": 6},
+    det={"limit": 960, "rescan_max": 1152},
+    rec={"batch": 8},
 )
 res = ocr.read(sys.argv[1])
 lines = res.get("lines") or []

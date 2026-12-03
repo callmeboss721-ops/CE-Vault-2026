@@ -149,19 +149,20 @@ export class SlipBatchCollector {
     buckets = new Map();
     windowMs;
     onFlush;
-    constructor(onFlush, windowMs = 3000) {
+    constructor(onFlush, windowMs = 350) {
         this.onFlush = onFlush;
         this.windowMs = windowMs;
     }
-    push(chatKey, item) {
+    push(chatKey, item, customWindowMs) {
+        const waitMs = typeof customWindowMs === "number" && customWindowMs >= 0 ? customWindowMs : this.windowMs;
         const existing = this.buckets.get(chatKey);
         if (existing) {
             clearTimeout(existing.timer);
             existing.items.push(item);
-            existing.timer = setTimeout(() => this.flush(chatKey), this.windowMs);
+            existing.timer = setTimeout(() => this.flush(chatKey), waitMs);
             return;
         }
-        const timer = setTimeout(() => this.flush(chatKey), this.windowMs);
+        const timer = setTimeout(() => this.flush(chatKey), waitMs);
         this.buckets.set(chatKey, { items: [item], timer });
     }
     async flush(chatKey) {
