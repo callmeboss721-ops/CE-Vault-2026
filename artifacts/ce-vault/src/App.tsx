@@ -1647,6 +1647,31 @@ export default function App() {
                 <span className="ce-nav-short">{t.short}</span>
               </button>
             ))}
+            <a
+              id="nav-links-hub"
+              href="/links"
+              className="ce-nav-img-btn"
+              title="เปิดหน้ารวมลิงก์อย่างเป็นทางการ (VIP & ทีมงาน)"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '7px',
+                padding: '6px 13px 6px 10px',
+                borderRadius: '10px',
+                fontSize: '12.5px',
+                fontWeight: 800,
+                cursor: 'pointer',
+                textDecoration: 'none',
+                border: '1px solid rgba(212,175,55,0.34)',
+                background: 'rgba(20, 26, 40, 0.78)',
+                color: 'var(--g)',
+              }}
+            >
+              <span aria-hidden="true">🔗</span>
+              <span className="ce-nav-long">รวมลิงก์</span>
+              <span className="ce-nav-short">ลิงก์</span>
+            </a>
           </nav>
 
           {/* Theme switcher + Live Binance TH + API Health */}

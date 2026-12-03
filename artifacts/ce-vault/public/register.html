@@ -680,6 +680,7 @@
     </a>
 
     <div class="vip-top-actions">
+      <a href="/links" class="btn-gold-pill" style="text-decoration:none; background:rgba(18,22,34,0.92); color:#f6e08d; border-color:rgba(246,224,141,0.45); box-shadow:none;">🔗 รวมลิงก์</a>
       <button type="button" id="topPreviewCardBtn" class="btn-gold-pill">👑 บัตรสมาชิก</button>
       <div class="th-flag-circle" title="ภาษาไทย (TH)"></div>
     </div>
@@ -1446,6 +1447,11 @@
             renderBankGrid();
           }
         }
+      }
+      const qView = new URLSearchParams(window.location.search).get('view');
+      if (qView === 'card' || window.location.hash === '#card') {
+        renderVipCard();
+        showStep(3);
       }
     } catch {}
 

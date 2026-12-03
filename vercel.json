@@ -4,6 +4,8 @@
   "outputDirectory": "artifacts/ce-vault/dist/public",
   "rewrites": [
     { "source": "/api/:path*", "destination": "https://ce-vault-operator-desk.onrender.com/api/:path*" },
+    { "source": "/links", "destination": "/links.html" },
+    { "source": "/register", "destination": "/register.html" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import QRCode from 'qrcode';
 
 dns.setDefaultResultOrder('ipv4first');
 if (typeof net.setDefaultAutoSelectFamily === 'function') {
@@ -2555,11 +2556,29 @@ async function ensureMarketReady() {
 void refreshMarket();
 setInterval(refreshMarket, CFG.rateRefreshMs).unref();
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webm': 'video/webm' };
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.mp4': 'video/mp4',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json',
+  '.webm': 'video/webm',
+};
 function serveStatic(pathname, res) {
   let file = path.normalize(path.join(STATIC_DIR, pathname));
   if (!file.startsWith(STATIC_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    file = path.join(STATIC_DIR, 'index.html');
+    const cleanHtml = path.normalize(path.join(STATIC_DIR, `${pathname.replace(/\/+$/, '')}.html`));
+    if (cleanHtml.startsWith(STATIC_DIR) && fs.existsSync(cleanHtml) && !fs.statSync(cleanHtml).isDirectory()) {
+      file = cleanHtml;
+    } else {
+      file = path.join(STATIC_DIR, 'index.html');
+    }
   }
   res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);
@@ -2578,6 +2597,23 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    // Lightweight SVG QR Code generator for Link Hub / Portal sharing
+    if (req.method === 'GET' && pathname === '/api/qr') {
+      const text = String(url.searchParams.get('text') || 'https://ce-vault-2026.vercel.app/links').slice(0, 512);
+      const svg = await QRCode.toString(text, {
+        type: 'svg',
+        margin: 1,
+        width: 256,
+        color: { dark: '#0b0e14', light: '#ffffff' },
+      });
+      res.writeHead(200, {
+        'Content-Type': 'image/svg+xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
+        'Access-Control-Allow-Origin': '*',
+      });
+      return res.end(svg);
+    }
+
     // Health endpoints
     if (req.method === 'GET' && (pathname === '/api/healthz' || pathname === '/api/health')) {
       const summary = computeSummary(state);
