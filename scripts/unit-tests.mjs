@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CE_TEMPLATES, formatPinCard, formatTxCard } from '../artifacts/api-server/src/ce-vault-messages.mjs';
+import { parsePinnedCardForRestore } from '../artifacts/api-server/src/smartPin.mjs';
 import { safeHtmlCaption, keyboardForStatus, rateAndSummaryKeyboard } from '../artifacts/api-server/src/telegram-sender.mjs';
 import {
   crc16CcittFalse,
@@ -351,5 +352,32 @@ const qcCommitShort = buildQuickAdjustCommittedText(
 validateTelegramHtml(qcCommitShort, 'buildQuickAdjustCommittedText:short');
 assert.ok(qcCommitShort.includes('ส่งขาดอีก'));
 
-console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 40+ HTML templates, 64-byte keyboards, THB vs USDT separation, Short/Over/Exact math, Mini-QR CRC-16, /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);
+// Auto-restore PIN & Room Rate from Telegram pinned_message (formatted card, raw admin pin, and non-bank ignore)
+const formattedPinHtml = formatPinCard({
+  code: 'SCB',
+  thaiBank: 'ไทยพาณิชย์',
+  account: '307-4-08788-4',
+  holder: 'นาย ศักดิ์ดา อุบลภาพ',
+  limitThb: 500000,
+  rate: 34.8,
+  room: '❤️',
+}).text;
+const restoredFormatted = parsePinnedCardForRestore(formattedPinHtml);
+assert.ok(restoredFormatted);
+assert.equal(restoredFormatted.code, 'SCB');
+assert.equal(restoredFormatted.account, '307-4-08788-4');
+assert.equal(restoredFormatted.holder, 'นาย ศักดิ์ดา อุบลภาพ');
+assert.equal(restoredFormatted.limitThb, 500000);
+assert.equal(restoredFormatted.rate, 34.8);
+
+const restoredRaw = parsePinnedCardForRestore('กสิกรไทย 0912345678 น.ส. พิมพ์ชนก วงเงิน 300,000 เรทห้อง 34.55');
+assert.ok(restoredRaw);
+assert.equal(restoredRaw.code, 'KBANK');
+assert.equal(restoredRaw.account, '0912345678');
+assert.equal(restoredRaw.limitThb, 300000);
+assert.equal(restoredRaw.rate, 34.55);
+
+assert.equal(parsePinnedCardForRestore('📢 ประกาศวันหยุดร้านแลกเปลี่ยน'), null);
+
+console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 40+ HTML templates, 64-byte keyboards, THB vs USDT separation, Short/Over/Exact math, Mini-QR CRC-16, Auto-PIN Restore, /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);
 

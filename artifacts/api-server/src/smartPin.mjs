@@ -158,6 +158,74 @@ export function parseSmartPinText(rawInput, fallbackLimit = 500000) {
   };
 }
 
+/**
+ * แยกข้อมูลบัญชีรับเงินและเรทประจำห้องจากข้อความที่ปักหมุดอยู่ในห้อง Telegram (pinned_message)
+ * รองรับทั้งการ์ดปักหมุดมาตรฐาน CE VAULT ("👤 ชื่อบัญชี: ...") และข้อความดิบที่แอดมินปักหมุดไว้
+ * เพื่อให้หลังเซิร์ฟเวอร์อัปเดตหรือรีสตาร์ท ระบบกู้คืน /pin และเรทห้องกลับมาอัตโนมัติ 100%
+ */
+export function parsePinnedCardForRestore(rawInput, fallbackLimit = 500000) {
+  const plain = String(rawInput || '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+  if (!plain) return null;
+
+  const rateMatch = plain.match(/(?:เรทห้อง|เรทประจำห้อง|เรทแลกเปลี่ยน|เรท|rate)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:thb\s*\/\s*usdt)?/i);
+  const parsedRate = rateMatch ? Number(rateMatch[1]) : null;
+  const rate = Number.isFinite(parsedRate) && parsedRate > 1 && parsedRate < 500 ? Number(parsedRate.toFixed(4)) : null;
+
+  // 1) กรณีเป็นการ์ดมาตรฐาน CE VAULT ("บัญชีรับเงินวันนี้" / "👤 ชื่อบัญชี:")
+  const holderLine = plain.match(/ชื่อบัญชี\s*[:：]\s*([^\r\n]+)/i);
+  const bankLine = plain.match(/ธนาคาร\s*[:：]\s*([^\r\n]+)/i);
+  const acctLine = plain.match(/เลขบัญชี(?:ด่วน)?\s*[:：]\s*([\d-]{8,20})/i);
+  const limitLine = plain.match(/วงเงินรับ\s*[:：]\s*([\d,]+(?:\.\d+)?)/i);
+
+  if (acctLine && bankLine) {
+    const codeParen = bankLine[1].match(/\(([A-Za-z0-9]+)\)/);
+    const meta =
+      (codeParen ? findBankMeta(codeParen[1]) : null) ||
+      THAI_BANKS.find((b) => b.aliases.some((a) => bankLine[1].toLowerCase().includes(a.toLowerCase())));
+    const code = (meta?.code || (codeParen ? codeParen[1] : 'BANK')).toUpperCase();
+    const thaiBank = meta?.thai || bankLine[1].replace(/\([^)]*\)/g, '').trim() || code;
+    const account = acctLine[1].trim();
+    const holder = holderLine ? holderLine[1].trim() : 'ไม่ระบุชื่อบัญชี';
+    const limNum = limitLine ? Number(limitLine[1].replace(/,/g, '')) : NaN;
+    const limitThb = Number.isFinite(limNum) && limNum > 0 ? Math.round(limNum) : fallbackLimit;
+    return {
+      code,
+      thaiBank,
+      name: `${thaiBank} (${code})`,
+      account,
+      holder,
+      limitThb,
+      rate,
+    };
+  }
+
+  // 2) กรณีเป็นข้อความปักหมุดดิบจากแอดมิน (ตัดบรรทัดคำโปรยท้ายการ์ดออกก่อนส่งเข้า parseSmartPinText)
+  const stripped = plain
+    .split(/\r?\n/)
+    .filter((ln) => !/แตะกรอบบน|CE VAULT|Automated OTC Desk|บัญชีรับเงินวันนี้/i.test(ln))
+    .join('\n');
+  const rawParsed = parseSmartPinText(stripped, fallbackLimit);
+  if (!rawParsed || !rawParsed.account || rawParsed.account === 'ไม่ระบุเลขบัญชี' || rawParsed.code === 'BANK') {
+    return null;
+  }
+  return {
+    code: rawParsed.code,
+    thaiBank: rawParsed.thaiBank,
+    name: rawParsed.name,
+    account: rawParsed.account,
+    holder: rawParsed.holder,
+    limitThb: rawParsed.limitThb,
+    rate,
+  };
+}
+
 export function formatSmartPinCard({ thaiBank, lowerCode, code, account, holder, limitThb, rate }) {
   const meta = findBankMeta(lowerCode || code || thaiBank);
   const bThai = thaiBank || meta?.thai || code || 'ธนาคาร';

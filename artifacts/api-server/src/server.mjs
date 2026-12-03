@@ -44,6 +44,7 @@ import {
 import {
   findBankMeta,
   parseSmartPinText,
+  parsePinnedCardForRestore,
   formatSmartPinCard,
   formatCeTransactionCard,
   formatThaiSlipDateTime,
@@ -1134,11 +1135,117 @@ async function sendAndPinAccountCard({
 
   let pinResult = null;
   if (shouldPin && sent?.ok && sent?.messageId) {
+    const targetKey = String(chatId || CFG.integrations.telegram.chatId || '').trim();
+    if (targetKey) {
+      const r = getRoom(state, targetKey);
+      r.pinnedCardMessageId = sent.messageId;
+    }
     pinResult = await pinTelegramMessage(CFG, sent.messageId, {
       overrideChatId: chatId || undefined,
     });
   }
   return { telegram: sent, pinResult };
+}
+
+// กู้คืนบัญชี /pin + วงเงิน + เรทห้อง จากข้อความที่ปักหมุดอยู่ใน Telegram (pinned_message) อัตโนมัติหลังเซิร์ฟเวอร์รีสตาร์ท
+const telegramPinSyncDone = new Set();
+
+async function restoreRoomPinFromTelegram(chatId) {
+  const token = String(CFG.integrations?.telegram?.token || '').trim();
+  const key = String(chatId || '').trim();
+  if (!token || !key || key === '1' || telegramPinSyncDone.has(key)) return false;
+  telegramPinSyncDone.add(key);
+
+  const room = getRoom(state, key);
+  if (room?.pinnedBank?.account) return false;
+
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/getChat?chat_id=${encodeURIComponent(key)}`, {
+      signal: AbortSignal.timeout(2500),
+    });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.ok || !j?.result) return false;
+
+    if (j.result.title && !room.title) {
+      room.title = j.result.title;
+    }
+    const pinnedMsg = j.result.pinned_message;
+    if (!pinnedMsg) return false;
+    if (pinnedMsg.message_id) {
+      room.pinnedCardMessageId = pinnedMsg.message_id;
+    }
+    const rawCaption = String(pinnedMsg.caption || pinnedMsg.text || '').trim();
+    const parsed = parsePinnedCardForRestore(rawCaption, room.limitThb || state.limitThb || 500000);
+    if (!parsed || !parsed.account) return false;
+
+    const restoredPin = {
+      code: parsed.code,
+      name: parsed.name,
+      account: parsed.account,
+      holder: parsed.holder,
+      updatedAt: 'กู้คืนอัตโนมัติ',
+    };
+    room.pinnedBank = restoredPin;
+    room.limitThb = parsed.limitThb;
+    if (parsed.rate && Number.isFinite(parsed.rate) && parsed.rate > 0 && room.rateMode === 'inherit') {
+      room.rate = parsed.rate;
+      room.rateMode = 'manual';
+    }
+
+    const isMainOps = key === String(CFG.integrations.telegram.chatId || '').trim();
+    if (isMainOps || !state.pinnedBank?.account) {
+      state.pinnedBank = { ...restoredPin };
+      state.limitThb = parsed.limitThb;
+      if (isMainOps && parsed.rate && state.rateMode !== 'manual') {
+        state.rate = parsed.rate;
+        state.rateMode = 'manual';
+      }
+    }
+    const idx = state.banks.findIndex(
+      (b) => String(b.code).toUpperCase() === parsed.code.toUpperCase() && b.account === parsed.account
+    );
+    if (idx < 0) {
+      state.banks.unshift({
+        code: parsed.code,
+        name: parsed.name,
+        account: parsed.account,
+        holder: parsed.holder,
+      });
+    }
+    saveState(state);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// เมื่อแอดมินปรับเรทห้อง (=เรท หรือ /rate) ให้อัปเดตเรทบนแคปชันการ์ดบัญชีที่ปักหมุดอยู่ด้วย เพื่อให้กู้คืนเรทล่าสุดกลับมาได้เสมอ
+async function syncRoomPinnedCardRate(chatId) {
+  const token = String(CFG.integrations?.telegram?.token || '').trim();
+  const key = String(chatId || '').trim();
+  if (!token || !key || key === '1') return;
+  const room = state.rooms?.[key];
+  const activePin = room?.pinnedBank?.account ? room.pinnedBank : null;
+  const msgId = room?.pinnedCardMessageId;
+  if (!activePin?.account || !msgId) return;
+  try {
+    const meta = findBankMeta(activePin.code);
+    const pinPayload = formatPinCard({
+      code: activePin.code,
+      thaiBank: meta?.thai,
+      account: activePin.account,
+      holder: activePin.holder,
+      limitThb: room.limitThb || state.limitThb,
+      rate: room.rate,
+      notice: CFG.customBotNotice || undefined,
+    });
+    await editTelegramCaption(CFG, {
+      chatId: key,
+      messageId: msgId,
+      caption: pinPayload.text,
+      replyMarkup: rateAndSummaryKeyboard(),
+    });
+  } catch {}
 }
 
 // Per-room (Telegram chatId) rate & PIN isolation so each room uses its own rate and PIN!
@@ -3631,6 +3738,7 @@ const server = http.createServer(async (req, res) => {
         const data = String(cb.data || '');
         const cbActor = cb?.from?.first_name || cb?.from?.username || 'OPERATOR';
         const room = getRoom(state, cbChatId);
+        if (!room.pinnedBank?.account) await restoreRoomPinFromTelegram(cbChatId);
         const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
 
         // Customer-allowed read-only buttons; all mutating buttons require Admin Guard
@@ -4109,6 +4217,7 @@ const server = http.createServer(async (req, res) => {
             for (const b of repriced) {
               if (!touchedQcmdBills.includes(b)) touchedQcmdBills.push(b);
             }
+            void syncRoomPinnedCardRate(cbChatId);
           } else if (parsed.type === 'ADJUST_USDT' && parsed.sign < 0) {
             // FIFO ตัดยอด / settle บิลค้างในห้องนี้ตามจริง + แจ้งเตือนส่งขาด (SHORT) หรือส่งเกิน (isOutgoingPayout)
             let left = parsed.amount;
@@ -4980,6 +5089,7 @@ const server = http.createServer(async (req, res) => {
       const chatId = msg?.chat?.id ? String(msg.chat.id) : null;
       if (!chatId) return sendJson(res, 200, { ok: true, handled: 'ignored' });
       const room = getRoom(state, chatId);
+      if (!room.pinnedBank?.account) await restoreRoomPinFromTelegram(chatId);
       room.title = msg?.chat?.title || msg?.chat?.first_name || room.title || chatId;
       const isMainOpsChat = String(chatId) === String(CFG.integrations.telegram.chatId);
 
@@ -5529,6 +5639,7 @@ const server = http.createServer(async (req, res) => {
             'webhook-rate'
           );
           for (const b of repricedAuto) void syncBillCardInChat(b);
+          void syncRoomPinnedCardRate(chatId);
           return sendJson(res, 200, { ok: true, handled: 'rate-auto', sent });
         }
         if (arg) {
@@ -5561,6 +5672,7 @@ const server = http.createServer(async (req, res) => {
             'webhook-rate'
           );
           for (const b of repricedManual) void syncBillCardInChat(b);
+          void syncRoomPinnedCardRate(chatId);
           return sendJson(res, 200, { ok: true, handled: 'rate-set', sent, roomRate: room.rate });
         }
         const sent = await sendRateCard(
@@ -6630,6 +6742,12 @@ async function bootstrapTelegramBotOnStart() {
     if (verified?.ok && verified.bot) {
       saveRuntimeSettings(CFG, { botInfo: verified.bot });
       console.log(`🤖 [Telegram Bot] Verified @${verified.bot.username} (webhook: ${verified.bot.webhookUrl || 'none'})`);
+    }
+    if (CFG.integrations?.telegram?.chatId) {
+      const restored = await restoreRoomPinFromTelegram(CFG.integrations.telegram.chatId);
+      if (restored) {
+        console.log(`📌 [Telegram Bot] Auto-restored PIN (${state.pinnedBank?.code} · ${state.pinnedBank?.account}) from OPS_CHAT_ID pinned_message`);
+      }
     }
 
     const portalBase = (process.env.CE_WEB_URL || 'https://ce-vault-2026.vercel.app').replace(/\/+$/, '');
