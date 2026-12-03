@@ -27,55 +27,61 @@ const COLOR: Record<KpiColor, { text: string; glow: string; fill: string }> = {
 export function KpiCard({ label, value, unit, note, color = 'cyan', progress, icon }: KpiCardProps) {
   const col = COLOR[color]
   return (
-    <div style={{
-      background:    'var(--b2)',
-      border:        '1px solid var(--br)',
-      borderRadius:  'var(--r14)',
-      padding:       '16px',
-      position:      'relative',
-      overflow:      'hidden',
-    }}>
+    <div
+      className="ce-smooth-card"
+      style={{
+        background:    'linear-gradient(180deg, var(--b3) 0%, var(--b2) 100%)',
+        border:        '1px solid var(--br)',
+        borderRadius:  'var(--r14)',
+        padding:       '16px 17px',
+        position:      'relative',
+        overflow:      'hidden',
+        transition:    'transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease, box-shadow 0.34s ease',
+      }}
+    >
       {/* Glow top line */}
       <div style={{
         position:   'absolute',
         top:        0,
-        left:       '25%',
-        right:      '25%',
-        height:     '1px',
+        left:       '18%',
+        right:      '18%',
+        height:     '1.5px',
         background: col.text,
-        boxShadow:  `0 0 10px ${col.glow}`,
+        boxShadow:  `0 0 12px ${col.glow}`,
       }} />
 
       {/* Label */}
       <div style={{
-        fontSize:      '9px',
+        fontSize:      '10px',
         fontWeight:    700,
-        letterSpacing: '2px',
+        letterSpacing: '1.6px',
         textTransform: 'uppercase',
-        color:         'var(--t3)',
+        color:         'var(--t2)',
         marginBottom:  '10px',
         display:       'flex',
         alignItems:    'center',
         gap:           '6px',
-        fontFamily:    "'Space Grotesk', system-ui",
+        fontFamily:    "'Noto Sans Thai', 'Space Grotesk', system-ui",
       }}>
         {icon}
         {label}
       </div>
 
-      {/* Value */}
+      {/* Prominent Hero Value */}
       <div style={{
-        fontSize:      '26px',
-        fontWeight:    800,
-        letterSpacing: '-1px',
-        lineHeight:    1,
-        fontFamily:    "'Space Mono', monospace",
-        color:         col.text,
-        marginBottom:  note ? '3px' : 0,
+        fontSize:            '28px',
+        fontWeight:          800,
+        letterSpacing:       '-0.8px',
+        lineHeight:          1.05,
+        fontFamily:          "'Space Mono', monospace",
+        fontVariantNumeric:  'tabular-nums',
+        color:               col.text,
+        textShadow:          `0 2px 14px rgba(0, 0, 0, 0.45)`,
+        marginBottom:        note ? '5px' : 0,
       }}>
         {value}
         {unit && (
-          <span style={{ fontSize: '12px', fontWeight: 500, opacity: .55, marginLeft: '4px', fontFamily: "'Space Grotesk', system-ui" }}>
+          <span style={{ fontSize: '12px', fontWeight: 700, opacity: 0.72, marginLeft: '5px', fontFamily: "'Space Grotesk', system-ui" }}>
             {unit}
           </span>
         )}
@@ -83,15 +89,15 @@ export function KpiCard({ label, value, unit, note, color = 'cyan', progress, ic
 
       {/* Note */}
       {note && (
-        <div style={{ fontSize: '10px', color: 'var(--t3)', fontFamily: "'Space Grotesk', system-ui" }}>
+        <div style={{ fontSize: '11px', color: 'var(--t3)', fontFamily: "'Noto Sans Thai', 'Space Grotesk', system-ui" }}>
           {note}
         </div>
       )}
 
       {/* Progress bar */}
       {progress !== undefined && (
-        <div style={{ marginTop: '12px', height: '2px', background: 'var(--b4)', borderRadius: '9999px', overflow: 'hidden' }}>
-          <div style={{ width: `${Math.min(progress, 100)}%`, height: '100%', background: col.fill, borderRadius: '9999px' }} />
+        <div style={{ marginTop: '12px', height: '3px', background: 'var(--b4)', borderRadius: '9999px', overflow: 'hidden' }}>
+          <div style={{ width: `${Math.min(progress, 100)}%`, height: '100%', background: col.fill, borderRadius: '9999px', transition: 'width 0.55s cubic-bezier(0.22, 1, 0.36, 1)' }} />
         </div>
       )}
     </div>

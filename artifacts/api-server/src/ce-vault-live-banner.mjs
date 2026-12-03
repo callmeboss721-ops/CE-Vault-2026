@@ -1,12 +1,13 @@
 // AUTO-GENERATED from ce-vault-live-banner.ts
 /**
- * CE VAULT · Giant Hero-Number Live Data Banner Engine (v4.0 Mobile-First · Cinema Edition)
- * ออกแบบให้ "ตัวเลขผลลัพธ์จริง" เด่นและใหญ่ที่สุดบนแบนเนอร์ (58px–68px) อ่านชัดใน 1 วินาทีบนมือถือ:
- *
- * - โซนซ้าย: ตัวเลขผลลัพธ์หลักขนาดยักษ์ (+293.26 USDT / 125,000 THB) + กล่องยอดเทียบเท่าและเรท
- * - โซนกลาง: กรอบภาพสลิปรายการจริงขนาดใหญ่ (156x386px) สำหรับขั้นตอนตรวจ / เติม / ส่ง / Crypto OCR
- * - โซนขวา: หุ่นเกราะเงิน-ทองมงกุฎ CE ฉาก Cinema Edition ชัดเจนไม่โดนบัง
- * - รองรับทั้ง Fast Live PNG (~35ms) และ Live Animated MP4 (ซ้อนทับคลิป MP4 ผ่าน ffmpeg + LRU Cache)
+ * CE VAULT · Giant Hero-Number Live Data Banner Engine (v6.0 Luxury Smooth 30fps · Cinema Edition)
+ * ออกแบบใหม่ให้:
+ * 1. พื้นหลังซ้ายทึบสนิทเนียนเป็นเนื้อเดียวกับฉาก (#040b15 -> #06101f) 100% ไม่มีตัวหนังสือเก่าซ้อนทะลุ (Zero Ghosting)
+ *    และไม่ล้ำไปบังกราฟโฮโลแกรม 3D หรือหุ่นยนต์ด้านขวา
+ * 2. ตัวเลขสำคัญโดดเด่นสูงสุดด้วยฟอนต์ Noto Sans Bold + 3D Metallic Gold / Mint / Ice Gradients + เงาลึก (feDropShadow)
+ *    พร้อมกรอบกระจก Obsidian Glass ขอบแสง Specular Rim และแถบสีสถานะด้านซ้าย เข้าชุดกับงาน 3D บนการ์ด
+ * 3. แอนิเมชัน MP4 ลื่นไหลระดับ 30fps (H.264 High Profile CRF 19) พร้อมเอฟเฟกต์ HUD Smooth Fade-In
+ *    และแสงสะท้อนเฉียง (Specular Sheen Sweep) วิ่งผ่านหน้าการ์ดอย่างนุ่มนวล
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -14,22 +15,54 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { fmtClean } from "./ce-vault-messages.mjs";
 const execFileAsync = promisify(execFile);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_ASSETS_DIR = path.join(__dirname, "..", "assets");
+function ensureBannerFontConfig() {
+    try {
+        const fontsDir = path.join(DEFAULT_ASSETS_DIR, "fonts");
+        if (!fs.existsSync(fontsDir))
+            return;
+        const confPath = path.join(os.tmpdir(), "ce-vault-fonts.conf");
+        const cacheDir = path.join(os.tmpdir(), "ce-vault-fontcache");
+        fs.mkdirSync(cacheDir, { recursive: true });
+        const xml = `<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <dir>${fontsDir}</dir>
+  <dir>/usr/share/fonts</dir>
+  <dir>/usr/local/share/fonts</dir>
+  <cachedir>${cacheDir}</cachedir>
+</fontconfig>
+`;
+        if (!fs.existsSync(confPath) || fs.readFileSync(confPath, "utf8") !== xml) {
+            fs.writeFileSync(confPath, xml, "utf8");
+        }
+        if (!process.env.FONTCONFIG_FILE) {
+            process.env.FONTCONFIG_FILE = confPath;
+        }
+    }
+    catch {
+        /* ignore */
+    }
+}
+ensureBannerFontConfig();
 function ffmpegBin() {
     return process.env.FFMPEG_PATH || "ffmpeg";
 }
 const W = 960;
 const H = 540;
 const STEP_META = {
-    OCR: { pill: "STEP 1 · OCR VERIFIED", unit: "USDT SETTLEMENT", color: "#3fe0ff", media: "ocr.mp4" },
-    REVIEW: { pill: "STEP 2 · REVIEW SLIP", unit: "USDT (รอตรวจสอบ)", color: "#f0d77b", media: "match.mp4" },
-    IN: { pill: "STEP 3 · MONEY IN", unit: "USDT READY TO SEND", color: "#44d895", media: "in.mp4" },
-    ALERT: { pill: "BANK ALERT · HOLD", unit: "กรุณาตรวจสอบบัญชี", color: "#ff445f", media: "alert.mp4" },
-    WAIT: { pill: "STEP 4 · WAIT", unit: "USDT IN QUEUE", color: "#d4af37", media: "wait.mp4" },
-    OUTGOING: { pill: "STEP 4 · OUTGOING", unit: "USDT SENDING NOW", color: "#f0d77b", media: "outgoing.mp4" },
-    SETTLED: { pill: "STEP 5 · SETTLED", unit: "USDT COMPLETED", color: "#44d895", media: "settled.mp4" },
+    OCR: { pill: "STEP 1 · OCR VERIFIED", unit: "USDT SETTLEMENT", color: "#3fe0ff", heroFill: "url(#goldLux)", media: "ocr.mp4" },
+    REVIEW: { pill: "STEP 2 · REVIEW SLIP", unit: "USDT · รอตรวจสอบ", color: "#f5cf63", heroFill: "url(#goldLux)", media: "match.mp4" },
+    IN: { pill: "STEP 3 · MONEY IN", unit: "USDT READY TO SEND", color: "#44d895", heroFill: "url(#goldLux)", media: "in.mp4" },
+    ALERT: { pill: "BANK ALERT · HOLD", unit: "กรุณาตรวจสอบบัญชี", color: "#ff4d6a", heroFill: "#ff6b81", media: "alert.mp4" },
+    WAIT: { pill: "STEP 4 · QUEUE WAIT", unit: "USDT IN QUEUE", color: "#f5cf63", heroFill: "url(#goldLux)", media: "wait.mp4" },
+    OUTGOING: { pill: "STEP 4 · SENDING", unit: "USDT SENDING NOW", color: "#3fe0ff", heroFill: "url(#cyanLux)", media: "outgoing.mp4" },
+    SETTLED: { pill: "STEP 5 · COMPLETED", unit: "USDT TRANSFERRED ✓", color: "#44d895", heroFill: "url(#mintLux)", media: "settled.mp4" },
 };
 const KIND_MEDIA_MAP = {
     OCR_RESULT: "ocr.mp4",
@@ -81,138 +114,217 @@ export function makeBannerCacheKey(data, mode) {
     const { slipImageBuffer: _omit, ...rest } = data;
     return crypto
         .createHash("sha1")
-        .update(JSON.stringify({ v: "cinema5_glass", mode, hasSlip: Boolean(_omit), ...rest }))
+        .update(JSON.stringify({ v: "cinema6_lux30fps", mode, hasSlip: Boolean(_omit), ...rest }))
         .digest("hex")
         .slice(0, 16);
 }
+const SHARED_LUXURY_SVG_DEFS = `
+  <linearGradient id="goldLux" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#fff9d2"/>
+    <stop offset="46%" stop-color="#f5cd5e"/>
+    <stop offset="100%" stop-color="#c68f1e"/>
+  </linearGradient>
+  <linearGradient id="mintLux" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#b8ffe0"/>
+    <stop offset="48%" stop-color="#44d895"/>
+    <stop offset="100%" stop-color="#18a969"/>
+  </linearGradient>
+  <linearGradient id="cyanLux" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#d2f8ff"/>
+    <stop offset="50%" stop-color="#3fe0ff"/>
+    <stop offset="100%" stop-color="#0ea5e9"/>
+  </linearGradient>
+  <linearGradient id="iceLux" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#ffffff"/>
+    <stop offset="100%" stop-color="#dbe9f8"/>
+  </linearGradient>
+  <linearGradient id="obsidianCard" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#0f223a" stop-opacity="0.96"/>
+    <stop offset="100%" stop-color="#071220" stop-opacity="0.98"/>
+  </linearGradient>
+  <filter id="heroDepth" x="-10%" y="-15%" width="125%" height="135%">
+    <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.78"/>
+  </filter>
+`;
+let cachedSheenPng = null;
+async function getSpecularSheenPng() {
+    if (cachedSheenPng)
+        return cachedSheenPng;
+    const svg = Buffer.from(`
+    <svg width="240" height="${H}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="luxSheen" x1="0" y1="0" x2="1" y2="0.18">
+          <stop offset="0%" stop-color="#fff6cf" stop-opacity="0"/>
+          <stop offset="24%" stop-color="#fff6cf" stop-opacity="0.035"/>
+          <stop offset="48%" stop-color="#fff9e2" stop-opacity="0.11"/>
+          <stop offset="58%" stop-color="#3fe0ff" stop-opacity="0.075"/>
+          <stop offset="80%" stop-color="#ffffff" stop-opacity="0.025"/>
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <polygon points="76,0 236,0 160,${H} 0,${H}" fill="url(#luxSheen)"/>
+    </svg>
+  `);
+    cachedSheenPng = await sharp(svg).png().toBuffer();
+    return cachedSheenPng;
+}
 /**
- * 1. SVG HUD ตัวเลขขนาดยักษ์ (66px) สำหรับทุกขั้นตอนสลิป (OCR / REVIEW / IN / ALERT / WAIT / OUTGOING / SETTLED)
+ * 1. SVG HUD ตัวเลขเด่นคมชัดกลมกลืนกับการ์ด 3D สำหรับทุกขั้นตอนสลิป
  */
 export function buildGiantTxHudSvg(input, hasSlip) {
     const st = STEP_META[input.step];
     const sign = input.step === "OCR" || input.step === "IN" ? "+" : "";
     const heroNum = `${sign}${fmtClean(input.usdt, 2)}`;
-    const thbNum = `${sign}${fmtClean(input.thb, 0)} THB`;
+    const thbNum = `${sign}${fmtClean(input.thb, 0)}`;
     const bank = escXml((input.bankCode || "BANK").toUpperCase());
-    const boxW = hasSlip ? 376 : 475;
+    const boxW = hasSlip ? 378 : 458;
+    const maskW = hasSlip ? 650 : 548;
+    const heroSize = heroNum.length > 10 ? 56 : heroNum.length > 8 ? 64 : 72;
+    const secSize = thbNum.length > 9 ? 34 : 40;
     return Buffer.from(`
     <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <linearGradient id="darkLeft" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#061020" stop-opacity="0.90"/>
-          <stop offset="76%" stop-color="#061020" stop-opacity="0.86"/>
-          <stop offset="100%" stop-color="#061020" stop-opacity="0"/>
+        ${SHARED_LUXURY_SVG_DEFS}
+        <linearGradient id="seamlessLeft" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#040b15" stop-opacity="1"/>
+          <stop offset="80%" stop-color="#050e1b" stop-opacity="1"/>
+          <stop offset="92%" stop-color="#050e1b" stop-opacity="0.65"/>
+          <stop offset="100%" stop-color="#050e1b" stop-opacity="0"/>
         </linearGradient>
       </defs>
       <style>
-        .pill { font: 700 15px 'DejaVu Sans', sans-serif; fill: ${st.color}; }
-        .hero { font: 800 66px 'DejaVu Sans', sans-serif; fill: #f0d77b; }
-        .unit { font: 800 24px 'DejaVu Sans', 'Noto Sans Thai', sans-serif; fill: ${st.color}; }
-        .lbl  { font: 700 13px 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
-        .sec  { font: 800 38px 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
-        .meta { font: 700 18px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
-        .foot { font: 700 17px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
+        .pill { font: 700 13.5px 'Noto Sans', 'Noto Sans Thai', sans-serif; fill: ${st.color}; letter-spacing: 1px; }
+        .hero { font: 800 ${heroSize}px 'Noto Sans', sans-serif; fill: ${st.heroFill}; letter-spacing: -0.5px; }
+        .unit { font: 800 20px 'Noto Sans', 'Noto Sans Thai', sans-serif; fill: ${st.color}; letter-spacing: 1.2px; }
+        .lbl  { font: 700 12px 'Noto Sans', 'Noto Sans Thai', sans-serif; fill: #8ea9c7; letter-spacing: 0.9px; }
+        .sec  { font: 800 ${secSize}px 'Noto Sans', sans-serif; fill: url(#iceLux); letter-spacing: 0.3px; }
+        .thbu { font: 700 20px 'Noto Sans', sans-serif; fill: #9fb8d4; }
+        .chip { font: 700 14.5px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #e6f1fc; }
+        .foot { font: 700 15px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #f1f6fc; }
       </style>
 
-      <rect x="0" y="0" width="${hasSlip ? 655 : 590}" height="${H}" fill="url(#darkLeft)"/>
+      <!-- ทึบสนิท 100% บนฝั่งตัวหนังสือ ป้องกันตัวอักษรพื้นหลังซ้อนทะลุ -->
+      <rect x="0" y="0" width="${maskW}" height="${H}" fill="url(#seamlessLeft)"/>
 
-      <!-- Compact Step Pill -->
-      <rect x="40" y="40" width="256" height="34" rx="17" fill="${st.color}" fill-opacity="0.16" stroke="${st.color}" stroke-width="2"/>
-      <text x="168" y="62" text-anchor="middle" class="pill">${st.pill}</text>
+      <!-- Step Badge Pill -->
+      <rect x="38" y="36" width="258" height="34" rx="17" fill="#09182b" stroke="${st.color}" stroke-opacity="0.72" stroke-width="1.6"/>
+      <circle cx="58" cy="53" r="4.5" fill="${st.color}"/>
+      <text x="72" y="58" class="pill">${escXml(st.pill)}</text>
 
-      <!-- GIANT HERO RESULT NUMBER -->
-      <text x="40" y="158" class="hero">${heroNum}</text>
-      <text x="42" y="198" class="unit">${st.unit}</text>
+      <!-- GIANT 3D METALLIC HERO NUMBER -->
+      <text x="38" y="154" class="hero" filter="url(#heroDepth)">${escXml(heroNum)}</text>
+      <text x="40" y="190" class="unit">${escXml(st.unit)}</text>
 
-      <!-- Secondary Big Box (THB + Rate + Bank) -->
-      <rect x="40" y="232" width="${boxW}" height="144" rx="18" fill="#08162a" fill-opacity="0.92" stroke="${st.color}" stroke-width="2"/>
-      <text x="62" y="260" class="lbl">AMOUNT IN (THB)</text>
-      <text x="62" y="308" class="sec">${thbNum}</text>
-      <text x="62" y="352" class="meta">เรท ${fmtClean(input.rate, 2)} · ธนาคาร ${bank}</text>
+      <!-- Frosted Obsidian Card: THB Amount + Rate & Bank Chips -->
+      <rect x="38" y="216" width="${boxW}" height="148" rx="18" fill="url(#obsidianCard)" stroke="${st.color}" stroke-opacity="0.52" stroke-width="1.6"/>
+      <line x1="56" y1="217" x2="${38 + boxW - 24}" y2="217" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1"/>
+      <rect x="38" y="234" width="5" height="112" rx="2.5" fill="${st.color}"/>
 
-      <!-- Bottom Daily Totals + Room/TX Bar -->
-      <rect x="40" y="394" width="${boxW}" height="102" rx="14" fill="#08162a" fill-opacity="0.90" stroke="#3fe0ff" stroke-opacity="0.45" stroke-width="1.4"/>
-      <text x="58" y="421" class="lbl">บิล ${escXml(input.txId)} · ห้อง ${escXml(input.room)}</text>
+      <text x="60" y="246" class="lbl">ยอดเงินบาทที่รับเข้า · AMOUNT IN</text>
+      <text x="60" y="298" class="sec" filter="url(#heroDepth)">${escXml(thbNum)} <tspan class="thbu">THB</tspan></text>
+
+      <rect x="60" y="316" width="146" height="30" rx="9" fill="#06101d" stroke="#3fe0ff" stroke-opacity="0.35" stroke-width="1"/>
+      <text x="133" y="336" text-anchor="middle" class="chip">เรท <tspan fill="#f5cd5e">${fmtClean(input.rate, 2)}</tspan></text>
+
+      <rect x="216" y="316" width="${Math.min(184, boxW - 190)}" height="30" rx="9" fill="#06101d" stroke="${st.color}" stroke-opacity="0.35" stroke-width="1"/>
+      <text x="${216 + Math.min(184, boxW - 190) / 2}" y="336" text-anchor="middle" class="chip">ธนาคาร <tspan fill="${st.color}">${bank}</tspan></text>
+
+      <!-- Bottom Daily Totals + Room/TX Glass Bar -->
+      <rect x="38" y="382" width="${boxW}" height="112" rx="16" fill="url(#obsidianCard)" stroke="#3fe0ff" stroke-opacity="0.34" stroke-width="1.3"/>
+      <line x1="54" y1="383" x2="${38 + boxW - 20}" y2="383" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1"/>
+      <text x="58" y="410" class="lbl">บิล ${escXml(input.txId)}  ·  ห้อง ${escXml(input.room)}</text>
       ${input.todayInThb !== undefined
         ? (() => {
             const net = Number((input.todayNetPendingUsdt ?? 0).toFixed(2));
             const netTxt = net > 0.005
-                ? `ค้างส่ง ${fmtClean(net, 2)}U`
+                ? `ค้างส่ง ${fmtClean(net, 2)} USDT`
                 : net < -0.005
-                    ? `ส่งเกิน +${fmtClean(Math.abs(net), 2)}U`
-                    : `ส่งครบ 0U`;
-            const netCol = net > 0.005 ? "#f0d77b" : net < -0.005 ? "#c084fc" : "#44d895";
-            return `<text x="58" y="452" style="font:700 15px 'Noto Sans Thai','DejaVu Sans',sans-serif;fill:#f4f7fa;">รับวันนี้ <tspan fill="#44d895">฿${fmtClean(input.todayInThb, 0)}</tspan> · ส่งแล้ว <tspan fill="#3fe0ff">${fmtClean(input.todaySentUsdt ?? 0, 2)}U</tspan></text>
-                      <text x="58" y="480" style="font:700 15px 'Noto Sans Thai','DejaVu Sans',sans-serif;fill:${netCol};">สถานะวันนี้: ${netTxt}</text>`;
+                    ? `ส่งเกิน +${fmtClean(Math.abs(net), 2)} USDT`
+                    : `เคลียร์ครบ 0.00 USDT`;
+            const netCol = net > 0.005 ? "#f5cd5e" : net < -0.005 ? "#c084fc" : "#44d895";
+            return `<text x="58" y="444" class="foot">รับสะสม <tspan fill="#44d895">฿${fmtClean(input.todayInThb, 0)}</tspan>   ·   โอนออก <tspan fill="#3fe0ff">${fmtClean(input.todaySentUsdt ?? 0, 2)} U</tspan></text>
+                      <rect x="58" y="458" width="240" height="24" rx="7" fill="${netCol}" fill-opacity="0.14"/>
+                      <text x="68" y="475" style="font:700 13.5px 'Noto Sans Thai','Noto Sans',sans-serif;fill:${netCol};">● สถานะวันนี้: ${netTxt}</text>`;
         })()
-        : `<text x="58" y="460" class="foot">CE VAULT · SECURE LEDGER</text>`}
+        : `<text x="58" y="454" class="foot">◈ CE VAULT · VERIFIED OTC LEDGER</text>`}
 
       ${hasSlip
-        ? `<rect x="434" y="44" width="174" height="442" rx="16" fill="#081224" fill-opacity="0.95" stroke="${st.color}" stroke-width="2"/>
-             <text x="521" y="67" text-anchor="middle" class="lbl" fill="${st.color}">REAL SLIP</text>`
+        ? `<rect x="434" y="42" width="174" height="450" rx="16" fill="#071120" fill-opacity="0.97" stroke="${st.color}" stroke-width="1.8"/>
+             <text x="521" y="66" text-anchor="middle" class="lbl" fill="${st.color}">SLIP PREVIEW</text>`
         : ""}
     </svg>
   `);
 }
 /**
- * 2. SVG HUD ตัวเลขขนาดยักษ์สำหรับการ์ด TODAY LEDGER (ยอดวันนี้)
+ * 2. SVG HUD สำหรับการ์ด TODAY LEDGER (ไม่ล้ำไปทับโฮโลแกรมกราฟ 3D ด้านขวา)
  */
 export function buildGiantLedgerHudSvg(input) {
     const pSign = input.netProfitThb >= 0 ? "+" : "-";
+    const thbStr = fmtClean(input.totalInThb, 0);
+    const heroSz = thbStr.length > 9 ? 50 : 58;
     return Buffer.from(`
     <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <linearGradient id="ledgerLeft" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#061020" stop-opacity="0.92"/>
-          <stop offset="78%" stop-color="#061020" stop-opacity="0.88"/>
-          <stop offset="100%" stop-color="#061020" stop-opacity="0"/>
+        ${SHARED_LUXURY_SVG_DEFS}
+        <linearGradient id="ledgerSeamless" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#050c15" stop-opacity="1"/>
+          <stop offset="88%" stop-color="#060f1a" stop-opacity="1"/>
+          <stop offset="95%" stop-color="#060f1a" stop-opacity="0.55"/>
+          <stop offset="100%" stop-color="#060f1a" stop-opacity="0"/>
         </linearGradient>
       </defs>
       <style>
-        .pill { font: 700 15px 'DejaVu Sans', 'Noto Sans Thai', sans-serif; fill: #3fe0ff; }
-        .lbl  { font: 700 16px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
-        .hero { font: 800 58px 'DejaVu Sans', sans-serif; fill: #44d895; }
-        .clbl { font: 700 14px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #a5bcd4; }
-        .cval { font: 800 32px 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
-        .cyan { font: 800 32px 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
-        .gold { font: 800 32px 'DejaVu Sans', sans-serif; fill: #f0d77b; }
-        .foot { font: 600 15px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #cbd5e1; }
+        .pill { font: 700 13.5px 'Noto Sans', 'Noto Sans Thai', sans-serif; fill: #3fe0ff; letter-spacing: 0.8px; }
+        .lbl  { font: 700 13.5px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #93aecb; letter-spacing: 0.5px; }
+        .hero { font: 800 ${heroSz}px 'Noto Sans', sans-serif; fill: url(#mintLux); letter-spacing: -0.4px; }
+        .thbu { font: 800 24px 'Noto Sans', sans-serif; fill: #8ce8be; }
+        .clbl { font: 700 12.5px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #94afc9; }
+        .cval { font: 800 28px 'Noto Sans', sans-serif; fill: url(#iceLux); }
+        .cyan { font: 800 28px 'Noto Sans', sans-serif; fill: url(#cyanLux); }
+        .gold { font: 800 28px 'Noto Sans', sans-serif; fill: url(#goldLux); }
+        .foot { font: 600 14px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #bed0e4; }
       </style>
 
-      <rect x="0" y="0" width="615" height="${H}" fill="url(#ledgerLeft)"/>
+      <!-- ปิดตัวหนังสือ TODAY LEDGER เดิม 100% โดยไม่บังกราฟโฮโลแกรม 3D -->
+      <rect x="0" y="0" width="562" height="${H}" fill="url(#ledgerSeamless)"/>
 
-      <rect x="40" y="40" width="270" height="34" rx="17" fill="#3fe0ff" fill-opacity="0.14" stroke="#3fe0ff" stroke-width="2"/>
-      <text x="175" y="62" text-anchor="middle" class="pill">TODAY LEDGER · ${escXml(input.room)}</text>
+      <rect x="36" y="34" width="266" height="34" rx="17" fill="#09182b" stroke="#3fe0ff" stroke-opacity="0.7" stroke-width="1.6"/>
+      <circle cx="56" cy="51" r="4.5" fill="#3fe0ff"/>
+      <text x="70" y="56" class="pill">TODAY LEDGER · ${escXml(input.room)}</text>
 
-      <text x="40" y="106" class="lbl">TOTAL IN (ยอดรับวันนี้)</text>
-      <text x="40" y="168" class="hero">${fmtClean(input.totalInThb, 0)} THB</text>
+      <text x="38" y="100" class="lbl">ยอดรับเงินบาทสะสม · TOTAL IN</text>
+      <text x="36" y="160" class="hero" filter="url(#heroDepth)">${thbStr} <tspan class="thbu">THB</tspan></text>
 
-      <!-- 2x2 Big KPI Cards -->
-      <rect x="40" y="214" width="236" height="112" rx="16" fill="#08162a" fill-opacity="0.92" stroke="#3fe0ff" stroke-opacity="0.7" stroke-width="2"/>
-      <text x="58" y="244" class="clbl">OUTGOING (ส่งออก)</text>
-      <text x="58" y="294" class="cval">${fmtClean(input.totalOutUsdt, 2)} U</text>
+      <!-- 2x2 Frosted Obsidian KPI Tiles (x=36..496) -->
+      <rect x="36" y="196" width="222" height="114" rx="16" fill="url(#obsidianCard)" stroke="#3fe0ff" stroke-opacity="0.48" stroke-width="1.5"/>
+      <rect x="36" y="212" width="4.5" height="82" rx="2.2" fill="#3fe0ff"/>
+      <text x="54" y="226" class="clbl">โอนออกสำเร็จ · SENT</text>
+      <text x="54" y="278" class="cval" filter="url(#heroDepth)">${fmtClean(input.totalOutUsdt, 2)} <tspan font-size="16" fill="#9fb8d4">U</tspan></text>
 
-      <rect x="292" y="214" width="236" height="112" rx="16" fill="#08162a" fill-opacity="0.92" stroke="#3fe0ff" stroke-opacity="0.7" stroke-width="2"/>
-      <text x="310" y="244" class="clbl">REMAINING (คงเหลือ)</text>
-      <text x="310" y="294" class="cyan">${fmtClean(input.remainingUsdt, 2)} U</text>
+      <rect x="272" y="196" width="222" height="114" rx="16" fill="url(#obsidianCard)" stroke="#3fe0ff" stroke-opacity="0.48" stroke-width="1.5"/>
+      <rect x="272" y="212" width="4.5" height="82" rx="2.2" fill="#3fe0ff"/>
+      <text x="290" y="226" class="clbl">ค้างโอน · REMAINING</text>
+      <text x="290" y="278" class="cyan" filter="url(#heroDepth)">${fmtClean(input.remainingUsdt, 2)} <tspan font-size="16" fill="#7dd3fc">U</tspan></text>
 
-      <rect x="40" y="344" width="236" height="112" rx="16" fill="#08162a" fill-opacity="0.92" stroke="#d4af37" stroke-width="2"/>
+      <rect x="36" y="326" width="222" height="114" rx="16" fill="url(#obsidianCard)" stroke="#f5cd5e" stroke-opacity="0.62" stroke-width="1.5"/>
+      <rect x="36" y="342" width="4.5" height="82" rx="2.2" fill="#f5cd5e"/>
       ${input.hideProfit
-        ? `<text x="58" y="374" class="clbl">SHOULD SEND (ต้องส่งรวม)</text>
-             <text x="58" y="424" class="gold">${fmtClean((input.totalOutUsdt || 0) + (input.remainingUsdt || 0), 2)} U</text>`
-        : `<text x="58" y="374" class="clbl">NET PROFIT (กำไรสุทธิ)</text>
-             <text x="58" y="424" class="gold">${pSign}${fmtClean(Math.abs(input.netProfitThb), 0)} THB</text>`}
+        ? `<text x="54" y="356" class="clbl">ยอดเหรียญรวม · TOTAL</text>
+             <text x="54" y="408" class="gold" filter="url(#heroDepth)">${fmtClean((input.totalOutUsdt || 0) + (input.remainingUsdt || 0), 2)} <tspan font-size="16" fill="#fde68a">U</tspan></text>`
+        : `<text x="54" y="356" class="clbl">กำไรสุทธิ · NET PROFIT</text>
+             <text x="54" y="408" class="gold" filter="url(#heroDepth)">${pSign}${fmtClean(Math.abs(input.netProfitThb), 0)} <tspan font-size="15" fill="#fde68a">฿</tspan></text>`}
 
-      <rect x="292" y="344" width="236" height="112" rx="16" fill="#08162a" fill-opacity="0.92" stroke="#44d895" stroke-opacity="0.7" stroke-width="2"/>
-      <text x="310" y="374" class="clbl">SELL RATE (เรทขาย)</text>
-      <text x="310" y="424" class="cval">${fmtClean(input.sellRate, 2)} THB</text>
+      <rect x="272" y="326" width="222" height="114" rx="16" fill="url(#obsidianCard)" stroke="#44d895" stroke-opacity="0.52" stroke-width="1.5"/>
+      <rect x="272" y="342" width="4.5" height="82" rx="2.2" fill="#44d895"/>
+      <text x="290" y="356" class="clbl">เรทขายห้อง · SELL RATE</text>
+      <text x="290" y="408" class="cval" filter="url(#heroDepth)">${fmtClean(input.sellRate, 2)} <tspan font-size="15" fill="#86efac">THB</tspan></text>
 
-      <text x="40" y="492" class="foot">รายการทั้งหมด ${fmtClean(input.txCount, 0)} บิล · อัปเดต ${escXml(input.updatedAt)} · CE VAULT</text>
+      <text x="38" y="484" class="foot">รวมสำเร็จ ${fmtClean(input.txCount, 0)} บิล  ·  อัปเดต ${escXml(input.updatedAt)} น.  ·  CE VAULT</text>
     </svg>
   `);
 }
 /**
- * 2b. SVG HUD ตัวเลขขนาดยักษ์สำหรับ LIVE_RATE และ BATCH_RESULT (เข้าชุด Cinema v4.0)
+ * 2b. SVG HUD สำหรับ LIVE_RATE และ BATCH_RESULT (เข้าชุด Cinema v6.0)
  */
 export function buildLiveHudSvg(data) {
     const room = data.room || "CE VAULT";
@@ -264,24 +376,28 @@ export function buildLiveHudSvg(data) {
         const spreadVal = data.rate && data.marketRate ? data.rate - data.marketRate : 0;
         const spreadStr = mkt ? ` (${spreadVal >= 0 ? "+" : ""}${fmtClean(spreadVal, 2)})` : "";
         const mktLine = mkt
-            ? `Binance TH: ${mkt}${spreadStr}  ·  ${escXml(room)}`
-            : `${escXml(room)}  ·  ${escXml(data.updatedAt || "LIVE")}`;
-        // พิกัดกล่องกระจกดำด้านใน rate.mp4 / rate-new.jpg (สเกล 960x540): x=67..471, y=312..460
+            ? `ตลาด Binance TH: ${mkt}${spreadStr}  ·  ${escXml(room)}`
+            : `${escXml(room)}  ·  อัปเดตสด ${escXml(data.updatedAt || "LIVE")}`;
+        // วางในช่องกระจกดำด้านของ rate.mp4 (x=58..470, y=316..456) พร้อมแถบแสงทองและป้าย THB/USDT
         return Buffer.from(`
       <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
         <defs>
+          ${SHARED_LUXURY_SVG_DEFS}
           <clipPath id="rateGlassClip960">
-            <rect x="74" y="318" width="390" height="136" rx="16"/>
+            <rect x="60" y="318" width="408" height="138" rx="18"/>
           </clipPath>
         </defs>
         <style>
-          .val  { font: 800 52px 'DejaVu Sans', sans-serif; fill: #f0d77b; }
-          .unit { font: 700 20px 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
-          .sub  { font: 600 16px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #cbd5e1; }
+          .val  { font: 800 58px 'Noto Sans', sans-serif; fill: url(#goldLux); letter-spacing: -0.5px; }
+          .pill { font: 800 15px 'Noto Sans', sans-serif; fill: #3fe0ff; letter-spacing: 0.8px; }
+          .sub  { font: 600 15.5px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #dce8f5; }
         </style>
         <g clip-path="url(#rateGlassClip960)">
-          <text x="96" y="390" class="val">${rate} <tspan class="unit">THB / USDT</tspan></text>
-          <text x="96" y="428" class="sub">${mktLine}</text>
+          <rect x="68" y="334" width="5" height="104" rx="2.5" fill="url(#goldLux)"/>
+          <text x="88" y="394" class="val" filter="url(#heroDepth)">${rate}</text>
+          <rect x="268" y="356" width="126" height="32" rx="10" fill="#071526" stroke="#3fe0ff" stroke-opacity="0.6" stroke-width="1.4"/>
+          <text x="331" y="378" text-anchor="middle" class="pill">THB / USDT</text>
+          <text x="88" y="432" class="sub">${mktLine}</text>
         </g>
       </svg>
     `);
@@ -295,48 +411,69 @@ export function buildLiveHudSvg(data) {
     return Buffer.from(`
     <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <linearGradient id="batchLeft" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#061020" stop-opacity="0.90"/>
-          <stop offset="76%" stop-color="#061020" stop-opacity="0.86"/>
-          <stop offset="100%" stop-color="#061020" stop-opacity="0"/>
+        ${SHARED_LUXURY_SVG_DEFS}
+        <linearGradient id="batchSeamless" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#040b15" stop-opacity="1"/>
+          <stop offset="80%" stop-color="#050e1b" stop-opacity="1"/>
+          <stop offset="100%" stop-color="#050e1b" stop-opacity="0"/>
         </linearGradient>
       </defs>
       <style>
-        .pill { font: 700 15px 'DejaVu Sans', 'Noto Sans Thai', sans-serif; fill: #3fe0ff; }
-        .hero { font: 800 64px 'DejaVu Sans', sans-serif; fill: #f0d77b; }
-        .unit { font: 800 24px 'DejaVu Sans', sans-serif; fill: #44d895; }
-        .lbl  { font: 700 13px 'DejaVu Sans', sans-serif; fill: #9fb4cc; }
-        .sec  { font: 800 36px 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
-        .meta { font: 700 18px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #3fe0ff; }
-        .foot { font: 700 17px 'Noto Sans Thai', 'DejaVu Sans', sans-serif; fill: #f4f7fa; }
+        .pill { font: 700 13.5px 'Noto Sans', 'Noto Sans Thai', sans-serif; fill: #3fe0ff; letter-spacing: 0.8px; }
+        .hero { font: 800 66px 'Noto Sans', sans-serif; fill: url(#goldLux); }
+        .unit { font: 800 20px 'Noto Sans', sans-serif; fill: #44d895; letter-spacing: 1.1px; }
+        .lbl  { font: 700 12px 'Noto Sans', sans-serif; fill: #8ea9c7; letter-spacing: 0.8px; }
+        .sec  { font: 800 38px 'Noto Sans', sans-serif; fill: url(#iceLux); }
+        .meta { font: 700 16.5px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #e6f1fc; }
+        .foot { font: 700 15.5px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #dce8f5; }
       </style>
-      <rect x="0" y="0" width="590" height="${H}" fill="url(#batchLeft)"/>
-      <rect x="40" y="40" width="265" height="34" rx="17" fill="#3fe0ff" fill-opacity="0.16" stroke="#3fe0ff" stroke-width="2"/>
-      <text x="172" y="62" text-anchor="middle" class="pill">BATCH ${count} SLIPS · ${escXml(room)}</text>
+      <rect x="0" y="0" width="548" height="${H}" fill="url(#batchSeamless)"/>
+      <rect x="38" y="36" width="265" height="34" rx="17" fill="#09182b" stroke="#3fe0ff" stroke-opacity="0.7" stroke-width="1.6"/>
+      <text x="170" y="58" text-anchor="middle" class="pill">BATCH ${count} SLIPS · ${escXml(room)}</text>
 
-      <text x="40" y="158" class="hero">${tOut}</text>
-      <text x="42" y="198" class="unit">USDT TOTAL SETTLEMENT</text>
+      <text x="38" y="154" class="hero" filter="url(#heroDepth)">${tOut}</text>
+      <text x="40" y="190" class="unit">USDT TOTAL SETTLEMENT</text>
 
-      <rect x="40" y="232" width="475" height="144" rx="18" fill="#08162a" fill-opacity="0.92" stroke="#3fe0ff" stroke-width="2"/>
-      <text x="62" y="260" class="lbl">BATCH TOTAL IN (THB)</text>
-      <text x="62" y="308" class="sec">${tIn} THB</text>
-      <text x="62" y="352" class="meta"><tspan fill="#44d895">●</tspan> พร้อมโอน ${ready} ใบ   ·   <tspan fill="#ff445f">●</tspan> แจ้งเตือน ${alert} ใบ</text>
+      <rect x="38" y="216" width="458" height="148" rx="18" fill="url(#obsidianCard)" stroke="#3fe0ff" stroke-opacity="0.52" stroke-width="1.6"/>
+      <rect x="38" y="234" width="5" height="112" rx="2.5" fill="#3fe0ff"/>
+      <text x="60" y="248" class="lbl">ยอดรวมเงินบาทชุดนี้ · BATCH TOTAL IN</text>
+      <text x="60" y="302" class="sec" filter="url(#heroDepth)">${tIn} <tspan font-size="20" fill="#9fb8d4">THB</tspan></text>
+      <text x="60" y="344" class="meta"><tspan fill="#44d895">●</tspan> พร้อมโอน ${ready} ใบ   ·   <tspan fill="#ff4d6a">●</tspan> ตรวจสอบ ${alert} ใบ</text>
 
-      <rect x="40" y="402" width="475" height="84" rx="14" fill="#08162a" fill-opacity="0.86" stroke="#3fe0ff" stroke-opacity="0.40" stroke-width="1.2"/>
-      <text x="62" y="430" class="lbl">CE VAULT · SECURE LEDGER</text>
-      <text x="62" y="464" class="foot">รวมชุดสลิป ${count} รายการ · ห้อง ${escXml(room)}</text>
+      <rect x="38" y="384" width="458" height="92" rx="16" fill="url(#obsidianCard)" stroke="#3fe0ff" stroke-opacity="0.34" stroke-width="1.2"/>
+      <text x="58" y="416" class="lbl">CE VAULT · BATCH PROCESSOR</text>
+      <text x="58" y="452" class="foot">ประมวลผลชุดสลิปอัตโนมัติ ${count} รายการ · ห้อง ${escXml(room)}</text>
     </svg>
   `);
 }
+async function encodeSmoothLuxuryMp4(srcVideo, overlayPngPath, sheenPngPath, outMp4Path) {
+    await execFileAsync(ffmpegBin(), [
+        "-y",
+        "-i", srcVideo,
+        "-loop", "1", "-t", "4", "-i", overlayPngPath,
+        "-loop", "1", "-t", "4", "-i", sheenPngPath,
+        "-filter_complex",
+        "[0:v]fps=30[bg];[1:v]format=rgba,fade=t=in:st=0:d=0.24:alpha=1[hud];[bg][hud]overlay=0:0:shortest=1[v1];[2:v]format=rgba[sh];[v1][sh]overlay=x='-220+520*(t-0.20)':y=0:shortest=1:enable='between(t,0.20,1.45)'[outv]",
+        "-map", "[outv]",
+        "-an",
+        "-c:v", "libx264",
+        "-profile:v", "high",
+        "-preset", "veryfast",
+        "-crf", "19",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        outMp4Path,
+    ], { timeout: 14000 });
+}
 /**
- * 3. เรนเดอร์การ์ดขั้นตอน (Fast Live PNG ~35ms) พร้อมตัวเลขยักษ์ + สลิปจริง
+ * 3. เรนเดอร์การ์ดขั้นตอน (Fast Live PNG ~35ms)
  */
 export async function renderGiantTxBannerPng(input, baseImagePath) {
     const hasSlip = !!input.slipImageBuffer;
     const layers = [{ input: buildGiantTxHudSvg(input, hasSlip), left: 0, top: 0 }];
     if (input.slipImageBuffer) {
         const slipThumb = await sharp(input.slipImageBuffer)
-            .resize(156, 386, { fit: "contain", background: { r: 8, g: 18, b: 36, alpha: 1 } })
+            .resize(156, 386, { fit: "contain", background: { r: 7, g: 17, b: 32, alpha: 1 } })
             .png()
             .toBuffer();
         layers.push({ input: slipThumb, left: 443, top: 80 });
@@ -358,7 +495,7 @@ export async function renderGiantLedgerBannerPng(input, baseImagePath) {
         .toBuffer();
 }
 /**
- * 5. เรนเดอร์การ์ดขั้นตอนเป็น Live Animated MP4 (ซ้อนตัวเลขยักษ์ + สลิปจริงบนคลิป Cinema MP4)
+ * 5. เรนเดอร์การ์ดขั้นตอนเป็น Smooth 30fps Live Animated MP4
  */
 export async function renderGiantTxBannerMp4(input, mediaDir, fallbackBasePng) {
     const t0 = Date.now();
@@ -367,7 +504,7 @@ export async function renderGiantTxBannerMp4(input, mediaDir, fallbackBasePng) {
     const cacheKey = crypto
         .createHash("sha1")
         .update(JSON.stringify({
-        v: "cinema5",
+        v: "cinema6_lux30fps",
         step: input.step,
         txId: input.txId,
         thb: input.thb,
@@ -386,30 +523,32 @@ export async function renderGiantTxBannerMp4(input, mediaDir, fallbackBasePng) {
     }
     const tmpId = `${cacheKey}_${Date.now()}`;
     const tmpOv = path.join(os.tmpdir(), `giant_ov_${tmpId}.png`);
+    const tmpSh = path.join(os.tmpdir(), `giant_sh_${tmpId}.png`);
     const tmpOut = path.join(os.tmpdir(), `giant_out_${tmpId}.mp4`);
     try {
         const hasSlip = !!input.slipImageBuffer;
         const layers = [{ input: buildGiantTxHudSvg(input, hasSlip), left: 0, top: 0 }];
         if (input.slipImageBuffer) {
             const slipThumb = await sharp(input.slipImageBuffer)
-                .resize(156, 386, { fit: "contain", background: { r: 8, g: 18, b: 36, alpha: 1 } })
+                .resize(156, 386, { fit: "contain", background: { r: 7, g: 17, b: 32, alpha: 1 } })
                 .png()
                 .toBuffer();
             layers.push({ input: slipThumb, left: 443, top: 80 });
         }
-        const overlayBuf = await sharp({
-            create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
-        })
-            .composite(layers)
-            .png()
-            .toBuffer();
-        await fs.promises.writeFile(tmpOv, overlayBuf);
-        await execFileAsync(ffmpegBin(), [
-            "-y", "-i", srcVideo, "-i", tmpOv,
-            "-filter_complex", "[0:v][1:v]overlay=0:0",
-            "-an", "-c:v", "libx264", "-preset", "ultrafast",
-            "-crf", "22", "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmpOut,
-        ], { timeout: 12000 });
+        const [overlayBuf, sheenBuf] = await Promise.all([
+            sharp({
+                create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+            })
+                .composite(layers)
+                .png()
+                .toBuffer(),
+            getSpecularSheenPng(),
+        ]);
+        await Promise.all([
+            fs.promises.writeFile(tmpOv, overlayBuf),
+            fs.promises.writeFile(tmpSh, sheenBuf),
+        ]);
+        await encodeSmoothLuxuryMp4(srcVideo, tmpOv, tmpSh, tmpOut);
         const buffer = await fs.promises.readFile(tmpOut);
         liveBannerCache.set(cacheKey, { buffer });
         return { buffer, format: "mp4", cacheKey, renderMs: Date.now() - t0 };
@@ -423,11 +562,12 @@ export async function renderGiantTxBannerMp4(input, mediaDir, fallbackBasePng) {
     }
     finally {
         fs.promises.unlink(tmpOv).catch(() => { });
+        fs.promises.unlink(tmpSh).catch(() => { });
         fs.promises.unlink(tmpOut).catch(() => { });
     }
 }
 /**
- * 6. เรนเดอร์เฟรม OCR สลิป USDT ตัวเลขยักษ์ (+293.26 USDT + ค่าเทียบ THB + Network/Hash)
+ * 6. เรนเดอร์เฟรม OCR สลิป USDT
  */
 export async function renderUsdtSlipOcrBanner(input, baseImagePath) {
     const thbVal = input.thb !== undefined ? input.thb : Number((input.usdt * input.rate).toFixed(2));
@@ -458,7 +598,7 @@ export async function renderUsdtSlipOcrMp4(input, mediaDir, fallbackBasePng) {
 export const renderStepWithSlipBanner = renderGiantTxBannerPng;
 export const renderStepWithSlipMp4 = renderGiantTxBannerMp4;
 /**
- * Unified Fast Live PNG (สำหรับ server.mjs ทุกโหมด)
+ * Unified Fast Live PNG
  */
 export async function renderLiveBannerPng(data, baseImagePath) {
     const t0 = Date.now();
@@ -470,7 +610,7 @@ export async function renderLiveBannerPng(data, baseImagePath) {
     const layers = [{ input: buildLiveHudSvg(data), left: 0, top: 0 }];
     if (data.kind === "OCR_RESULT" && data.slipImageBuffer) {
         const slipThumb = await sharp(data.slipImageBuffer)
-            .resize(156, 386, { fit: "contain", background: { r: 8, g: 18, b: 36, alpha: 1 } })
+            .resize(156, 386, { fit: "contain", background: { r: 7, g: 17, b: 32, alpha: 1 } })
             .png()
             .toBuffer();
         layers.push({ input: slipThumb, left: 443, top: 80 });
@@ -484,7 +624,7 @@ export async function renderLiveBannerPng(data, baseImagePath) {
     return { buffer, format: "png", cacheKey, renderMs: Date.now() - t0 };
 }
 /**
- * Unified Live Animated MP4 (ซ้อน Giant Hero HUD + สลิปจริงบน Cinema MP4)
+ * Unified Smooth 30fps Live Animated MP4
  */
 export async function renderLiveBannerMp4(data, mediaDir, fallbackPngPath) {
     const t0 = Date.now();
@@ -497,29 +637,31 @@ export async function renderLiveBannerMp4(data, mediaDir, fallbackPngPath) {
     const srcVideo = path.join(mediaDir, mediaFile);
     const tmpId = `${cacheKey}_${Date.now()}`;
     const tmpHud = path.join(os.tmpdir(), `hud_${tmpId}.png`);
+    const tmpSh = path.join(os.tmpdir(), `sh_${tmpId}.png`);
     const tmpOut = path.join(os.tmpdir(), `live_${tmpId}.mp4`);
     try {
         const layers = [{ input: buildLiveHudSvg(data), left: 0, top: 0 }];
         if (data.kind === "OCR_RESULT" && data.slipImageBuffer) {
             const slipThumb = await sharp(data.slipImageBuffer)
-                .resize(156, 386, { fit: "contain", background: { r: 8, g: 18, b: 36, alpha: 1 } })
+                .resize(156, 386, { fit: "contain", background: { r: 7, g: 17, b: 32, alpha: 1 } })
                 .png()
                 .toBuffer();
             layers.push({ input: slipThumb, left: 443, top: 80 });
         }
-        const hudPng = await sharp({
-            create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
-        })
-            .composite(layers)
-            .png()
-            .toBuffer();
-        await fs.promises.writeFile(tmpHud, hudPng);
-        await execFileAsync(ffmpegBin(), [
-            "-y", "-i", srcVideo, "-i", tmpHud,
-            "-filter_complex", "[0:v][1:v]overlay=0:0",
-            "-an", "-c:v", "libx264", "-preset", "ultrafast",
-            "-crf", "22", "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmpOut,
-        ], { timeout: 12000 });
+        const [hudPng, sheenPng] = await Promise.all([
+            sharp({
+                create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+            })
+                .composite(layers)
+                .png()
+                .toBuffer(),
+            getSpecularSheenPng(),
+        ]);
+        await Promise.all([
+            fs.promises.writeFile(tmpHud, hudPng),
+            fs.promises.writeFile(tmpSh, sheenPng),
+        ]);
+        await encodeSmoothLuxuryMp4(srcVideo, tmpHud, tmpSh, tmpOut);
         const buffer = await fs.promises.readFile(tmpOut);
         liveBannerCache.set(cacheKey, { buffer });
         return { buffer, format: "mp4", cacheKey, renderMs: Date.now() - t0 };
@@ -532,6 +674,7 @@ export async function renderLiveBannerMp4(data, mediaDir, fallbackPngPath) {
     }
     finally {
         fs.promises.unlink(tmpHud).catch(() => { });
+        fs.promises.unlink(tmpSh).catch(() => { });
         fs.promises.unlink(tmpOut).catch(() => { });
     }
 }

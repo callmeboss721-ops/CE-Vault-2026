@@ -1253,5 +1253,61 @@ html:not([data-theme="light"]) .ce-card--rate {
   }
 }
 
+/* ── Luxury Smooth Card Motion & Specular Sheen (v6.0) ── */
+@keyframes ceCardRiseIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.ce-smooth-card,
+.ce-kpi {
+  will-change: transform, box-shadow;
+  animation: ceCardRiseIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ce-smooth-card::after,
+.ce-kpi--interactive::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -130%;
+  width: 68%;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 248, 214, 0.05) 45%,
+    rgba(63, 224, 255, 0.07) 55%,
+    transparent 100%
+  );
+  transform: skewX(-18deg);
+  transition: left 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ce-tx-row:hover {
+  transform: translate3d(0, -2px, 0);
+  border-color: var(--cb) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+}
+
+.ce-tx-row:hover::after,
+.ce-kpi--interactive:hover::after {
+  left: 145%;
+}
+
+.ce-kpi__value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.38);
+}
+
+
 
 

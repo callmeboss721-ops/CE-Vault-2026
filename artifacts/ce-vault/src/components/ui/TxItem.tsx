@@ -38,26 +38,52 @@ export function TxItem({ id, thb, usdt, bank, sender, time, status, qrVerified, 
   return (
     <div
       onClick={onClick}
-      className={`ce-tx-row ${selected ? 'is-selected' : ''}`}
+      className={`ce-tx-row ce-smooth-card ${selected ? 'is-selected' : ''}`}
       style={{
-        background:   selected ? 'var(--ca)' : 'var(--b2)',
+        position:     'relative',
+        overflow:     'hidden',
+        background:   selected ? 'var(--ca)' : 'linear-gradient(180deg, var(--b3) 0%, var(--b2) 100%)',
         border:       selected ? '1px solid var(--cc)' : '1px solid var(--br)',
-        borderRadius: '14px',
-        padding:      '13px 15px',
+        borderRadius: '15px',
+        padding:      '13px 16px 13px 18px',
         display:      'flex',
         alignItems:   'center',
         gap:          '13px',
         cursor:       onClick ? 'pointer' : undefined,
-        transition:   'background 0.15s, border-color 0.15s, transform 0.12s',
+        transition:   'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease, border-color 0.25s ease, box-shadow 0.32s ease',
       }}
     >
+      {/* Left Status Accent Bar */}
+      <span
+        aria-hidden="true"
+        style={{
+          position:     'absolute',
+          left:         0,
+          top:          '10px',
+          bottom:       '10px',
+          width:        '3.5px',
+          borderRadius: '0 4px 4px 0',
+          background:   accent,
+          boxShadow:    `0 0 10px ${accent}`,
+        }}
+      />
+
       {/* Real Official Thai Bank Logo */}
-      <BankLogo code={bank} size={40} />
+      <BankLogo code={bank} size={42} />
 
       {/* Main Info */}
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '16px', fontWeight: 700, color: 'var(--t1)', fontFamily: "'Space Mono', monospace" }}>
+          <span
+            style={{
+              fontSize:           '17.5px',
+              fontWeight:         800,
+              color:              'var(--t1)',
+              fontFamily:         "'Space Mono', monospace",
+              fontVariantNumeric: 'tabular-nums',
+              letterSpacing:      '-0.3px',
+            }}
+          >
             ฿{thb}
           </span>
           <span style={{ fontSize: '11px', color: 'var(--t3)', fontFamily: "'Space Mono', monospace" }}>
@@ -115,7 +141,8 @@ export function TxItem({ id, thb, usdt, bank, sender, time, status, qrVerified, 
         </div>
         <div
           style={{
-            fontSize: '12px',
+            fontSize: '12.5px',
+            fontWeight: 500,
             color: 'var(--t2)',
             marginTop: '3px',
             whiteSpace: 'nowrap',
@@ -127,10 +154,19 @@ export function TxItem({ id, thb, usdt, bank, sender, time, status, qrVerified, 
         </div>
       </div>
 
-      {/* Right USDT & Status */}
+      {/* Right Prominent USDT & Status */}
       <div style={{ textAlign: 'right', flexShrink: 0 }}>
-        <div style={{ fontSize: '14px', fontWeight: 700, fontFamily: "'Space Mono', monospace", color: accent }}>
-          {usdt} USDT
+        <div
+          style={{
+            fontSize:           '15.5px',
+            fontWeight:         800,
+            fontFamily:         "'Space Mono', monospace",
+            fontVariantNumeric: 'tabular-nums',
+            color:              accent,
+            textShadow:         '0 2px 10px rgba(0, 0, 0, 0.4)',
+          }}
+        >
+          {usdt} <span style={{ fontSize: '11px', opacity: 0.85 }}>USDT</span>
         </div>
         <div style={{ marginTop: '5px' }}>
           <StatusBadge status={status} />
