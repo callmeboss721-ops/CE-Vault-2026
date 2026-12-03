@@ -115,16 +115,21 @@ export function buildDailyTotalsLines(s?: Record<string, any>): string[] {
   const tIn = Number(s.todayInThb ?? 0);
   const tSent = Number(s.todaySentUsdt ?? 0);
   const net = Number((s.todayNetPendingUsdt ?? 0).toFixed(2));
+  const tShould =
+    s.todayShouldSendUsdt !== undefined
+      ? Number(s.todayShouldSendUsdt)
+      : Number((tSent + net).toFixed(2));
   const netLine =
     net > 0.005
-      ? `⏳ ค้างส่งวันนี้: <code>${fmtClean(net)}</code> <b>USDT</b>`
+      ? `🟠 แจ้งเตือนยอดสุทธิ: <b>ส่งขาดอีก <code>${fmtClean(net)}</code> USDT</b>`
       : net < -0.005
-      ? `🟣 ส่งเกินวันนี้: <b>+${fmtClean(Math.abs(net))} USDT</b>`
-      : `✅ ยอดวันนี้: <b>ส่งครบพอดี (0 USDT)</b>`;
+      ? `🟣 แจ้งเตือนยอดสุทธิ: <b>ส่งเกินไป +<code>${fmtClean(Math.abs(net))}</code> USDT</b>`
+      : `✅ สถานะยอดสุทธิ: <b>ส่งครบพอดี (0 USDT)</b>`;
   return [
     `<blockquote>📊 <b>สรุปยอดสะสมห้องวันนี้</b>`,
     `💰 ยอดรับเงินบาทวันนี้: <b>${fmtClean(tIn, 0)} THB</b>`,
-    `📤 ยอดส่ง USDT วันนี้: <b>${fmtClean(tSent)} USDT</b>`,
+    `🎯 ยอดต้องส่ง USDT รวม: <b>${fmtClean(tShould)} USDT</b>`,
+    `📤 ยอดส่ง USDT ออกแล้ว: <b>${fmtClean(tSent)} USDT</b>`,
     `${netLine}</blockquote>`,
   ];
 }
@@ -187,21 +192,24 @@ export function formatTodaySummaryCard(s: TodaySummaryInput): TelegramCardPayloa
     s.outgoingItems && s.outgoingItems.length > 0
       ? s.outgoingItems.slice(0, 5).map((it) => {
           const st = it.statusLabel ? ` · ${escapeHtml(it.statusLabel)}` : "";
-          return `• ${escapeHtml(it.time)}  <b>${fmtClean(it.usdt)}</b> USDT <i>(${fmtClean(it.thb, 0)} THB)</i>${st}`;
+          return `• ${escapeHtml(it.time)}  <b>-${fmtClean(it.usdt)}</b> USDT${st}`;
         })
       : ["• ยังไม่มีรายการโอนออก"];
 
   const profitSign = s.netProfitThb >= 0 ? "+" : "-";
+  const netDiff = Number((Number(s.shouldSendUsdt || 0) - Number(s.sentUsdt || 0)).toFixed(2));
   const remainBadge =
-    s.remainingUsdt > 0.005
-      ? `⏳ ค้างส่ง: <code>${fmtClean(s.remainingUsdt)}</code> <b>USDT</b> <i>(≈ ${fmtClean(s.remainingThb, 0)} THB)</i>`
-      : `✅ ค้างส่ง: <b>0 USDT (เคลียร์ครบทุกบิล)</b>`;
+    netDiff > 0.005
+      ? `🟠 สถานะยอดสุทธิ: <b>ส่งขาดอีก <code>${fmtClean(netDiff)}</code> USDT</b> <i>(≈ ${fmtClean(netDiff * s.sellRate, 0)} THB)</i>`
+      : netDiff < -0.005
+      ? `🟣 สถานะยอดสุทธิ: <b>ส่งเกินไป +<code>${fmtClean(Math.abs(netDiff))}</code> USDT</b> <i>(≈ ${fmtClean(Math.abs(netDiff) * s.sellRate, 0)} THB)</i>`
+      : `✅ สถานะยอดสุทธิ: <b>ส่งครบพอดี (0 USDT)</b>`;
 
   const mainKpiRows = [
     `💰 ยอดรับเงินบาทวันนี้: <b>${fmtClean(s.totalInThb)} THB</b>`,
     `💱 เรทประจำห้อง: <b>${fmtClean(s.sellRate)} THB/USDT</b>`,
     `🎯 ยอดต้องส่งรวม: <b>${fmtClean(s.shouldSendUsdt)} USDT</b>`,
-    `📤 ยอดส่ง USDT วันนี้: <b>${fmtClean(s.sentUsdt)} USDT</b>`,
+    `📤 ยอดส่ง USDT ออกแล้ว: <b>${fmtClean(s.sentUsdt)} USDT</b>`,
     remainBadge,
     ...(s.hideProfit ? [] : [`🏆 กำไรสุทธิ: <b>${profitSign}${fmtClean(Math.abs(s.netProfitThb))} THB</b>`]),
   ];
@@ -502,7 +510,7 @@ export const CE_TEMPLATES = {
     formatTxCard({
       id: s.id,
       room: s.room,
-      statusLine: "🟠 โอนบางส่วน · รอส่งยอดที่เหลือ",
+      statusLine: "🟠 โอนเหรียญยังไม่ครบ · ส่งขาด",
       thb: s.thb,
       rate: s.rate,
       usdtExpected: s.usdt_expected,
@@ -510,7 +518,7 @@ export const CE_TEMPLATES = {
       bank: s.bank,
       account: s.account,
       slipTime: s.slip_time,
-      alertLine: `ค้างส่งเพิ่ม ${fmtClean(s.usdt_short)} USDT`,
+      alertLine: `ส่งขาดอีก ${fmtClean(s.usdt_short)} USDT · รอโอนชดเชย`,
       media: "alert.mp4",
       todayInThb: s.todayInThb,
       todaySentUsdt: s.todaySentUsdt,

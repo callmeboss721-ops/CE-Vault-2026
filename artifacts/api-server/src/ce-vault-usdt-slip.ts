@@ -1,19 +1,28 @@
 /**
- * CE VAULT · Smart USDT / Crypto Slip Classifier & Outgoing Settlement Builder
- * แยกแยะสลิปถอน/โอนเหรียญออก (Binance / OKX / Bybit / Bitkub / TronLink / TrustWallet)
- * ออกจากสลิปโอนเงินบาทเข้าอย่างแม่นยำ:
- * - จับเครื่องหมายลบ (-139 USDT) และคำสำคัญการถอน (รายละเอียดการถอน / กำลังรอการอนุมัติ / Withdraw)
- * - ข้ามบรรทัดค่าธรรมเนียม (ค่าธรรมเนียม Network 2 USDT / Fee) ไม่ให้ดึงยอดผิด
- * - รองรับชื่อเครือข่ายย่อ TRX -> TRC20, BSC/BNB -> BEP20, ETH -> ERC20, SOL -> SOLANA, TON -> TON
- * - ต่อเลขกระเป๋าปลายทางที่ถูกตัดขึ้นบรรทัดใหม่ 2 บรรทัด (เช่น TP7AQVzD7v5QZxEvhjnBBb\nezwyjVsupRFe) กลับเป็น Address เต็มอัตโนมัติ
+ * CE VAULT · Smart USDT (u) vs THB (บาท) Slip Classifier & Short/Over Reconciliation Cards
+ * แยกแยะระหว่างสลิปเงินบาท (THB) กับสลิปคริปโต (USDT / u) อย่างเข้มงวด 100%:
+ * - หากมี Mini-QR ธนาคารไทย หรือชื่อธนาคารไทย/พร้อมเพย์ (โดยไม่มีโทเคน USDT/USDC) -> เป็นยอดเงินบาท (THB) เท่านั้น
+ * - หากเป็นสลิปคริปโต (USDT/USDC/TRC20/TRX/BEP20/ERC20/Withdraw/การถอน/การฝาก) -> เป็นยอดเหรียญ (u) เท่านั้น ห้ามปนเป็นเงินบาทเด็ดขาด
+ * - คำนวณส่วนต่างจริง (ยอดต้องส่งรวม − ยอดส่งออกแล้ว) และแจ้งเตือนชัดเจนทุกครั้งว่า:
+ *   • 🟠 ส่งขาดอีก X.XX USDT
+ *   • 🟣 ส่งเกินไป +X.XX USDT
+ *   • ✅ ส่งครบพอดี (0 USDT)
  */
 
 import { escapeHtml, fmtClean } from "../../ce-vault/src/ce-vault-messages";
 
 const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 
+const THAI_BANK_ONLY_RE =
+  /(?:โอนเงินสำเร็จ|รายการสำเร็จ|รับโอนเงิน|จ่ายบิลสำเร็จ|เติมเงินสำเร็จ|พร้อมเพย์|PromptPay|กสิกรไทย|ไทยพาณิชย์|กรุงไทย|กรุงเทพ|กรุงศรี|ทหารไทยธนชาต|ออมสิน|ธ\.ก\.ส\.|เกียรตินาคิน|ยูโอบี|ซีไอเอ็มบี|ทิสโก้|ทรูมันนี่|K\s*PLUS|SCB\s*EASY|Krungthai\s*NEXT|Bualuang|ttb\s*touch|MyMo)/i;
+
+const CRYPTO_TOKEN_RE = /\b(USDT|USDC|U5DT|US0T|USD7|TRC20|TRC-20|BEP20|BEP-20|ERC20|ERC-20|TXID|TXHASH)\b/i;
+const CRYPTO_NET_RE = /\bNetwork\b[\s\S]{0,40}\b(TRX|TRON|TRC20|BSC|BNB|BEP20|ERC20|ETH|SOL|SOLANA|TON)\b/i;
+const CRYPTO_SCREEN_RE =
+  /(?:รายละเอียดการถอน|ดำเนินการถอน|คำสังรอการอนุมัติ|กำลังรอการอนุมัติ|รายละเอียดการฝาก|withdrawal\s+details|withdraw\s+usdt|deposit\s+usdt)/i;
+
 export interface ParseUsdtSlipOptions {
-  /** หากตรวจพบ EMVCo Mini-QR ของธนาคารไทย จะไม่ถือเป็นสลิปคริปโตเด็ดขาด */
+  /** หากตรวจพบ EMVCo Mini-QR ของธนาคารไทย จะถือเป็นสลิปเงินบาท 100% */
   isThaiSlipQr?: boolean;
   /** ห้องนี้มีบิลเงินบาทรอโอนเหรียญอยู่หรือไม่ */
   hasOpenRoomBills?: boolean;
@@ -47,15 +56,12 @@ function normalizeCryptoNetwork(rawNet: string, fallbackAddr = ""): string {
 }
 
 function extractDestinationAddress(raw: string): string | undefined {
-  // 1. Intact 34-char TRON Base58 address
   const tronDirect = raw.match(/\b(T[1-9A-HJ-NP-Za-km-z]{33})\b/);
   if (tronDirect) return tronDirect[1];
 
-  // 2. Intact 42-char EVM address (not 66-char txHash)
   const evmDirect = raw.match(/\b(0x[a-fA-F0-9]{40})\b(?![a-fA-F0-9])/);
   if (evmDirect) return evmDirect[1];
 
-  // 3. Reconstruct 2-line wrapped address after "Address" / "ปลายทาง" / "ผู้รับ"
   const addrSection = raw.match(/(?:A[dg]dress|ddress|ปลายทาง|ผู้รับ|To)[:\s]+([\s\S]{18,95})/i);
   if (addrSection) {
     const tokens = addrSection[1]
@@ -89,6 +95,22 @@ function extractCryptoTxHash(raw: string): string | undefined {
   return undefined;
 }
 
+/**
+ * ตรวจว่าภาพนี้เป็นหน้าจอธุรกรรมคริปโตชัดเจนหรือไม่ (ป้องกันไม่ให้หลุดไปอ่านเป็นเงินบาทเมื่อภาพเบลอ)
+ */
+export function hasCryptoSlipIndicators(ocrText: string, isThaiSlipQr = false): boolean {
+  if (isThaiSlipQr) return false;
+  const raw = String(ocrText || "");
+  if (!raw.trim()) return false;
+  if (THAI_BANK_ONLY_RE.test(raw) && !CRYPTO_TOKEN_RE.test(raw)) return false;
+  return (
+    CRYPTO_TOKEN_RE.test(raw) ||
+    CRYPTO_NET_RE.test(raw) ||
+    CRYPTO_SCREEN_RE.test(raw) ||
+    Boolean(extractDestinationAddress(raw))
+  );
+}
+
 export function parseUsdtCryptoSlip(
   ocrText: string,
   opts: ParseUsdtSlipOptions = {}
@@ -105,27 +127,33 @@ export function parseUsdtCryptoSlip(
   const raw = String(ocrText || "");
   if (!raw.trim()) return empty;
 
-  // Guard out obvious Thai bank THB transfer slips without USDT/USDC tokens
-  const hasCryptoToken = /\b(USDT|USDC|TRC20|BEP20|ERC20|TXID|TXHASH)\b/i.test(raw);
-  const hasCryptoNetworkLine = /\bNetwork\b[\s\S]{0,35}\b(TRX|TRON|TRC20|BSC|BNB|BEP20|ERC20|ETH|SOL|TON)\b/i.test(raw);
-  const toAddress = extractDestinationAddress(raw);
-  const txHash = extractCryptoTxHash(raw);
-
-  if (!hasCryptoToken && !hasCryptoNetworkLine && !toAddress && !txHash) {
+  // หากเป็นสลิปธนาคารไทยชัดเจนและไม่มีคำว่า USDT/USDC ให้ถือเป็นสลิปเงินบาท 100%
+  if (THAI_BANK_ONLY_RE.test(raw) && !CRYPTO_TOKEN_RE.test(raw)) {
     return empty;
   }
 
-  // Extract fee if present so we never confuse fee (e.g. "Network 2 USDT") with principal amount
+  const normalizedTokens = raw.replace(/\b(?:U5DT|US0T|USD7)\b/gi, "USDT");
+  const hasCryptoToken = CRYPTO_TOKEN_RE.test(normalizedTokens);
+  const hasCryptoNetworkLine = CRYPTO_NET_RE.test(normalizedTokens);
+  const hasCryptoScreen = CRYPTO_SCREEN_RE.test(normalizedTokens);
+  const toAddress = extractDestinationAddress(normalizedTokens);
+  const txHash = extractCryptoTxHash(normalizedTokens);
+
+  if (!hasCryptoToken && !hasCryptoNetworkLine && !hasCryptoScreen && !toAddress && !txHash) {
+    return empty;
+  }
+
   let feeUsdt: number | undefined;
-  const feeMatch = raw.match(/(?:ค่าธรรมเนียม|ธรรมเนียม|เนีย[มนผ]|network\s*fee|\bfee\b)[^\n\d]{0,28}(\d[\d,]*(?:\.\d{1,6})?)\s*(?:USDT|USDC)\b/i)
-    || raw.match(/\bNetwork\s+(\d+(?:\.\d{1,4})?)\s*(?:USDT|USDC)\b/i);
+  const feeMatch =
+    normalizedTokens.match(
+      /(?:ค่าธรรมเนียม|ธรรมเนียม|เนีย[มนผ]|network\s*fee|\bfee\b)[^\n\d]{0,28}(\d[\d,]*(?:\.\d{1,6})?)\s*(?:USDT|USDC)\b/i
+    ) || normalizedTokens.match(/\bNetwork\s+(\d+(?:\.\d{1,4})?)\s*(?:USDT|USDC)\b/i);
   if (feeMatch) {
     const fv = Number(feeMatch[1].replace(/,/g, ""));
     if (Number.isFinite(fv) && fv >= 0) feeUsdt = fv;
   }
 
-  // Filter out Telegram quick-command chat bubbles if screenshot includes chat background (e.g. "-139U 15:42")
-  const lines = raw
+  const lines = normalizedTokens
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
@@ -133,7 +161,7 @@ export function parseUsdtCryptoSlip(
   let explicitSign: "-" | "+" | "" = "";
   let usdtAmount = 0;
 
-  // Priority 1: Explicit signed hero amount line (e.g. "-139 USDT", "- 1,250.50 USDT", "+500 USDT")
+  // Priority 1: Explicit signed hero amount line (e.g. "-139 USDT", "+250.50 USDT")
   for (const line of lines) {
     if (/ธรรมเนียม|เนีย[มนผ]|network\s*fee|\bfee\b/i.test(line)) continue;
     const signedMatch = line.match(/(?:^|\s)([−–+-])\s*(\d[\d,]*(?:\.\d{1,6})?)\s*(?:USDT|USDC)\b/i);
@@ -171,7 +199,7 @@ export function parseUsdtCryptoSlip(
 
   // Priority 3: "Amount: 139" fallback
   if (usdtAmount <= 0) {
-    const amtFallback = raw.match(/(?:Amount|จำนวน|ยอดโอน)[:\s]+([−–+-])?\s*(\d[\d,]*(?:\.\d{1,6})?)/i);
+    const amtFallback = normalizedTokens.match(/(?:Amount|จำนวน|ยอดโอน)[:\s]+([−–+-])?\s*(\d[\d,]*(?:\.\d{1,6})?)/i);
     if (amtFallback) {
       const val = Number(amtFallback[2].replace(/,/g, ""));
       if (Number.isFinite(val) && val > 0) {
@@ -185,20 +213,20 @@ export function parseUsdtCryptoSlip(
     return empty;
   }
 
-  // Network detection (supports TRX -> TRC20, BSC/BNB -> BEP20, etc.)
   const netExplicit =
-    raw.match(/\bNetwork[:\s]+(TRC20|TRC-20|TRX|TRON|BEP20|BEP-20|BSC|BNB|ERC20|ERC-20|ETH|ETHEREUM|SOLANA|SOL|TON|POLYGON|MATIC|ARBITRUM|ARB)\b/i) ||
-    raw.match(/\b(TRC20|TRC-20|TRX|TRON|BEP20|BEP-20|BSC|BNB|ERC20|ERC-20|SOLANA|SOL|TON)\b/i);
+    normalizedTokens.match(
+      /\bNetwork[:\s]+(TRC20|TRC-20|TRX|TRON|BEP20|BEP-20|BSC|BNB|ERC20|ERC-20|ETH|ETHEREUM|SOLANA|SOL|TON|POLYGON|MATIC|ARBITRUM|ARB)\b/i
+    ) ||
+    normalizedTokens.match(/\b(TRC20|TRC-20|TRX|TRON|BEP20|BEP-20|BSC|BNB|ERC20|ERC-20|SOLANA|SOL|TON)\b/i);
   const network = normalizeCryptoNetwork(netExplicit ? netExplicit[1] : "", toAddress || "");
 
-  // Direction classification: Outgoing Withdrawal/Payout vs Incoming Deposit
   const hasOutgoingKeywords =
     /การถอน|ถอนเหรียญ|ถอนส|สั่งถอน|โอนออก|ส่งออก|รอการอนุมัติ|คำสังรอการอนุมัติ|withdraw|withdrawal|transfer\s+out|sent\s+usdt|send\s+usdt/i.test(
-      raw
+      normalizedTokens
     );
   const hasIncomingKeywords =
     /รายละเอียดการฝาก|ฝากสำเร็จ|รับเหรียญเข้า|deposit\s+details|deposit\s+completed|deposit\s+successful|received\s+usdt/i.test(
-      raw
+      normalizedTokens
     );
 
   let direction: "OUT" | "IN" = "OUT";
@@ -206,15 +234,13 @@ export function parseUsdtCryptoSlip(
     direction = "OUT";
   } else if ((explicitSign === "+" || hasIncomingKeywords) && !hasOutgoingKeywords) {
     direction = "IN";
-  } else if (opts.hasOpenRoomBills || opts.isSenderAdmin) {
-    direction = "OUT";
   } else {
     direction = "OUT";
   }
 
   const isPendingChain =
     /รอการอนุมัติ|คำสังรอ|กำลังรอ|กำลังดำเนินการ|ระบ[บน]กำลัง|processing|awaiting\s+approval|pending\s+approval|confirming/i.test(
-      raw
+      normalizedTokens
     );
 
   return {
@@ -232,13 +258,15 @@ export function parseUsdtCryptoSlip(
 export interface UsdtOutgoingCardInput {
   roomLabel: string;
   usdtAmount: number;
-  thbEquivalent: number;
   rate: number;
   network: string;
   toAddress?: string;
   txHash?: string;
   settledIds: string[];
-  partialIds?: string[];
+  shortIds?: string[];
+  shouldSendUsdt: number;
+  todaySentUsdt: number;
+  netPendingUsdt: number;
   isPendingChain?: boolean;
   slipTime: string;
 }
@@ -247,23 +275,38 @@ export function buildUsdtOutgoingSettledCard(input: UsdtOutgoingCardInput): {
   text: string;
   parse_mode: "HTML";
 } {
+  const net = Number((input.netPendingUsdt ?? 0).toFixed(2));
+  const statusHeadline =
+    net > 0.005
+      ? `🟠 <b>แจ้งเตือนยอดเหรียญ: ส่งขาดอีก <code>${fmtClean(net)}</code> USDT</b>`
+      : net < -0.005
+      ? `🟣 <b>แจ้งเตือนยอดเหรียญ: ส่งเกินไป +<code>${fmtClean(Math.abs(net))}</code> USDT</b>`
+      : `✅ <b>ตรวจสอบยอดเหรียญ: ส่งครบพอดี (0 USDT)</b>`;
+
+  const diffDetail =
+    net > 0.005
+      ? `⚖️ คำนวณส่วนต่าง: <b>ส่งขาดอีก ${fmtClean(net)} USDT</b>${input.rate > 0 ? ` <i>(≈ ${fmtClean(net * input.rate, 0)} THB)</i>` : ""}`
+      : net < -0.005
+      ? `⚖️ คำนวณส่วนต่าง: <b>ส่งเกินไป +${fmtClean(Math.abs(net))} USDT</b>${input.rate > 0 ? ` <i>(≈ ${fmtClean(Math.abs(net) * input.rate, 0)} THB)</i>` : ""}`
+      : `⚖️ คำนวณส่วนต่าง: <b>ครบถ้วนพอดี 0 USDT</b>`;
+
   const rows: string[] = [
-    `📤 ยอดโอนเหรียญออก: <b>-${fmtClean(input.usdtAmount)} USDT</b>  <i>(${escapeHtml(input.network)})</i>`,
-    `💱 มูลค่าเทียบเท่า: <b>${fmtClean(input.thbEquivalent, 0)} THB</b>  <i>(@ ${fmtClean(input.rate)})</i>`,
+    `💎 ยอดเหรียญในสลิป (u): <b>-${fmtClean(input.usdtAmount)} USDT</b>  <i>(${escapeHtml(input.network)})</i>`,
+    `🎯 ยอดต้องส่งรวม: <b>${fmtClean(input.shouldSendUsdt)} USDT</b> · ส่งแล้ว: <b>${fmtClean(input.todaySentUsdt)} USDT</b>`,
+    diffDetail,
   ];
 
   if (input.toAddress) {
-    rows.push(`💎 กระเป๋าปลายทาง: <code>${escapeHtml(input.toAddress)}</code>`);
+    rows.push(`📬 กระเป๋าปลายทาง: <code>${escapeHtml(input.toAddress)}</code>`);
   }
   if (input.txHash) {
     rows.push(`🔗 TxID: <code>${escapeHtml(input.txHash.slice(0, 18))}…</code>`);
   }
   if (input.settledIds.length > 0) {
-    rows.push(`✅ ตัดปิดบิลอัตโนมัติ: <b>${input.settledIds.map(escapeHtml).join(", ")}</b>`);
-  } else if (input.partialIds && input.partialIds.length > 0) {
-    rows.push(`◐ ตัดยอดบางส่วนบิล: <b>${input.partialIds.map(escapeHtml).join(", ")}</b>`);
-  } else {
-    rows.push(`✅ บันทึกตัดยอดโอนเหรียญออกประจำห้องเรียบร้อย`);
+    rows.push(`✅ ปิดบิลครบ: <b>${input.settledIds.map(escapeHtml).join(", ")}</b>`);
+  }
+  if (input.shortIds && input.shortIds.length > 0) {
+    rows.push(`🟠 บิลที่ยังส่งขาด: <b>${input.shortIds.map(escapeHtml).join(", ")}</b>`);
   }
   if (input.isPendingChain) {
     rows.push(`⏳ สถานะต้นทาง: <i>ส่งคำสั่งถอนแล้ว · รออนุมัติบนเชน</i>`);
@@ -273,7 +316,37 @@ export function buildUsdtOutgoingSettledCard(input: UsdtOutgoingCardInput): {
   return {
     parse_mode: "HTML",
     text: [
-      `◈ <b>CE VAULT · บันทึกโอนเหรียญออกสำเร็จ</b> · <code>${escapeHtml(input.roomLabel)}</code>`,
+      `◈ <b>CE VAULT · ตรวจสลิปโอนเหรียญ (USDT)</b> · <code>${escapeHtml(input.roomLabel)}</code>`,
+      statusHeadline,
+      `<blockquote>${rows.join("\n")}</blockquote>`,
+      FOOTER_LINE,
+    ].join("\n"),
+  };
+}
+
+export function buildUsdtIncomingSlipCard(input: {
+  id: string;
+  roomLabel: string;
+  usdtAmount: number;
+  network: string;
+  txHash?: string;
+  toAddress?: string;
+  slipTime: string;
+}): {
+  text: string;
+  parse_mode: "HTML";
+} {
+  const rows: string[] = [
+    `💎 ยอดรับเหรียญเข้า (u): <b>+${fmtClean(input.usdtAmount)} USDT</b>  <i>(${escapeHtml(input.network)})</i>`,
+    ...(input.toAddress ? [`📬 กระเป๋า: <code>${escapeHtml(input.toAddress)}</code>`] : []),
+    ...(input.txHash ? [`🔗 TxID: <code>${escapeHtml(input.txHash.slice(0, 18))}…</code>`] : []),
+    `🕐 เวลาบันทึก: ${escapeHtml(input.slipTime)}`,
+  ];
+  return {
+    parse_mode: "HTML",
+    text: [
+      `◈ <b>CE VAULT · รับสลิปเหรียญเข้า ${escapeHtml(input.id)}</b> · <code>${escapeHtml(input.roomLabel)}</code>`,
+      `🟢 <b>บันทึกยอดเหรียญ USDT (ไม่นับรวมในยอดเงินบาท)</b>`,
       `<blockquote>${rows.join("\n")}</blockquote>`,
       FOOTER_LINE,
     ].join("\n"),

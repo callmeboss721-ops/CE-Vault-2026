@@ -187,13 +187,26 @@ export function buildGiantTxHudSvg(input, hasSlip) {
     const thbNum = `${thbSign}${fmtClean(input.thb, 0)}`;
     const bank = escXml((input.bankCode || "BANK").toUpperCase());
     const safeRoom = escXml(svgSafeRoom(input.room));
+    const net = Number((input.todayNetPendingUsdt ?? 0).toFixed(2));
+    const shouldSend = input.todayShouldSendUsdt !== undefined
+        ? Number(input.todayShouldSendUsdt)
+        : Number(((input.todaySentUsdt ?? 0) + net).toFixed(2));
     const amountLabel = escXml(input.amountBoxLabel ||
-        (isOut ? "มูลค่าเทียบเท่าโอนออก · EQUIVALENT" : "ยอดเงินบาทที่รับเข้า · AMOUNT IN"));
-    const bankPrefix = escXml(input.bankBoxPrefix || (isOut ? "เครือข่าย" : "ธนาคาร"));
+        (input.usdtCheckMode
+            ? "ตรวจสอบส่วนต่างเหรียญ · USDT CHECK"
+            : "ยอดเงินบาทที่รับเข้า · THB SLIP IN"));
+    const bankPrefix = escXml(input.bankBoxPrefix || (input.usdtCheckMode || isOut ? "เครือข่าย" : "ธนาคาร"));
     const boxW = hasSlip ? 378 : 458;
     const maskW = hasSlip ? 650 : 548;
     const heroSize = heroNum.length > 10 ? 56 : heroNum.length > 8 ? 64 : 72;
     const secSize = thbNum.length > 9 ? 34 : 40;
+    const usdtCheckTxt = net > 0.005
+        ? `ส่งขาด ${fmtClean(net, 2)}`
+        : net < -0.005
+            ? `ส่งเกิน +${fmtClean(Math.abs(net), 2)}`
+            : `ครบพอดี 0`;
+    const usdtCheckCol = net > 0.005 ? "#f5cd5e" : net < -0.005 ? "#c084fc" : "#44d895";
+    const usdtCheckSz = usdtCheckTxt.length > 12 ? 28 : 34;
     return Buffer.from(`
     <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
       <defs>
@@ -212,7 +225,7 @@ export function buildGiantTxHudSvg(input, hasSlip) {
         .lbl  { font: 700 12px 'Noto Sans', 'Noto Sans Thai', sans-serif; fill: #8ea9c7; letter-spacing: 0.9px; }
         .sec  { font: 800 ${secSize}px 'Noto Sans', sans-serif; fill: url(#iceLux); letter-spacing: 0.3px; }
         .thbu { font: 700 20px 'Noto Sans', sans-serif; fill: #9fb8d4; }
-        .chip { font: 700 14.5px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #e6f1fc; }
+        .chip { font: 700 14px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #e6f1fc; }
         .foot { font: 700 15px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #f1f6fc; }
       </style>
 
@@ -222,25 +235,28 @@ export function buildGiantTxHudSvg(input, hasSlip) {
       <!-- Step Badge Pill -->
       <rect x="38" y="36" width="258" height="34" rx="17" fill="#09182b" stroke="${st.color}" stroke-opacity="0.72" stroke-width="1.6"/>
       <circle cx="58" cy="53" r="4.5" fill="${st.color}"/>
-      <text x="72" y="58" class="pill">${escXml(st.pill)}</text>
+      <text x="72" y="58" class="pill">${escXml(input.usdtCheckMode && isOut && net > 0.005 ? "USDT CHECK · SHORTFALL" : input.usdtCheckMode && isOut && net < -0.005 ? "USDT CHECK · OVERPAID" : st.pill)}</text>
 
       <!-- GIANT 3D METALLIC HERO NUMBER -->
       <text x="38" y="154" class="hero" filter="url(#heroDepth)">${escXml(heroNum)}</text>
-      <text x="40" y="190" class="unit">${escXml(st.unit)}</text>
+      <text x="40" y="190" class="unit">${escXml(input.usdtCheckMode && isOut ? (net > 0.005 ? "USDT · โอนยังไม่ครบ" : net < -0.005 ? "USDT · โอนเกินยอด" : "USDT TRANSFERRED ✓") : st.unit)}</text>
 
-      <!-- Frosted Obsidian Card: THB Amount + Rate & Bank Chips -->
-      <rect x="38" y="216" width="${boxW}" height="148" rx="18" fill="url(#obsidianCard)" stroke="${st.color}" stroke-opacity="0.52" stroke-width="1.6"/>
+      <!-- Frosted Obsidian Card: Pure USDT Check (on Crypto Slip) OR THB Amount (on Bank Slip) -->
+      <rect x="38" y="216" width="${boxW}" height="148" rx="18" fill="url(#obsidianCard)" stroke="${input.usdtCheckMode ? usdtCheckCol : st.color}" stroke-opacity="0.56" stroke-width="1.6"/>
       <line x1="56" y1="217" x2="${38 + boxW - 24}" y2="217" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1"/>
-      <rect x="38" y="234" width="5" height="112" rx="2.5" fill="${st.color}"/>
+      <rect x="38" y="234" width="5" height="112" rx="2.5" fill="${input.usdtCheckMode ? usdtCheckCol : st.color}"/>
 
       <text x="60" y="246" class="lbl">${amountLabel}</text>
-      <text x="60" y="298" class="sec" filter="url(#heroDepth)">${escXml(thbNum)} <tspan class="thbu">THB</tspan></text>
+      ${input.usdtCheckMode
+        ? `<text x="60" y="296" style="font:800 ${usdtCheckSz}px 'Noto Sans Thai','Noto Sans',sans-serif;fill:${usdtCheckCol};" filter="url(#heroDepth)">${escXml(usdtCheckTxt)} <tspan class="thbu">USDT</tspan></text>
+             <rect x="60" y="316" width="154" height="30" rx="9" fill="#06101d" stroke="#3fe0ff" stroke-opacity="0.35" stroke-width="1"/>
+             <text x="137" y="336" text-anchor="middle" class="chip">ต้องส่ง <tspan fill="#f5cd5e">${fmtClean(shouldSend, 2)} U</tspan></text>`
+        : `<text x="60" y="298" class="sec" filter="url(#heroDepth)">${escXml(thbNum)} <tspan class="thbu">THB</tspan></text>
+             <rect x="60" y="316" width="146" height="30" rx="9" fill="#06101d" stroke="#3fe0ff" stroke-opacity="0.35" stroke-width="1"/>
+             <text x="133" y="336" text-anchor="middle" class="chip">เรท <tspan fill="#f5cd5e">${fmtClean(input.rate, 2)}</tspan></text>`}
 
-      <rect x="60" y="316" width="146" height="30" rx="9" fill="#06101d" stroke="#3fe0ff" stroke-opacity="0.35" stroke-width="1"/>
-      <text x="133" y="336" text-anchor="middle" class="chip">เรท <tspan fill="#f5cd5e">${fmtClean(input.rate, 2)}</tspan></text>
-
-      <rect x="216" y="316" width="${Math.min(184, boxW - 190)}" height="30" rx="9" fill="#06101d" stroke="${st.color}" stroke-opacity="0.35" stroke-width="1"/>
-      <text x="${216 + Math.min(184, boxW - 190) / 2}" y="336" text-anchor="middle" class="chip">${bankPrefix} <tspan fill="${st.color}">${bank}</tspan></text>
+      <rect x="222" y="316" width="${Math.min(178, boxW - 196)}" height="30" rx="9" fill="#06101d" stroke="${st.color}" stroke-opacity="0.35" stroke-width="1"/>
+      <text x="${222 + Math.min(178, boxW - 196) / 2}" y="336" text-anchor="middle" class="chip">${bankPrefix} <tspan fill="${st.color}">${bank}</tspan></text>
 
       <!-- Bottom Daily Totals + Room/TX Glass Bar -->
       <rect x="38" y="382" width="${boxW}" height="112" rx="16" fill="url(#obsidianCard)" stroke="#3fe0ff" stroke-opacity="0.34" stroke-width="1.3"/>
@@ -248,16 +264,15 @@ export function buildGiantTxHudSvg(input, hasSlip) {
       <text x="58" y="410" class="lbl">บิล ${escXml(input.txId)}  ·  ห้อง ${safeRoom}</text>
       ${input.todayInThb !== undefined
         ? (() => {
-            const net = Number((input.todayNetPendingUsdt ?? 0).toFixed(2));
             const netTxt = net > 0.005
-                ? `ค้างส่ง ${fmtClean(net, 2)} USDT`
+                ? `ส่งขาด ${fmtClean(net, 2)} USDT`
                 : net < -0.005
-                    ? `โอนออกสะสม ${fmtClean(Math.abs(net), 2)} USDT`
-                    : `เคลียร์ครบ 0.00 USDT`;
-            const netCol = net > 0.005 ? "#f5cd5e" : "#44d895";
-            return `<text x="58" y="444" class="foot">รับสะสม <tspan fill="#44d895">฿${fmtClean(input.todayInThb, 0)}</tspan>   ·   โอนออก <tspan fill="#3fe0ff">${fmtClean(input.todaySentUsdt ?? 0, 2)} U</tspan></text>
-                      <rect x="58" y="458" width="248" height="24" rx="7" fill="${netCol}" fill-opacity="0.14"/>
-                      <text x="68" y="475" style="font:700 13.5px 'Noto Sans Thai','Noto Sans',sans-serif;fill:${netCol};">● สถานะวันนี้: ${netTxt}</text>`;
+                    ? `ส่งเกิน +${fmtClean(Math.abs(net), 2)} USDT`
+                    : `ส่งครบพอดี 0.00 USDT`;
+            const netCol = net > 0.005 ? "#f5cd5e" : net < -0.005 ? "#c084fc" : "#44d895";
+            return `<text x="58" y="444" class="foot">รับบาท <tspan fill="#44d895">฿${fmtClean(input.todayInThb, 0)}</tspan>  ·  ส่งแล้ว <tspan fill="#3fe0ff">${fmtClean(input.todaySentUsdt ?? 0, 2)}</tspan>/<tspan fill="#f5cd5e">${fmtClean(shouldSend, 2)} U</tspan></text>
+                      <rect x="58" y="458" width="256" height="24" rx="7" fill="${netCol}" fill-opacity="0.16"/>
+                      <text x="68" y="475" style="font:700 13.5px 'Noto Sans Thai','Noto Sans',sans-serif;fill:${netCol};">● สถานะสุทธิ: ${netTxt}</text>`;
         })()
         : `<text x="58" y="454" class="foot">◈ CE VAULT · VERIFIED OTC LEDGER</text>`}
 
@@ -276,6 +291,16 @@ export function buildGiantLedgerHudSvg(input) {
     const thbStr = fmtClean(input.totalInThb, 0);
     const heroSz = thbStr.length > 9 ? 50 : 58;
     const safeRoom = escXml(svgSafeRoom(input.room));
+    const remNet = Number((input.remainingUsdt ?? 0).toFixed(2));
+    const remTitle = remNet > 0.005
+        ? "ส่งขาด/ค้าง · SHORT"
+        : remNet < -0.005
+            ? "ส่งเกิน · OVERPAID"
+            : "ส่งครบ · CLEARED";
+    const remStroke = remNet > 0.005 ? "#f5cd5e" : remNet < -0.005 ? "#c084fc" : "#44d895";
+    const remValStr = remNet < -0.005
+        ? `+${fmtClean(Math.abs(remNet), 2)}`
+        : fmtClean(Math.max(0, remNet), 2);
     return Buffer.from(`
     <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
       <defs>
@@ -294,7 +319,7 @@ export function buildGiantLedgerHudSvg(input) {
         .thbu { font: 800 24px 'Noto Sans', sans-serif; fill: #8ce8be; }
         .clbl { font: 700 12.5px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #94afc9; }
         .cval { font: 800 28px 'Noto Sans', sans-serif; fill: url(#iceLux); }
-        .cyan { font: 800 28px 'Noto Sans', sans-serif; fill: url(#cyanLux); }
+        .cyan { font: 800 28px 'Noto Sans', sans-serif; fill: ${remStroke}; }
         .gold { font: 800 28px 'Noto Sans', sans-serif; fill: url(#goldLux); }
         .foot { font: 600 14px 'Noto Sans Thai', 'Noto Sans', sans-serif; fill: #bed0e4; }
       </style>
@@ -315,10 +340,10 @@ export function buildGiantLedgerHudSvg(input) {
       <text x="54" y="226" class="clbl">โอนออกสำเร็จ · SENT</text>
       <text x="54" y="278" class="cval" filter="url(#heroDepth)">${fmtClean(input.totalOutUsdt, 2)} <tspan font-size="16" fill="#9fb8d4">U</tspan></text>
 
-      <rect x="272" y="196" width="222" height="114" rx="16" fill="url(#obsidianCard)" stroke="#3fe0ff" stroke-opacity="0.48" stroke-width="1.5"/>
-      <rect x="272" y="212" width="4.5" height="82" rx="2.2" fill="#3fe0ff"/>
-      <text x="290" y="226" class="clbl">ค้างโอน · REMAINING</text>
-      <text x="290" y="278" class="cyan" filter="url(#heroDepth)">${fmtClean(input.remainingUsdt, 2)} <tspan font-size="16" fill="#7dd3fc">U</tspan></text>
+      <rect x="272" y="196" width="222" height="114" rx="16" fill="url(#obsidianCard)" stroke="${remStroke}" stroke-opacity="0.56" stroke-width="1.5"/>
+      <rect x="272" y="212" width="4.5" height="82" rx="2.2" fill="${remStroke}"/>
+      <text x="290" y="226" class="clbl">${remTitle}</text>
+      <text x="290" y="278" class="cyan" filter="url(#heroDepth)">${remValStr} <tspan font-size="16" fill="#e2e8f0">U</tspan></text>
 
       <rect x="36" y="326" width="222" height="114" rx="16" fill="url(#obsidianCard)" stroke="#f5cd5e" stroke-opacity="0.62" stroke-width="1.5"/>
       <rect x="36" y="342" width="4.5" height="82" rx="2.2" fill="#f5cd5e"/>
@@ -518,15 +543,17 @@ export async function renderGiantTxBannerMp4(input, mediaDir, fallbackBasePng) {
     const cacheKey = crypto
         .createHash("sha1")
         .update(JSON.stringify({
-        v: "cinema6_lux30fps_v2",
+        v: "cinema6_lux30fps_v3",
         step: input.step,
         direction: input.direction,
+        usdtCheckMode: input.usdtCheckMode,
         txId: input.txId,
         room: svgSafeRoom(input.room),
         thb: input.thb,
         usdt: input.usdt,
         rate: input.rate,
         todayInThb: input.todayInThb,
+        todayShouldSendUsdt: input.todayShouldSendUsdt,
         todaySentUsdt: input.todaySentUsdt,
         todayNetPendingUsdt: input.todayNetPendingUsdt,
         hasSlip: Boolean(input.slipImageBuffer),
@@ -583,28 +610,31 @@ export async function renderGiantTxBannerMp4(input, mediaDir, fallbackBasePng) {
     }
 }
 /**
- * 6. เรนเดอร์เฟรม OCR สลิป USDT (รองรับทั้งโอนเหรียญออก OUT และรับเข้า IN)
+ * 6. เรนเดอร์เฟรม OCR สลิป USDT (แสดงเฉพาะยอด USDT + คำนวณส่งขาด/ส่งเกิน ไม่แสดงตัวเลขเงินบาทปน)
  */
 export async function renderUsdtSlipOcrBanner(input, baseImagePath) {
     const isOut = input.direction === "OUT";
-    const thbVal = input.thb !== undefined ? input.thb : Number((input.usdt * input.rate).toFixed(2));
+    const net = Number((input.todayNetPendingUsdt ?? 0).toFixed(2));
     const step = input.status === "HASH_MISMATCH"
         ? "ALERT"
         : isOut
-            ? "SETTLED"
+            ? net > 0.005
+                ? "WAIT"
+                : "SETTLED"
             : "OCR";
     return renderGiantTxBannerPng({
         step,
         direction: input.direction,
-        amountBoxLabel: isOut ? "มูลค่าเทียบเท่าโอนออก · EQUIVALENT" : undefined,
+        usdtCheckMode: true,
         bankBoxPrefix: "เครือข่าย",
         txId: input.txHash ? `${input.txId} · ${shortHash(input.txHash)}` : input.txId,
         room: input.room,
-        thb: thbVal,
+        thb: 0,
         usdt: input.usdt,
         rate: input.rate,
         bankCode: (input.network || "TRC20").toUpperCase(),
         todayInThb: input.todayInThb,
+        todayShouldSendUsdt: input.todayShouldSendUsdt,
         todaySentUsdt: input.todaySentUsdt,
         todayNetPendingUsdt: input.todayNetPendingUsdt,
         slipImageBuffer: input.slipImageBuffer,
@@ -612,24 +642,27 @@ export async function renderUsdtSlipOcrBanner(input, baseImagePath) {
 }
 export async function renderUsdtSlipOcrMp4(input, mediaDir, fallbackBasePng) {
     const isOut = input.direction === "OUT";
-    const thbVal = input.thb !== undefined ? input.thb : Number((input.usdt * input.rate).toFixed(2));
+    const net = Number((input.todayNetPendingUsdt ?? 0).toFixed(2));
     const step = input.status === "HASH_MISMATCH"
         ? "ALERT"
         : isOut
-            ? "SETTLED"
+            ? net > 0.005
+                ? "WAIT"
+                : "SETTLED"
             : "OCR";
     return renderGiantTxBannerMp4({
         step,
         direction: input.direction,
-        amountBoxLabel: isOut ? "มูลค่าเทียบเท่าโอนออก · EQUIVALENT" : undefined,
+        usdtCheckMode: true,
         bankBoxPrefix: "เครือข่าย",
         txId: input.txHash ? `${input.txId} · ${shortHash(input.txHash)}` : input.txId,
         room: input.room,
-        thb: thbVal,
+        thb: 0,
         usdt: input.usdt,
         rate: input.rate,
         bankCode: (input.network || "TRC20").toUpperCase(),
         todayInThb: input.todayInThb,
+        todayShouldSendUsdt: input.todayShouldSendUsdt,
         todaySentUsdt: input.todaySentUsdt,
         todayNetPendingUsdt: input.todayNetPendingUsdt,
         slipImageBuffer: input.slipImageBuffer,

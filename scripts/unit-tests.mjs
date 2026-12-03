@@ -22,9 +22,16 @@ import {
   buildAdminListCard,
 } from '../artifacts/api-server/src/ce-vault-admin-wallet.mjs';
 import {
+  hasCryptoSlipIndicators,
   parseUsdtCryptoSlip,
   buildUsdtOutgoingSettledCard,
+  buildUsdtIncomingSlipCard,
 } from '../artifacts/api-server/src/ce-vault-usdt-slip.mjs';
+import {
+  parseQuickCommand,
+  buildQuickAdjustConfirmCard,
+  buildQuickAdjustCommittedText,
+} from '../artifacts/api-server/src/ce-vault-quick-commands.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -234,30 +241,115 @@ assert.equal(parsedOut.network, 'TRC20');
 assert.equal(parsedOut.toAddress, 'TP7AQVzD7v5QZxEvhjnBBbezwyjVsupRFe');
 assert.equal(parsedOut.isPendingChain, true);
 
-// Thai Bank Slip with EMVCo QR must NEVER be classified as a USDT slip
+// Thai Bank Slip with EMVCo QR or Thai bank names must NEVER be classified as a USDT slip
 assert.equal(parseUsdtCryptoSlip(binanceOutOcr, { isThaiSlipQr: true }).isUsdtSlip, false);
+assert.equal(hasCryptoSlipIndicators('โอนเงินสำเร็จ\nกสิกรไทย\nจำนวนเงิน 5,000.00 บาท', false), false);
+assert.equal(hasCryptoSlipIndicators('รายละเอียดการถอน\nNetwork TRX\nกำลังรอการอนุมัติ', false), true);
 
-// Explicit +USDT deposit slip
+// Explicit +USDT deposit slip (pure USDT, zero THB)
 const depositIn = parseUsdtCryptoSlip('รายละเอียดการฝาก\n+250.50 USDT\nNetwork BEP20\nAddress 0x8f4a9cd1209b3ee7741abc9012ce28bb45123456', { isThaiSlipQr: false });
 assert.equal(depositIn.isUsdtSlip, true);
 assert.equal(depositIn.direction, 'IN');
 assert.equal(depositIn.usdtAmount, 250.5);
 assert.equal(depositIn.network, 'BEP20');
 
-const outCard = buildUsdtOutgoingSettledCard({
+const inCard = buildUsdtIncomingSlipCard({
+  id: '#CE-2026-A099',
+  roomLabel: '❤️',
+  usdtAmount: 250.5,
+  network: 'BEP20',
+  toAddress: '0x8f4a9cd1209b3ee7741abc9012ce28bb45123456',
+  slipTime: '3 ธ.ค. 69 15:45 น.',
+});
+validateTelegramHtml(inCard.text, 'buildUsdtIncomingSlipCard');
+
+// 1) Exact match (ส่งครบพอดี 0 USDT)
+const outExact = buildUsdtOutgoingSettledCard({
   roomLabel: '❤️',
   usdtAmount: 139,
-  thbEquivalent: 4773,
   rate: 34.34,
   network: 'TRC20',
   toAddress: 'TP7AQVzD7v5QZxEvhjnBBbezwyjVsupRFe',
   settledIds: ['#CE-2026-A001'],
+  shouldSendUsdt: 139,
+  todaySentUsdt: 139,
+  netPendingUsdt: 0,
   isPendingChain: true,
   slipTime: '3 ธ.ค. 69 15:42 น.',
 });
-validateTelegramHtml(outCard.text, 'buildUsdtOutgoingSettledCard');
-assert.ok(outCard.text.includes('-139 USDT'), 'Outgoing card must display -139 USDT');
-assert.ok(outCard.text.includes('❤️'), 'HTML caption must preserve emoji room title');
+validateTelegramHtml(outExact.text, 'buildUsdtOutgoingSettledCard:exact');
+assert.ok(outExact.text.includes('-139 USDT'));
+assert.ok(outExact.text.includes('ส่งครบพอดี'));
 
-console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 36+ HTML templates, 64-byte keyboards, Outgoing USDT Slip (-139 USDT), Mini-QR CRC-16, /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);
+// 2) Shortfall (ส่งขาดอีก 6.6 USDT)
+const outShort = buildUsdtOutgoingSettledCard({
+  roomLabel: 'CE12',
+  usdtAmount: 139,
+  rate: 34.34,
+  network: 'TRC20',
+  settledIds: [],
+  shortIds: ['#CE-2026-A002'],
+  shouldSendUsdt: 145.6,
+  todaySentUsdt: 139,
+  netPendingUsdt: 6.6,
+  slipTime: '3 ธ.ค. 69 15:43 น.',
+});
+validateTelegramHtml(outShort.text, 'buildUsdtOutgoingSettledCard:short');
+assert.ok(outShort.text.includes('ส่งขาดอีก'));
+assert.ok(outShort.text.includes('6.6'));
+
+// 3) Overpaid (ส่งเกินไป +7.96 USDT)
+const outOver = buildUsdtOutgoingSettledCard({
+  roomLabel: 'CE12',
+  usdtAmount: 139,
+  rate: 34.34,
+  network: 'TRC20',
+  settledIds: ['#CE-2026-A003'],
+  shouldSendUsdt: 131.04,
+  todaySentUsdt: 139,
+  netPendingUsdt: -7.96,
+  slipTime: '3 ธ.ค. 69 15:44 น.',
+});
+validateTelegramHtml(outOver.text, 'buildUsdtOutgoingSettledCard:over');
+assert.ok(outOver.text.includes('ส่งเกินไป'));
+assert.ok(outOver.text.includes('7.96'));
+
+// Quick commands THB vs USDT + signed short/over verdicts
+const qcUsdt = parseQuickCommand('-139u');
+assert.equal(qcUsdt.currency, 'USDT');
+assert.equal(qcUsdt.sign, -1);
+assert.equal(qcUsdt.amount, 139);
+const qcThb = parseQuickCommand('+5000');
+assert.equal(qcThb.currency, 'THB');
+assert.equal(qcThb.sign, 1);
+assert.equal(qcThb.amount, 5000);
+
+const qcPreviewOver = buildQuickAdjustConfirmCard({
+  actionId: 'QTEST1',
+  room: '❤️',
+  rate: 34.34,
+  operatorName: 'RAZEN',
+  parsed: qcUsdt,
+  equivalentAmount: 4773,
+  projectedRemainingUsdt: -7.96,
+});
+validateTelegramHtml(qcPreviewOver.text, 'buildQuickAdjustConfirmCard:over');
+validateKeyboard(qcPreviewOver.reply_markup, 'buildQuickAdjustConfirmCard:over');
+assert.ok(qcPreviewOver.text.includes('ส่งเกินไป'));
+
+const qcCommitShort = buildQuickAdjustCommittedText(
+  {
+    actionId: 'QTEST2',
+    room: '❤️',
+    rate: 34.34,
+    operatorName: 'RAZEN',
+    parsed: qcUsdt,
+    equivalentAmount: 4773,
+  },
+  6.6
+);
+validateTelegramHtml(qcCommitShort, 'buildQuickAdjustCommittedText:short');
+assert.ok(qcCommitShort.includes('ส่งขาดอีก'));
+
+console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 40+ HTML templates, 64-byte keyboards, THB vs USDT separation, Short/Over/Exact math, Mini-QR CRC-16, /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);
 

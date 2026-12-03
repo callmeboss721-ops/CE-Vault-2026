@@ -85,21 +85,30 @@ export function buildQuickAdjustConfirmCard(input) {
     const isUsdt = parsed.currency === "USDT";
     const actionLabel = isUsdt
         ? parsed.sign < 0
-            ? "🔴 ตัดยอด / ส่งออก USDT"
-            : "🟢 เพิ่มยอด / โควต้า USDT"
+            ? "🔴 ตัดยอดส่งออกเหรียญ (USDT / u)"
+            : "🟢 เพิ่มยอดต้องส่งเหรียญ (USDT / u)"
         : parsed.sign > 0
-            ? "🟢 เพิ่มยอดเงินบาท (Adjust IN)"
-            : "🔴 หักยอดเงินบาท (Adjust OUT)";
+            ? "🟢 เพิ่มยอดรับเงินบาท (THB / บาท)"
+            : "🔴 หัก/ลดยอดรับเงินบาท (THB / บาท)";
     const mainValue = `${signStr}${fmtClean(parsed.amount)} ${parsed.currency}`;
-    const eqValue = isUsdt
-        ? `${signStr}${fmtClean(equivalentAmount, 0)} THB`
-        : `${signStr}${fmtClean(equivalentAmount)} USDT`;
+    const eqHint = isUsdt
+        ? `<i>(รายการหน่วยเหรียญ u · ไม่กระทบยอดเงินบาท)</i>`
+        : `<i>(คิดเป็น ${signStr}${fmtClean(equivalentAmount)} USDT @ ${fmtClean(rate)})</i>`;
     const detailRows = [
         `<b>${actionLabel}</b>`,
-        `💵 จำนวน: <b>${mainValue}</b>  <i>(≈ ${eqValue} @ ${fmtClean(rate)})</i>`,
+        `${isUsdt ? "💎 ยอดเหรียญ" : "💵 ยอดเงินบาท"}: <b>${mainValue}</b>  ${eqHint}`,
     ];
     if (projectedRemainingUsdt !== undefined) {
-        detailRows.push(`⏳ คงเหลือใหม่: <code>${fmtClean(projectedRemainingUsdt)}</code> <b>USDT</b>`);
+        const pNet = Number(projectedRemainingUsdt.toFixed(2));
+        if (pNet > 0.005) {
+            detailRows.push(`🟠 คำนวณหลังบันทึก: <b>ส่งขาดอีก <code>${fmtClean(pNet)}</code> USDT</b>`);
+        }
+        else if (pNet < -0.005) {
+            detailRows.push(`🟣 คำนวณหลังบันทึก: <b>ส่งเกินไป +<code>${fmtClean(Math.abs(pNet))}</code> USDT</b>`);
+        }
+        else {
+            detailRows.push(`✅ คำนวณหลังบันทึก: <b>ส่งครบพอดี (0 USDT)</b>`);
+        }
     }
     if (parsed.note) {
         detailRows.push(`📝 หมายเหตุ: <i>${escapeHtml(parsed.note)}</i>`);
@@ -108,7 +117,7 @@ export function buildQuickAdjustConfirmCard(input) {
     return {
         parse_mode: "HTML",
         text: [
-            `◈ <b>CE VAULT · ปรับยอดด่วน</b> · <code>${escapeHtml(room)}</code>`,
+            `◈ <b>CE VAULT · ปรับยอดด่วน (${isUsdt ? "USDT" : "THB"})</b> · <code>${escapeHtml(room)}</code>`,
             `<blockquote>${detailRows.join("\n")}</blockquote>`,
             FOOTER_LINE,
         ].join("\n"),
@@ -131,13 +140,17 @@ export function buildQuickAdjustCommittedText(input, newRemainingUsdt) {
     const valueStr = parsed.type === "SET_RATE"
         ? `${fmtClean(parsed.amount, 4)} THB/USDT`
         : `${signStr}${fmtClean(parsed.amount)} ${parsed.currency}`;
+    const net = Number((newRemainingUsdt ?? 0).toFixed(2));
+    const netVerdict = net > 0.005
+        ? `🟠 สถานะยอดเหรียญ: <b>ส่งขาดอีก <code>${fmtClean(net)}</code> USDT</b>`
+        : net < -0.005
+            ? `🟣 สถานะยอดเหรียญ: <b>ส่งเกินไป +<code>${fmtClean(Math.abs(net))}</code> USDT</b>`
+            : `✅ สถานะยอดเหรียญ: <b>ส่งครบพอดี (0 USDT)</b>`;
     const rows = [
-        `✅ <b>${parsed.type === "SET_RATE" ? "อัปเดตเรทห้องแล้ว" : "ปรับยอดเรียบร้อย"}</b>`,
+        `✅ <b>${parsed.type === "SET_RATE" ? "อัปเดตเรทห้องแล้ว" : `บันทึกยอด ${parsed.currency} สำเร็จ`}</b>`,
         `📌 รายการ: <b>${valueStr}</b>`,
         ...(parsed.note ? [`📝 หมายเหตุ: <i>${escapeHtml(parsed.note)}</i>`] : []),
-        ...(parsed.type !== "SET_RATE"
-            ? [`⏳ คงเหลือปัจจุบัน: <code>${fmtClean(newRemainingUsdt)}</code> <b>USDT</b>`]
-            : []),
+        ...(parsed.type !== "SET_RATE" ? [netVerdict] : []),
         `👤 ยืนยันโดย: <b>${escapeHtml(operatorName)}</b>`,
     ];
     return [
