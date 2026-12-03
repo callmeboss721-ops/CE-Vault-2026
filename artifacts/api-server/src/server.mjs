@@ -1137,7 +1137,9 @@ function computeSummary(state) {
       usedThb += Number(tx.thb || 0);
       receivedThb += Number(tx.thb || 0);
     }
-    sentUsdt += Number(tx.usdtSent || 0);
+    if (tx.status !== 'REJECTED' && tx.status !== 'REVERSED') {
+      sentUsdt += Number(tx.usdtSent || 0);
+    }
     if (tx.status === 'PENDING' || tx.status === 'READY') {
       pendingUsdt += Math.max(0, Number(tx.usdtExpected || 0) - Number(tx.usdtSent || 0));
     }
@@ -2158,7 +2160,18 @@ async function flushSlipBatch(chatId, slips) {
     if (Array.isArray(o.touchedBills) && o.touchedBills.length > 0) {
       for (const b of o.touchedBills) void syncBillCardInChat(b);
     }
-    if (o.tx) entries.push({ txId: o.tx.id });
+    if (o.isUsdtSlip && o.usdtSlip?.direction === 'OUT') {
+      entries.push({
+        item: {
+          id: o.tx?.id || `#OUT-${i + 1}`,
+          thb: 0,
+          usdt: 0,
+          bank: o.usdtSlip.network || 'TRC20',
+          status: 'SETTLED',
+          note: `โอนเหรียญออก -${fmtNum(o.usdtSlip.usdt)} USDT`,
+        },
+      });
+    } else if (o.tx) entries.push({ txId: o.tx.id });
     else if (o.item) entries.push({ item: o.item });
     else entries.push({ item: { id: `#${i + 1}`, thb: 0, usdt: 0, bank: '', status: 'FAILED', note: o.note || 'อ่านสลิปไม่สำเร็จ' } });
   }
@@ -2630,6 +2643,25 @@ const server = http.createServer(async (req, res) => {
       const reqRoom = body.chatId ? getRoom(state, body.chatId) : null;
       const roomPin = reqRoom?.pinnedBank?.account ? reqRoom.pinnedBank : state.pinnedBank;
       const roomRate = Number(reqRoom?.rate || state.rate);
+      const cryptoSlip = !qrInfo ? parseUsdtCryptoSlip(ocr.text) : null;
+      if (cryptoSlip?.isUsdtSlip || (!qrInfo && hasCryptoSlipIndicators(ocr.text))) {
+        return sendJson(res, 200, {
+          ok: true,
+          ocr: { engine: 'ce-vision', text: ocr.text, confidence: ocr.confidence, lineCount: ocr.lineCount },
+          qr: null,
+          isCryptoOnly: true,
+          cryptoSlip: cryptoSlip?.isUsdtSlip ? cryptoSlip : null,
+          parsed: {
+            thb: 0,
+            bank: 'USDT',
+            account: cryptoSlip?.toAddress || '-',
+            sender: cryptoSlip?.direction === 'OUT' ? 'โอนออก USDT' : 'รับเข้า USDT',
+            confidence: ocr.confidence,
+            slipDate: '',
+          },
+          roomRate,
+        });
+      }
       const parsed = parseThaiSlipText(ocr.text, ocr.confidence, roomPin?.code || '');
       return sendJson(res, 200, {
         ok: true,
@@ -2785,10 +2817,15 @@ const server = http.createServer(async (req, res) => {
       }
 
       state.transactions.unshift(newTx);
+      const deskPoolTouched =
+        newTx.status === 'READY' ? reconcileRoomUsdtPool(CFG.integrations.telegram.chatId) : [];
       saveState(state);
+      for (const touched of deskPoolTouched) {
+        if (touched.id !== newTx.id) void syncBillCardInChat(touched);
+      }
       maybeAlertPinLimit(CFG.integrations.telegram.chatId);
       const shouldNotify =
-        status === 'MISMATCH' || dateMismatch ? CFG.notifyEvents.onMismatch : CFG.notifyEvents.onScan;
+        newTx.status === 'MISMATCH' || dateMismatch ? CFG.notifyEvents.onMismatch : CFG.notifyEvents.onScan;
       if (shouldNotify) {
         const limitExceeded = summary.usedThb + thb > state.limitThb;
         const cardPayload = dateMismatch
@@ -2800,7 +2837,7 @@ const server = http.createServer(async (req, res) => {
               account,
               slip_time: slipDate,
             })
-          : status === 'MISMATCH'
+          : newTx.status === 'MISMATCH'
           ? CE_TEMPLATES.BANK_MISMATCH({
               thb,
               rate: state.rate,
@@ -2817,7 +2854,7 @@ const server = http.createServer(async (req, res) => {
               used: summary.usedThb,
               limit: state.limitThb,
             })
-          : status === 'REVIEW'
+          : newTx.status === 'REVIEW'
           ? CE_TEMPLATES.OCR_LOW_CONFIDENCE({
               thb,
               rate: state.rate,
@@ -2826,27 +2863,49 @@ const server = http.createServer(async (req, res) => {
               account,
               slip_time: slipDate,
             })
+          : newTx.status === 'SETTLED'
+          ? CE_TEMPLATES.TX_SETTLED({
+              id: newTx.id,
+              thb,
+              rate: state.rate,
+              usdt: newTx.usdtSent,
+              bank,
+              account,
+              slip_time: slipDate,
+            })
+          : newTx.status === 'SHORT'
+          ? CE_TEMPLATES.TX_SHORT({
+              id: newTx.id,
+              thb,
+              rate: state.rate,
+              usdt_expected: usdtExpected,
+              usdt_sent: newTx.usdtSent,
+              usdt_short: Math.max(0, Number((usdtExpected - newTx.usdtSent).toFixed(2))),
+              bank,
+              account,
+              slip_time: slipDate,
+            })
           : CE_TEMPLATES.OCR_READY({
               thb,
               rate: state.rate,
               usdt: usdtExpected,
-              usdt_sent: 0,
-              usdt_outstanding: usdtExpected,
+              usdt_sent: newTx.usdtSent,
+              usdt_outstanding: Math.max(0, Number((usdtExpected - newTx.usdtSent).toFixed(2))),
               bank,
               account,
               slip_time: slipDate,
             });
         void (async () => {
           const enrichedScanCard = withDailyTotalsCard(cardPayload, CFG.integrations.telegram.chatId);
-          if (newTx.status === 'READY' && LIVE_BANNER_MODE !== 'off') {
-            // อ่านสลิปสำเร็จ → OCR_RESULT Live Data Banner
-            await sendLiveBannerCard(liveTxData('OCR_RESULT', newTx, liveRoomLabelFor(CFG.integrations.telegram.chatId)), enrichedScanCard, {
+          if ((newTx.status === 'READY' || newTx.status === 'SETTLED') && LIVE_BANNER_MODE !== 'off') {
+            const bannerKind = newTx.status === 'SETTLED' ? 'TX_SETTLED' : 'OCR_RESULT';
+            await sendLiveBannerCard(liveTxData(bannerKind, newTx, liveRoomLabelFor(CFG.integrations.telegram.chatId), CFG.integrations.telegram.chatId), enrichedScanCard, {
               replyMarkup: keyboardForStatus(newTx.status, newTx.id),
               event: 'slip-scan',
             });
           } else {
             await sendTelegramPayload(CFG, enrichedScanCard, {
-              event: dateMismatch ? 'date-mismatch' : status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan',
+              event: dateMismatch ? 'date-mismatch' : newTx.status === 'MISMATCH' ? 'mismatch-alert' : 'slip-scan',
               replyMarkup: keyboardForStatus(newTx.status, newTx.id),
             });
           }
@@ -2881,7 +2940,7 @@ const server = http.createServer(async (req, res) => {
         recheck: ['MISMATCH', 'REVIEW', 'OCR'],
         reject: ['READY', 'PENDING', 'REVIEW', 'OCR', 'MISMATCH', 'DUPLICATE'],
         reverse: ['SETTLED', 'SHORT'],
-        settle: ['READY', 'PENDING'],
+        settle: ['READY', 'PENDING', 'SHORT'],
         'recover-short': ['SHORT'],
         reopen: ['REJECTED', 'REVERSED', 'DUPLICATE'],
       };
@@ -3219,6 +3278,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       saveState(state);
+      void syncBillCardInChat(tx);
       return sendJson(res, 200, {
         ok: true,
         tx,
@@ -3478,7 +3538,7 @@ const server = http.createServer(async (req, res) => {
                   room: oldCycle,
                   totalInThb: Math.round(summary.receivedThb),
                   totalOutUsdt: Number(summary.sentUsdt.toFixed(2)),
-                  remainingUsdt: Number(summary.pendingUsdt.toFixed(2)),
+                  remainingUsdt: Number((summary.pendingUsdt + summary.shortUsdt).toFixed(2)),
                   netProfitThb: Math.round(summary.profitThb),
                   sellRate: state.rate,
                   txCount: summary.counts.SETTLED,
@@ -3870,6 +3930,71 @@ const server = http.createServer(async (req, res) => {
                 notes: `คำสั่งด่วน ${parsed.raw}${parsed.note ? ' · ' + parsed.note : ''}`,
               });
             }
+          } else if (parsed.type === 'ADJUST_THB' && parsed.sign < 0) {
+            // หัก/ลดยอดเงินบาท (-THB): ลดจากบิลเงินบาทที่ยังเปิดค้างในห้องก่อน (เพื่อให้คิวรอโอนและยอดต้องส่งเหรียญตรงกัน 100%)
+            let leftThb = parsed.amount;
+            const roomOpenThbBills = state.transactions
+              .filter(
+                (t) =>
+                  !t.isOutgoingPayout &&
+                  Number(t.thb || 0) > 0 &&
+                  ['READY', 'PENDING', 'SHORT'].includes(t.status) &&
+                  (t.chatId ? String(t.chatId) === String(cbChatId) : isMainOpsCb)
+              )
+              .reverse();
+            for (const tx of roomOpenThbBills) {
+              if (leftThb <= 0.005) break;
+              const txRate = Number(tx.rate || preview.rate || state.rate || 34);
+              const paidThbEquiv = Number((Number(tx.usdtSent || 0) * txRate).toFixed(2));
+              const reducibleThb = Math.max(0, Number((Number(tx.thb || 0) - paidThbEquiv).toFixed(2)));
+              if (reducibleThb <= 0.005) continue;
+              const cutThb = Number(Math.min(leftThb, reducibleThb).toFixed(2));
+              tx.thb = Math.max(0, Number((Number(tx.thb || 0) - cutThb).toFixed(2)));
+              tx.usdtExpected = Number((tx.thb / txRate).toFixed(2));
+              leftThb = Number((leftThb - cutThb).toFixed(2));
+              if (tx.usdtExpected - Number(tx.usdtSent || 0) <= 0.005) {
+                tx.usdtSent = tx.usdtExpected;
+                tx.status = 'SETTLED';
+                tx.settledAtMs = Date.now();
+                stalledMonitor.clearAlert(tx.id);
+                stalledEscalator.clear(tx.id);
+                tx.notes = `ปรับลดยอดเงินบาท (-${fmtNum(cutThb, 0)} THB) · ครบยอดแล้ว`;
+              } else {
+                tx.notes = `ปรับลดยอดเงินบาท (-${fmtNum(cutThb, 0)} THB)${parsed.note ? ' · ' + parsed.note : ''}`;
+              }
+              touchedQcmdBills.push(tx);
+            }
+            if (leftThb > 0.005) {
+              const maxExisting = state.transactions.reduce((m, t) => {
+                const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
+                return n > m ? n : m;
+              }, state.live ? 0 : 45);
+              const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
+              state.txSeq = nextNum;
+              const leftUsdt = Number((leftThb / (preview.rate || state.rate || 34)).toFixed(2));
+              state.transactions.unshift({
+                id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
+                thb: -leftThb,
+                usdtExpected: -leftUsdt,
+                usdtSent: 0,
+                rate: preview.rate,
+                chatId: cbChatId,
+                roomTitle: room.title,
+                operator: cbActor,
+                bank: 'MANUAL',
+                account: '-',
+                sender: cbActor,
+                time: nowHHMM(),
+                createdAtMs: Date.now(),
+                slipDate: formatThaiSlipDateTime(),
+                dateMismatch: false,
+                status: 'SETTLED',
+                confidence: 100,
+                fingerprint: `QCMD-${actionId}`,
+                settlements: [],
+                notes: `คำสั่งด่วน ${parsed.raw}${parsed.note ? ' · ' + parsed.note : ''}`,
+              });
+            }
           } else {
             const maxExisting = state.transactions.reduce((m, t) => {
               const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
@@ -3880,7 +4005,7 @@ const server = http.createServer(async (req, res) => {
             const isThb = parsed.type === 'ADJUST_THB';
             const thbAmt = isThb ? parsed.amount : 0;
             const usdtAmt = isThb ? preview.equivalentAmount : parsed.amount;
-            // +THB / -THB ปรับยอดเงินบาทและยอดต้องส่งเหรียญ (ห้ามไปบวก usdtSent!) · ส่วน +USDT เพิ่มเฉพาะยอดต้องส่งเหรียญ (thb: 0)
+            // +THB ปรับยอดเงินบาทและยอดต้องส่งเหรียญ · ส่วน +USDT เพิ่มเฉพาะยอดต้องส่งเหรียญ (thb: 0)
             state.transactions.unshift({
               id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
               thb: isThb ? parsed.sign * thbAmt : 0,
@@ -3944,7 +4069,7 @@ const server = http.createServer(async (req, res) => {
           let changed = 0;
           let stillBad = 0;
           for (const tx of batchTxs) {
-            if (bAct === 'settle' && ['READY', 'PENDING'].includes(tx.status)) {
+            if (bAct === 'settle' && !tx.isOutgoingPayout && ['READY', 'PENDING', 'SHORT'].includes(tx.status)) {
               const remain = Math.max(0, Number((tx.usdtExpected - tx.usdtSent).toFixed(2)));
               tx.usdtSent = tx.usdtExpected;
               tx.status = 'SETTLED';
@@ -5699,7 +5824,7 @@ const server = http.createServer(async (req, res) => {
               room: oldCycle,
               totalInThb: Math.round(summary.receivedThb),
               totalOutUsdt: Number(summary.sentUsdt.toFixed(2)),
-              remainingUsdt: Number(summary.pendingUsdt.toFixed(2)),
+              remainingUsdt: Number((summary.pendingUsdt + summary.shortUsdt).toFixed(2)),
               netProfitThb: Math.round(summary.profitThb),
               sellRate: state.rate,
               txCount: summary.counts.SETTLED,
@@ -5714,6 +5839,7 @@ const server = http.createServer(async (req, res) => {
               cycle_new: newCycle,
               cycle_current: oldCycle,
               limit: state.limitThb,
+              rate: state.rate,
             }),
             { event: 'new-cycle', replyMarkup: rateAndSummaryKeyboard() }
           );

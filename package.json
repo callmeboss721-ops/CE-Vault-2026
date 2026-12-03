@@ -10,6 +10,7 @@
     "build": "pnpm --filter @workspace/ce-vault run build",
     "typecheck": "pnpm --filter @workspace/ce-vault exec tsc --noEmit && pnpm --filter @workspace/api-server exec tsc --noEmit",
     "test:unit": "node scripts/unit-tests.mjs",
+    "test:e2e": "node scripts/e2e-all-processes.mjs",
     "verify:jwks": "node scripts/check-jwks.js",
     "start": "pnpm --filter @workspace/ce-vault run build && CE_SERVE_STATIC=1 PORT=${PORT:-23379} node artifacts/api-server/src/server.mjs",
     "start:prod": "CE_SERVE_STATIC=1 PORT=${PORT:-23379} node artifacts/api-server/src/server.mjs"

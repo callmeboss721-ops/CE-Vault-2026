@@ -955,7 +955,9 @@ function computeSummary(s: VaultState) {
       usedThb += Number(tx.thb || 0);
       receivedThb += Number(tx.thb || 0);
     }
-    sentUsdt += Number(tx.usdtSent || 0);
+    if (tx.status !== 'REJECTED' && tx.status !== 'REVERSED') {
+      sentUsdt += Number(tx.usdtSent || 0);
+    }
     if (tx.status === 'PENDING' || tx.status === 'READY') {
       pendingUsdt += Math.max(0, Number(tx.usdtExpected || 0) - Number(tx.usdtSent || 0));
     }
@@ -1528,7 +1530,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       recheck: ['MISMATCH', 'REVIEW', 'OCR'],
       reject: ['READY', 'PENDING', 'REVIEW', 'OCR', 'MISMATCH', 'DUPLICATE'],
       reverse: ['SETTLED', 'SHORT'],
-      settle: ['READY', 'PENDING'],
+      settle: ['READY', 'PENDING', 'SHORT'],
       'recover-short': ['SHORT'],
       reopen: ['REJECTED', 'REVERSED', 'DUPLICATE'],
     };
@@ -1930,6 +1932,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
           cycle_new: newCycle,
           cycle_current: oldCycle,
           limit: state.limitThb,
+          rate: state.rate,
         }),
         'new-cycle'
       );
