@@ -335,12 +335,54 @@ export async function sendTelegramCard({ token, chatId, payload, photo, filename
   });
 }
 
-export async function editMessageCaption({ token, chatId, messageId, caption, replyMarkup }) {
+export async function editMessageCaption({ token, chatId, messageId, caption, replyMarkup, preferText = false }) {
   const cleanToken = String(token || '').trim();
   const cleanChatId = String(chatId || '').trim();
   if (!cleanToken || !cleanChatId || !messageId) return { ok: false, description: 'missing_params' };
-  const safeCap = safeHtmlCaption(caption);
+
+  const editAsText = async () => {
+    const textBody = {
+      chat_id: cleanChatId,
+      message_id: Number(messageId),
+      text: String(caption || ''),
+      parse_mode: 'HTML',
+    };
+    if (replyMarkup) textBody.reply_markup = replyMarkup;
+    let r2 = await fetch(`https://api.telegram.org/bot${cleanToken}/editMessageText`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(textBody),
+      signal: AbortSignal.timeout(10000),
+    });
+    let j2 = await r2.json().catch(() => ({}));
+    let desc2 = String(j2.description || '');
+    if ((!r2.ok || !j2.ok) && /can't parse entities/i.test(desc2)) {
+      r2 = await fetch(`https://api.telegram.org/bot${cleanToken}/editMessageText`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: cleanChatId,
+          message_id: Number(messageId),
+          text: String(caption || '').replace(/<[^>]+>/g, ''),
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      j2 = await r2.json().catch(() => ({}));
+      desc2 = String(j2.description || '');
+    }
+    if ((r2.ok && j2.ok) || /message is not modified/i.test(desc2)) {
+      return { ok: true };
+    }
+    return { ok: false, description: desc2 || `HTTP ${r2.status}` };
+  };
+
   try {
+    if (preferText) {
+      return await editAsText();
+    }
+
+    const safeCap = safeHtmlCaption(caption);
     const body = {
       chat_id: cleanChatId,
       message_id: Number(messageId),
@@ -376,24 +418,7 @@ export async function editMessageCaption({ token, chatId, messageId, caption, re
     if ((r.ok && j.ok) || /message is not modified/i.test(desc)) return { ok: true };
 
     if (/there is no caption/i.test(desc)) {
-      const textBody = {
-        chat_id: cleanChatId,
-        message_id: Number(messageId),
-        text: String(caption || ''),
-        parse_mode: 'HTML',
-      };
-      if (replyMarkup) textBody.reply_markup = replyMarkup;
-      const r2 = await fetch(`https://api.telegram.org/bot${cleanToken}/editMessageText`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(textBody),
-        signal: AbortSignal.timeout(10000),
-      });
-      const j2 = await r2.json().catch(() => ({}));
-      if ((r2.ok && j2.ok) || /message is not modified/i.test(String(j2.description || ''))) {
-        return { ok: true };
-      }
-      return { ok: false, description: j2.description || `HTTP ${r2.status}` };
+      return await editAsText();
     }
     return { ok: false, description: desc || `HTTP ${r.status}` };
   } catch (err) {

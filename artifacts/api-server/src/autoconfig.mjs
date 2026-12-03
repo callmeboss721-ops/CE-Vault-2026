@@ -485,10 +485,10 @@ export async function sendTelegramPayload(
   return { ...res, entry };
 }
 
-export async function editTelegramCaption(cfg, { chatId, messageId, caption, replyMarkup, overrideToken } = {}) {
+export async function editTelegramCaption(cfg, { chatId, messageId, caption, replyMarkup, overrideToken, preferText = false } = {}) {
   const token = String(overrideToken || cfg.integrations.telegram.token || '').trim();
   const targetChat = String(chatId || cfg.integrations.telegram.chatId || '').trim();
-  return tgEditCaption({ token, chatId: targetChat, messageId, caption, replyMarkup });
+  return tgEditCaption({ token, chatId: targetChat, messageId, caption, replyMarkup, preferText });
 }
 
 export async function editTelegramMedia(cfg, { chatId, messageId, media, caption, replyMarkup, overrideToken } = {}) {

@@ -1,9 +1,26 @@
 #!/usr/bin/env node
-// scripts/unit-tests.mjs — Unit & contract tests for CE-Vault monorepo
+// scripts/unit-tests.mjs — Comprehensive Unit, HTML/XML & Contract Tests for CE-Vault Monorepo
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { CE_TEMPLATES, formatPinCard, formatTxCard } from '../artifacts/api-server/src/ce-vault-messages.mjs';
+import { safeHtmlCaption, keyboardForStatus, rateAndSummaryKeyboard } from '../artifacts/api-server/src/telegram-sender.mjs';
+import {
+  crc16CcittFalse,
+  parseThaiSlipQrPayload,
+  buildCloseCycleConfirmCard,
+  buildPendingQueueCard,
+  buildWalletQuickCopyCard,
+} from '../artifacts/api-server/src/ce-vault-thai-qr.mjs';
+import {
+  parseCustomerWalletInput,
+  buildCustomerWalletStatusCard,
+  buildCustomerWalletPendingCard,
+  buildCustomerWalletBoundCard,
+  buildAdminListCard,
+} from '../artifacts/api-server/src/ce-vault-admin-wallet.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -30,6 +47,8 @@ const requiredFiles = [
   'artifacts/ce-vault/src/constants/messages.ts',
   'artifacts/api-server/src/server.mjs',
   'artifacts/api-server/src/autoconfig.mjs',
+  'artifacts/api-server/src/ce-vault-admin-wallet.mjs',
+  'artifacts/api-server/src/ce-vault-thai-qr.mjs',
 ];
 
 for (const rel of requiredFiles) {
@@ -44,4 +63,147 @@ assert.ok(css.includes('--g: #d4af37;'), 'index.css must contain patched gold to
 const vercelJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
 assert.equal(vercelJson.outputDirectory, 'artifacts/ce-vault/dist/public');
 
-console.log(`✅ [unit-tests] All ${requiredFiles.length} CE-Vault files, design tokens, and contracts verified!`);
+// Regression guard: ensure no raw .slice(0, 1024) caption cuts or summary.shortfallUsdt typos
+const serverSrc = fs.readFileSync(path.join(ROOT, 'artifacts/api-server/src/server.mjs'), 'utf8');
+assert.ok(!serverSrc.includes('shortfallUsdt'), 'server.mjs must use summary.shortUsdt, never undefined shortfallUsdt');
+for (const rel of [
+  'artifacts/api-server/src/telegram-sender.mjs',
+  'artifacts/api-server/src/telegram-sender.ts',
+  'artifacts/ce-vault/src/telegram-sender.ts',
+  'artifacts/ce-vault/src/localApiFallback.ts',
+]) {
+  const txt = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  assert.ok(!txt.includes('.slice(0, 1024)'), `${rel} must use safeHtmlCaption instead of raw .slice(0, 1024)`);
+}
+
+// Strict Telegram HTML & 64-byte Callback Validator
+const ALLOWED_TG_TAGS = new Set([
+  'b', 'strong', 'i', 'em', 'u', 'ins', 's', 'strike', 'del', 'code', 'pre', 'a', 'blockquote', 'tg-spoiler',
+]);
+
+function validateTelegramHtml(html, label) {
+  assert.equal(typeof html, 'string', `${label}: html must be string`);
+  assert.ok(!html.includes('undefined'), `${label}: contains literal undefined`);
+  assert.ok(!html.includes('NaN'), `${label}: contains literal NaN`);
+  const stack = [];
+  const tagRe = /<\/?([a-zA-Z0-9-]+)(?:\s+[^>]*)?>/g;
+  let lastIdx = 0;
+  let m;
+  while ((m = tagRe.exec(html)) !== null) {
+    const chunk = html.slice(lastIdx, m.index);
+    assert.ok(!/[<>]/.test(chunk), `${label}: unescaped < or > in text`);
+    const rawAmp = chunk.replace(/&(amp|lt|gt|quot|#\d+|#x[0-9a-fA-F]+);/g, '');
+    assert.ok(!rawAmp.includes('&'), `${label}: unescaped & in text`);
+    const full = m[0];
+    const tag = m[1].toLowerCase();
+    assert.ok(ALLOWED_TG_TAGS.has(tag), `${label}: disallowed tag <${tag}>`);
+    if (full.startsWith('</')) {
+      const top = stack.pop();
+      assert.equal(top, tag, `${label}: mismatched </${tag}> (expected </${top}>)`);
+    } else if (!full.endsWith('/>')) {
+      stack.push(tag);
+    }
+    lastIdx = tagRe.lastIndex;
+  }
+  const tail = html.slice(lastIdx);
+  assert.ok(!/[<>]/.test(tail), `${label}: trailing unescaped < or >`);
+  assert.equal(stack.length, 0, `${label}: unclosed tags ${stack.join(',')}`);
+}
+
+function validateKeyboard(kb, label) {
+  if (!kb?.inline_keyboard) return;
+  for (const row of kb.inline_keyboard) {
+    for (const btn of row) {
+      assert.ok(btn.text && btn.text.length > 0, `${label}: empty button text`);
+      if (btn.callback_data !== undefined) {
+        const bytes = Buffer.byteLength(btn.callback_data, 'utf8');
+        assert.ok(bytes >= 1 && bytes <= 64, `${label}: callback_data exceeds 64 bytes (${bytes})`);
+      }
+    }
+  }
+}
+
+const adv = 'Somchai <Admin> & "Co"';
+for (const [k, fn] of Object.entries(CE_TEMPLATES)) {
+  const res = fn({
+    id: '#CE-2026-A099',
+    room: adv,
+    cycle_current: 'CE45',
+    cycle_new: 'CE46',
+    thb: 50000,
+    used: 150000,
+    limit: 500000,
+    rate: 34.25,
+    market_rate: 33.95,
+    spread: 0.3,
+    usdt: 1459.85,
+    usdt_expected: 1459.85,
+    usdt_sent: 1000,
+    usdt_outstanding: 459.85,
+    usdt_short: 459.85,
+    profit: 438,
+    bank: 'KBANK',
+    account: '123-4-56789-0',
+    holder: adv,
+    pin_bank: 'SCB',
+    pin_account: '999-9-99999-9',
+    sender: adv,
+    operator: adv,
+    reason: adv,
+    slip_time: '03/12/2569 14:22',
+    time: '14:22',
+  });
+  validateTelegramHtml(res.text, `CE_TEMPLATES.${k}`);
+  const cap = safeHtmlCaption(res.text, 1024);
+  if (cap.parseMode === 'HTML') validateTelegramHtml(cap.caption, `safeHtmlCaption(${k})`);
+}
+
+validateTelegramHtml(formatPinCard({ code: 'KBANK', account: '123-4-56789-0', holder: adv, limitThb: 500000, rate: 34.25 }).text, 'formatPinCard');
+validateTelegramHtml(formatTxCard({ id: '#CE-2026-A099', room: adv, statusLine: 'READY', thb: 34250, rate: 34.25, usdtExpected: 1000, usdtSent: 0, bank: 'KBANK', account: '123', slipTime: '14:22' }).text, 'formatTxCard');
+
+for (const st of ['READY', 'PENDING', 'SHORT', 'MISMATCH', 'REVIEW', 'OCR', 'SETTLED']) {
+  validateKeyboard(keyboardForStatus(st, '#CE-2026-A099'), `keyboardForStatus(${st})`);
+}
+validateKeyboard(rateAndSummaryKeyboard(), 'rateAndSummaryKeyboard');
+
+// Thai Slip Mini-QR CRC-16 + TLV tests
+const sub00 = '000600000101030040220014098154231CBA09988';
+const qrBody = `00${String(sub00.length).padStart(2, '0')}${sub00}5102TH6304`;
+const qrCrc = crc16CcittFalse(qrBody);
+const parsedQr = parseThaiSlipQrPayload(qrBody + qrCrc);
+assert.equal(parsedQr.ok, true);
+assert.equal(parsedQr.crcValid, true);
+assert.equal(parsedQr.sendingBankCode, 'KBANK');
+assert.equal(parsedQr.transRef, '014098154231CBA09988');
+assert.equal(parseThaiSlipQrPayload(qrBody + (qrCrc === 'FFFF' ? '0000' : 'FFFF')).crcValid, false);
+
+// /setwallet multi-network parser tests
+assert.equal(parseCustomerWalletInput('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t').network, 'TRC20');
+assert.equal(parseCustomerWalletInput('0x8f4a9cd1209b3ee7741abc9012ce28bb45123456 bep20').network, 'BEP20');
+assert.equal(parseCustomerWalletInput('binance 498120554').network, 'BINANCE UID');
+
+// /pending, /closecycle, and wallet cards
+const pq = buildPendingQueueCard({
+  scopeLabel: adv,
+  isCrossRoom: true,
+  items: [{ id: '#CE-2026-A021', roomLabel: 'CE12', status: 'READY', thb: 34250, usdtRemaining: 1000, waitMinutes: 4, qrVerified: true, customerWallet: { network: 'TRC20', address: 'TXk9vQp7LzM2n8Rw4YcB1sDf99CE12VIPa' } }],
+  reviewCount: 1,
+  updatedAt: '15:45',
+});
+validateTelegramHtml(pq.text, 'buildPendingQueueCard');
+validateKeyboard(pq.reply_markup, 'buildPendingQueueCard');
+
+const wq = buildWalletQuickCopyCard({ id: '#CE-2026-A021', roomLabel: adv, thb: 34250, usdtRemaining: 1000, qrVerified: true, transRef: 'REF<1>&2', customerWallet: { network: 'TRC20', address: 'TXk9vQp7LzM2n8Rw4YcB1sDf99CE12VIPa' } });
+validateTelegramHtml(wq.text, 'buildWalletQuickCopyCard');
+validateKeyboard(wq.reply_markup, 'buildWalletQuickCopyCard');
+
+const cc = buildCloseCycleConfirmCard({ currentCycle: 'CE45', nextCycle: 'CE46', receivedThb: 500000, sentUsdt: 14500, pendingUsdt: 200, pendingCount: 1, settledCount: 12, rate: 34.25 });
+validateTelegramHtml(cc.text, 'buildCloseCycleConfirmCard');
+validateKeyboard(cc.reply_markup, 'buildCloseCycleConfirmCard');
+
+validateTelegramHtml(buildCustomerWalletStatusCard(adv, null), 'buildCustomerWalletStatusCard');
+validateTelegramHtml(buildCustomerWalletPendingCard({ bindId: 'b1', roomLabel: adv, requesterName: adv, network: 'TRC20', address: 'TXk9vQp7LzM2n8Rw4YcB1sDf99CE12VIPa' }).text, 'buildCustomerWalletPendingCard');
+validateTelegramHtml(buildCustomerWalletBoundCard({ roomLabel: adv, network: 'TRC20', address: 'TXk9vQp7LzM2n8Rw4YcB1sDf99CE12VIPa', approvedBy: adv }), 'buildCustomerWalletBoundCard');
+validateTelegramHtml(buildAdminListCard(['boss_admin'], 123, adv), 'buildAdminListCard');
+
+console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 35+ HTML templates, 64-byte keyboards, Mini-QR CRC-16, /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);

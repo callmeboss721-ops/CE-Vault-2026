@@ -169,7 +169,7 @@ export async function sendMessage(opts: {
   }
 }
 
-function safeHtmlCaption(rawCaption: string, maxVisible = 1020): { caption: string; parseMode: "HTML" | null } {
+export function safeHtmlCaption(rawCaption: string, maxVisible = 1020): { caption: string; parseMode: "HTML" | null } {
   const html = String(rawCaption || "");
   const plain = html
     .replace(/<[^>]+>/g, "")

@@ -16,6 +16,7 @@ import {
 import {
   rateAndSummaryKeyboard,
   keyboardForStatus,
+  safeHtmlCaption,
   type InlineKeyboardMarkup,
 } from './telegram-sender';
 import { DEFAULT_BOT_FLEET, StoredBotRecord } from './constants/botFleetSeed';
@@ -705,6 +706,8 @@ async function browserSendTelegramPayload(
   const cachedFileId = browserAnimFileIdCache.get(cacheKey);
   const t0 = Date.now();
 
+  const safeCap = safeHtmlCaption(card.text);
+
   const uploadMediaBlob = async () => {
     const baseUrl = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
     const mediaUrl = `${baseUrl.replace(/\/$/, '')}/media/${fileName}`;
@@ -713,8 +716,8 @@ async function browserSendTelegramPayload(
     const blob = await mediaRes.blob();
     const form = new FormData();
     form.append('chat_id', chatId);
-    form.append('caption', card.text.slice(0, 1024));
-    form.append('parse_mode', card.parse_mode || 'HTML');
+    form.append('caption', safeCap.caption);
+    if (safeCap.parseMode) form.append('parse_mode', card.parse_mode || safeCap.parseMode);
     form.append('width', '960');
     form.append('height', '540');
     form.append('reply_markup', JSON.stringify(kb));
@@ -735,8 +738,8 @@ async function browserSendTelegramPayload(
         body: JSON.stringify({
           chat_id: chatId,
           animation: cachedFileId,
-          caption: card.text.slice(0, 1024),
-          parse_mode: card.parse_mode || 'HTML',
+          caption: safeCap.caption,
+          ...(safeCap.parseMode ? { parse_mode: card.parse_mode || safeCap.parseMode } : {}),
           width: 960,
           height: 540,
           reply_markup: kb,
@@ -883,10 +886,11 @@ async function browserSendDynamicPinPhoto(params: {
     const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!pngBlob) throw new Error('toBlob_failed');
 
+    const safePinCap = safeHtmlCaption(pinPayload.text);
     const form = new FormData();
     form.append('chat_id', chatId);
-    form.append('caption', pinPayload.text.slice(0, 1024));
-    form.append('parse_mode', 'HTML');
+    form.append('caption', safePinCap.caption);
+    if (safePinCap.parseMode) form.append('parse_mode', safePinCap.parseMode);
     form.append('reply_markup', JSON.stringify(kb));
     form.append('photo', pngBlob, `pin-${upperCode.toLowerCase()}.png`);
 
@@ -2061,10 +2065,11 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
             const bin = atob(base64Match[1]);
             const bytes = new Uint8Array(bin.length);
             for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const safeRegCap = safeHtmlCaption(caption);
             const form = new FormData();
             form.append('chat_id', targetChatId);
-            form.append('caption', caption.slice(0, 1024));
-            form.append('parse_mode', 'HTML');
+            form.append('caption', safeRegCap.caption);
+            if (safeRegCap.parseMode) form.append('parse_mode', safeRegCap.parseMode);
             form.append('photo', new Blob([bytes], { type: 'image/png' }), `${cardId}.png`);
             const r = await origFetch(`https://api.telegram.org/bot${settings.botToken}/sendPhoto`, {
               method: 'POST',

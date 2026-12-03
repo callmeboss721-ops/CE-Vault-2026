@@ -1069,17 +1069,37 @@ function nowHHMM() {
   return formatThaiSlipDateTime().split(' ')[1];
 }
 
+const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
+
 function parseJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let body = '';
+    const chunks = [];
+    let totalBytes = 0;
+    let aborted = false;
     req.on('data', (chunk) => {
-      body += chunk;
+      if (aborted) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        aborted = true;
+        const err = new Error('Payload too large (max 16MB)');
+        err.statusCode = 413;
+        err.errorCode = 'payload_too_large';
+        reject(err);
+        return;
+      }
+      chunks.push(buf);
     });
     req.on('end', () => {
-      if (!body) return resolve({});
+      if (aborted) return;
+      if (chunks.length === 0 || totalBytes === 0) return resolve({});
       try {
-        resolve(JSON.parse(body));
-      } catch (err) {
+        const raw = Buffer.concat(chunks, totalBytes).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        const err = new Error('Invalid JSON payload');
+        err.statusCode = 400;
+        err.errorCode = 'invalid_json';
         reject(err);
       }
     });
@@ -2837,13 +2857,20 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/telegram/webhook') {
       const update = await parseJsonBody(req);
 
+      const isCbTextOnly = Boolean(
+        update?.callback_query?.message?.text && !update?.callback_query?.message?.caption
+      );
       const updateCardInPlace = async (targetChatId, messageId, caption, replyMarkup) => {
         const capRes = await editTelegramCaption(CFG, {
           chatId: targetChatId,
           messageId,
           caption,
           replyMarkup,
+          preferText: isCbTextOnly,
         });
+        if (capRes?.ok) {
+          return { captionEdited: true, markupEdited: true };
+        }
         const kbRes = replyMarkup
           ? await editTelegramReplyMarkup(CFG, {
               chatId: targetChatId,
@@ -2851,7 +2878,7 @@ const server = http.createServer(async (req, res) => {
               replyMarkup,
             })
           : { ok: true };
-        return { captionEdited: Boolean(capRes?.ok), markupEdited: Boolean(kbRes?.ok) };
+        return { captionEdited: false, markupEdited: Boolean(kbRes?.ok) };
       };
 
       // 0. Handle Interactive Inline Button taps (callback_query)
@@ -2971,7 +2998,7 @@ const server = http.createServer(async (req, res) => {
             limit: state.limitThb,
             usdt: summary.sentUsdt,
             usdt_expected: summary.pendingUsdt,
-            usdt_short: summary.shortfallUsdt,
+            usdt_short: summary.shortUsdt,
             profit: summary.profitThb,
             rate: state.rate,
             hideProfit: false,
@@ -3042,7 +3069,6 @@ const server = http.createServer(async (req, res) => {
         const pendingCbMatch = data.match(/^pending:(refresh|settle|wallet)(?::(.+))?$/);
         if (pendingCbMatch) {
           const [, pAct, targetTxId] = pendingCbMatch;
-          const cbChatType = cb.message?.chat?.type || '';
 
           if (pAct === 'refresh') {
             const qCard = buildPendingQueueForChat(cbChatId, cbChatType);
@@ -3571,7 +3597,7 @@ const server = http.createServer(async (req, res) => {
             queue: ['READY', 'REVIEW', 'OCR'],
             override: ['MISMATCH', 'REVIEW', 'OCR'],
             reject: ['READY', 'PENDING', 'REVIEW', 'OCR', 'MISMATCH', 'DUPLICATE'],
-            settle: ['READY', 'PENDING'],
+            settle: ['READY', 'PENDING', 'SHORT'],
             short: ['READY', 'PENDING'],
             recover: ['SHORT'],
             edit_thb: ['REVIEW', 'OCR', 'MISMATCH', 'READY', 'PENDING'],
@@ -4701,7 +4727,7 @@ const server = http.createServer(async (req, res) => {
           nextCycle,
           receivedThb: summary.receivedThb,
           sentUsdt: summary.sentUsdt,
-          pendingUsdt: summary.pendingUsdt + summary.shortfallUsdt,
+          pendingUsdt: Number((summary.pendingUsdt + summary.shortUsdt).toFixed(2)),
           pendingCount,
           settledCount: summary.counts.SETTLED || 0,
           rate: state.rate,
@@ -5074,7 +5100,7 @@ const server = http.createServer(async (req, res) => {
         limit: state.limitThb,
         usdt: summary.sentUsdt,
         usdt_expected: summary.pendingUsdt,
-        usdt_short: summary.shortfallUsdt,
+        usdt_short: summary.shortUsdt,
         profit: summary.profitThb,
         rate: state.rate,
       });
@@ -5317,7 +5343,9 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(res, 404, { ok: false, error: 'not_found', path: pathname });
   } catch (err) {
-    return sendJson(res, 500, { ok: false, error: 'internal_error', message: String(err?.message || err) });
+    const statusCode = Number(err?.statusCode) || 500;
+    const errorCode = err?.errorCode || 'internal_error';
+    return sendJson(res, statusCode, { ok: false, error: errorCode, message: String(err?.message || err) });
   }
 });
 
