@@ -235,3 +235,187 @@ export function buildCloseCycleConfirmCard(params: {
     },
   };
 }
+
+export interface PendingQueueItem {
+  id: string;
+  roomLabel: string;
+  status: string;
+  thb: number;
+  usdtRemaining: number;
+  waitMinutes?: number;
+  qrVerified?: boolean;
+  customerWallet?: { network: string; address: string } | null;
+}
+
+function shortBillTag(id: string): string {
+  const m = String(id || "").match(/([A-Z]?\d{3,5})$/i);
+  return m ? `#${m[1].toUpperCase()}` : String(id || "").slice(-6);
+}
+
+export function buildPendingQueueCard(params: {
+  scopeLabel: string;
+  isCrossRoom: boolean;
+  items: PendingQueueItem[];
+  reviewCount?: number;
+  updatedAt: string;
+}): {
+  text: string;
+  parse_mode: "HTML";
+  reply_markup: InlineKeyboardMarkup;
+} {
+  const { scopeLabel, isCrossRoom, items, reviewCount = 0, updatedAt } = params;
+
+  if (items.length === 0) {
+    const revLine =
+      reviewCount > 0
+        ? `\n🔎 มีสลิปรอตรวจทาน (REVIEW / MISMATCH): <b>${reviewCount} รายการ</b>`
+        : "";
+    return {
+      parse_mode: "HTML",
+      text: [
+        `◈ <b>CE VAULT · คิวบิลค้างโอน</b> · <code>${escapeHtml(scopeLabel)}</code>`,
+        `<blockquote>✅ <b>เคลียร์บิลรอโอนครบทุกใบแล้ว!</b>\nอัปเดตล่าสุด ${escapeHtml(updatedAt)} น.${revLine}</blockquote>`,
+        ...(!isCrossRoom
+          ? [`<i>💡 พิมพ์ /pending ในห้องแอดมินหลักเพื่อดูคิวรวมทุกห้อง CE1–CE45</i>`]
+          : []),
+        FOOTER_LINE,
+      ].join("\n"),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "🔄 รีเฟรชคิวรอโอน", callback_data: "pending:refresh" },
+            { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
+          ],
+        ],
+      },
+    };
+  }
+
+  const totalUsdt = items.reduce((sum, it) => sum + Number(it.usdtRemaining || 0), 0);
+  const totalThb = items.reduce((sum, it) => sum + Number(it.thb || 0), 0);
+  const shown = items.slice(0, 8);
+
+  const itemBlocks = shown.map((it, idx) => {
+    const stBadge =
+      it.status === "SHORT" ? "🟠 ขาด" : it.status === "PENDING" ? "⏳ คิว" : "🟢 พร้อม";
+    const waitBadge =
+      typeof it.waitMinutes === "number" && it.waitMinutes >= 1
+        ? it.waitMinutes >= 15
+          ? ` · 🚨 ${it.waitMinutes}m`
+          : ` · ⏱ ${it.waitMinutes}m`
+        : "";
+    const qrBadge = it.qrVerified ? " · 🔐QR✓" : "";
+    const walletRow = it.customerWallet?.address
+      ? `   💎 ${escapeHtml(it.customerWallet.network)}: <code>${escapeHtml(it.customerWallet.address)}</code>`
+      : `   ⚠️ <i>ยังไม่ผูกกระเป๋าลูกค้า (/setwallet)</i>`;
+
+    return [
+      `${idx + 1}. <b>[${escapeHtml(it.roomLabel)}]</b> <code>${escapeHtml(it.id)}</code> · ${stBadge}${waitBadge}${qrBadge}`,
+      `   💵 ${fmtClean(it.thb, 0)} THB → <b>${fmtClean(it.usdtRemaining)} USDT</b>`,
+      walletRow,
+    ].join("\n");
+  });
+
+  if (items.length > shown.length) {
+    itemBlocks.push(`<i>… และอีก ${items.length - shown.length} รายการในคิว</i>`);
+  }
+  if (reviewCount > 0) {
+    itemBlocks.push(`🔎 สลิปรอแอดมินตรวจทาน (REVIEW / MISMATCH): <b>${reviewCount} รายการ</b>`);
+  }
+
+  const quoteTag = shown.length > 4 ? "blockquote expandable" : "blockquote";
+  const actionRows = items.slice(0, 6).map((it) => {
+    const tag = shortBillTag(it.id);
+    const roomPrefix = isCrossRoom ? ` (${it.roomLabel})` : "";
+    return [
+      {
+        text: `✓ ตัด ${tag}${roomPrefix} · ${fmtClean(it.usdtRemaining)} U`,
+        callback_data: safeCallback("pending:settle", it.id),
+      },
+      {
+        text: it.customerWallet?.address ? `📋 กระเป๋า ${tag}` : `🔍 บิล ${tag}`,
+        callback_data: safeCallback("pending:wallet", it.id),
+      },
+    ];
+  });
+
+  actionRows.push([
+    { text: "🔄 รีเฟรชคิวรอโอน", callback_data: "pending:refresh" },
+    { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
+  ]);
+
+  return {
+    parse_mode: "HTML",
+    text: [
+      `◈ <b>CE VAULT · คิวบิลค้างโอน (${items.length} ใบ)</b> · <code>${escapeHtml(scopeLabel)}</code>`,
+      `<blockquote>💰 ยอดค้างโอนรวม: <b>${fmtClean(totalUsdt)} USDT</b> <i>(${fmtClean(totalThb, 0)} THB · อัปเดต ${escapeHtml(updatedAt)} น.)</i></blockquote>`,
+      `<${quoteTag}>${itemBlocks.join("\n\n")}</blockquote>`,
+      ...(!isCrossRoom
+        ? [`<i>💡 พิมพ์ /pending ในห้องแอดมินหลักเพื่อดูคิวรวมทุกห้อง CE1–CE45</i>`]
+        : [`<i>แตะเลขกระเป๋าในคิวเพื่อคัดลอก หรือกดปุ่มด้านล่างเพื่อตัดบิลข้ามห้องได้ทันที</i>`]),
+      FOOTER_LINE,
+    ].join("\n"),
+    reply_markup: {
+      inline_keyboard: actionRows,
+    },
+  };
+}
+
+export function buildWalletQuickCopyCard(params: {
+  id: string;
+  roomLabel: string;
+  thb: number;
+  usdtRemaining: number;
+  qrVerified?: boolean;
+  transRef?: string;
+  customerWallet?: { network: string; address: string } | null;
+}): {
+  text: string;
+  parse_mode: "HTML";
+  reply_markup: InlineKeyboardMarkup;
+} {
+  const { id, roomLabel, thb, usdtRemaining, qrVerified, transRef, customerWallet } = params;
+  const tag = shortBillTag(id);
+  const qrRow = qrVerified
+    ? `\n🔐 Mini-QR: <b>ยืนยัน CRC-16 ✓</b>${transRef ? ` · Ref <code>${escapeHtml(transRef)}</code>` : ""}`
+    : "";
+
+  if (!customerWallet?.address) {
+    return {
+      parse_mode: "HTML",
+      text: [
+        `◈ <b>CE VAULT · ข้อมูลบิลรอโอน</b> · <code>${escapeHtml(id)}</code> <b>[${escapeHtml(roomLabel)}]</b>`,
+        `<blockquote>📤 ยอดค้างโอน: <code>${fmtClean(usdtRemaining)}</code> <b>USDT</b> <i>(${fmtClean(thb, 0)} THB)</i>${qrRow}\n⚠️ ห้องนี้ยังไม่ได้ผูกกระเป๋าลูกค้า (ให้พิมพ์ <code>/setwallet &lt;address&gt;</code> ในห้อง ${escapeHtml(roomLabel)})</blockquote>`,
+        FOOTER_LINE,
+      ].join("\n"),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: `✓ โอนครบแล้ว · ตัดบิล ${tag}`, callback_data: safeCallback("pending:settle", id) },
+            { text: "🔄 กลับดูคิวรวม", callback_data: "pending:refresh" },
+          ],
+        ],
+      },
+    };
+  }
+
+  return {
+    parse_mode: "HTML",
+    text: [
+      `◈ <b>CE VAULT · คัดลอกกระเป๋าลูกค้าด่วน</b> · <code>${escapeHtml(id)}</code> <b>[${escapeHtml(roomLabel)}]</b>`,
+      `<blockquote>📤 ยอดต้องโอน: <code>${fmtClean(usdtRemaining)}</code> <b>USDT</b> <i>(${fmtClean(thb, 0)} THB)</i>\n🌐 เครือข่าย: <b>${escapeHtml(customerWallet.network)}</b>${qrRow}</blockquote>`,
+      `<pre>${escapeHtml(customerWallet.address)}</pre>`,
+      `<i>แตะกรอบกระเป๋าด้านบน 1 ครั้งเพื่อคัดลอก แล้วกดปุ่มตัดบิลด้านล่างเมื่อโอนเสร็จ</i>`,
+      FOOTER_LINE,
+    ].join("\n"),
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: `✓ โอนครบแล้ว · ตัดบิล ${tag}`, callback_data: safeCallback("pending:settle", id) },
+          { text: "🔄 ดูคิวรอโอน", callback_data: "pending:refresh" },
+        ],
+      ],
+    },
+  };
+}
+

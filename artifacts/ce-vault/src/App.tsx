@@ -22,6 +22,16 @@ interface SettlementEntry {
   time: string;
 }
 
+interface SlipQrInfo {
+  ok?: boolean;
+  rawPayload?: string;
+  crcValid: boolean;
+  isThaiSlipQr: boolean;
+  sendingBankCode?: string;
+  sendingBankId?: string;
+  transRef?: string;
+}
+
 interface Transaction {
   id: string;
   thb: number;
@@ -31,6 +41,12 @@ interface Transaction {
   bank: string;
   account: string;
   sender: string;
+  chatId?: string;
+  roomTitle?: string;
+  transRef?: string;
+  sendingBankCode?: string;
+  qrVerified?: boolean;
+  qrCrcValid?: boolean;
   time: string;
   slipDate?: string;
   dateMismatch?: boolean;
@@ -277,6 +293,7 @@ export default function App() {
   const [scanConfidence, setScanConfidence] = useState<string>('98.7');
   const [scanSlipDate, setScanSlipDate] = useState<string>(() => formatThaiSlipDateTime());
   const [scanResultMsg, setScanResultMsg] = useState<string>('');
+  const [scanQrInfo, setScanQrInfo] = useState<SlipQrInfo | null>(null);
 
   // Messages filter
   const [msgGroup, setMsgGroup] = useState<string>('ALL');
@@ -457,6 +474,13 @@ export default function App() {
     confidence: number;
     slipDate: string;
     forceDuplicate?: boolean;
+    fingerprint?: string;
+    transRef?: string;
+    sendingBankId?: string;
+    sendingBankCode?: string;
+    qrVerified?: boolean;
+    qrCrcValid?: boolean;
+    qrPayload?: string;
   }) {
     const res = await fetch('/api/transactions/scan', {
       method: 'POST',
@@ -490,6 +514,8 @@ export default function App() {
         return;
       }
       const p = data.parsed || {};
+      const qr: SlipQrInfo | null = data.qr || null;
+      setScanQrInfo(qr);
       const conf = Number(data.ocr?.confidence ?? p.confidence ?? 0);
       if (p.thb > 0) setScanThb(String(p.thb));
       if (p.bank) setScanBank(String(p.bank));
@@ -497,6 +523,18 @@ export default function App() {
       if (p.sender) setScanSender(String(p.sender));
       if (p.slipDate) setScanSlipDate(String(p.slipDate));
       setScanConfidence(String(conf));
+
+      const qrFields = qr
+        ? {
+            transRef: qr.transRef,
+            sendingBankId: qr.sendingBankId,
+            sendingBankCode: qr.sendingBankCode,
+            qrVerified: Boolean(qr.isThaiSlipQr && qr.crcValid),
+            qrCrcValid: qr.crcValid,
+            qrPayload: qr.rawPayload,
+            fingerprint: qr.transRef ? `QRREF-${qr.sendingBankId || ''}-${qr.transRef}` : undefined,
+          }
+        : {};
 
       // Auto-confirm into queue immediately when confidence >= 90% and amount + PIN exist
       if (conf >= 90 && Number(p.thb) > 0 && summary?.pinnedBank?.account) {
@@ -507,19 +545,36 @@ export default function App() {
           sender: String(p.sender || scanSender || 'ลูกค้า'),
           confidence: conf,
           slipDate: String(p.slipDate || scanSlipDate),
+          ...qrFields,
         });
+        if (sub.res.ok && sub.data.duplicate && sub.data.originalTx) {
+          setSummary(sub.data.summary);
+          setTransactions(sub.data.transactions);
+          setSelectedTxId(sub.data.originalTx.id);
+          setPanelMode('tx');
+          showToast(
+            `⛔ บล็อกสลิปซ้ำข้ามห้อง! ตรงกับบิล ${sub.data.originalTx.id} (${sub.data.duplicateRoom || 'DESK'})`
+          );
+          return;
+        }
         if (sub.res.ok && sub.data.tx) {
           setSummary(sub.data.summary);
           setTransactions(sub.data.transactions);
           setSelectedTxId(sub.data.tx.id);
           fetchSettings();
-          showToast(`◈ CE VISION รับสลิป ${sub.data.tx.id} เรียบร้อย (${sub.data.tx.status})`);
+          showToast(
+            qr?.crcValid === false
+              ? `🚨 ตรวจพบ QR ไม่ผ่าน CRC-16 — กักบิล ${sub.data.tx.id} เข้าคิว REVIEW แล้ว`
+              : `◈ CE VISION รับสลิป ${sub.data.tx.id} เรียบร้อย (${sub.data.tx.status}${qr?.transRef ? ' · 🔐QR✓' : ''})`
+          );
           return;
         }
       }
       showToast(
-        conf >= 90
-          ? `◈ CE VISION อ่านสลิปเรียบร้อย (${p.bank || ''} ฿${p.thb || 0}) — พร้อมยืนยันได้เลย`
+        qr?.crcValid === false
+          ? `🚨 อ่านสลิปแล้ว แต่ QR ไม่ผ่าน CRC-16 — กรุณาตรวจสอบก่อนกดยืนยัน`
+          : conf >= 90
+          ? `◈ CE VISION อ่านสลิปเรียบร้อย (${p.bank || ''} ฿${p.thb || 0}${qr?.transRef ? ' · 🔐 Mini-QR✓' : ''}) — พร้อมยืนยันได้เลย`
           : `◈ CE VISION อ่านสลิปแล้ว — กรุณาตรวจข้อมูลก่อนกดยืนยัน`
       );
     } catch (err) {
@@ -532,6 +587,19 @@ export default function App() {
   async function handleScanSubmit(forceDuplicate = false) {
     setLoadingAction('scan');
     try {
+      const qrFields = scanQrInfo
+        ? {
+            transRef: scanQrInfo.transRef,
+            sendingBankId: scanQrInfo.sendingBankId,
+            sendingBankCode: scanQrInfo.sendingBankCode,
+            qrVerified: Boolean(scanQrInfo.isThaiSlipQr && scanQrInfo.crcValid),
+            qrCrcValid: scanQrInfo.crcValid,
+            qrPayload: scanQrInfo.rawPayload,
+            fingerprint: scanQrInfo.transRef
+              ? `QRREF-${scanQrInfo.sendingBankId || ''}-${scanQrInfo.transRef}`
+              : undefined,
+          }
+        : {};
       const { res, data } = await submitSlipPayload({
         thb: Number(scanThb),
         bank: scanBank,
@@ -540,6 +608,7 @@ export default function App() {
         confidence: Number(scanConfidence),
         slipDate: scanSlipDate,
         forceDuplicate,
+        ...qrFields,
       });
       if (!res.ok) {
         setScanResultMsg(data.error === 'ocr_failed' ? MSG.OCR_FAIL() : `❌ ${data.message || data.error || 'รับสลิปไม่สำเร็จ'}`);
@@ -561,10 +630,13 @@ export default function App() {
             slip_time: data.originalTx.slipDate || data.originalTx.time,
           })
         );
-        showToast(`⚠️ พบสลิปซ้ำในระบบ (${data.originalTx.id})`);
+        showToast(
+          `⛔ พบสลิปซ้ำข้ามห้อง (${data.originalTx.id} · ${data.duplicateRoom || 'DESK'})`
+        );
         return;
       }
 
+      setScanQrInfo(null);
       const tx: Transaction = data.tx;
       setSelectedTxId(tx.id);
       setPanelMode('tx');
@@ -2062,24 +2134,31 @@ export default function App() {
 
                 {/* Queue List */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {filteredTransactions.map((tx) => (
-                    <TxItem
-                      key={tx.id}
-                      id={tx.id}
-                      thb={fmtThb(tx.thb)}
-                      usdt={fmtUsdt(tx.usdtExpected)}
-                      bank={tx.bank}
-                      sender={tx.sender}
-                      time={tx.time}
-                      status={tx.status}
-                      selected={selectedTx?.id === tx.id && panelMode === 'tx'}
-                      onClick={() => {
-                        focusPanel();
-                        setSelectedTxId(tx.id);
-                        setPanelMode('tx');
-                      }}
-                    />
-                  ))}
+                  {filteredTransactions.map((tx) => {
+                    const rMatch = tx.roomTitle ? tx.roomTitle.match(/\b(CE\s*\d+)\b/i) : null;
+                    const roomChip = rMatch ? rMatch[1].replace(/\s+/g, '').toUpperCase() : tx.roomTitle?.slice(0, 10);
+                    return (
+                      <TxItem
+                        key={tx.id}
+                        id={tx.id}
+                        thb={fmtThb(tx.thb)}
+                        usdt={fmtUsdt(tx.usdtExpected)}
+                        bank={tx.bank}
+                        sender={tx.sender}
+                        time={tx.time}
+                        status={tx.status}
+                        qrVerified={Boolean(tx.qrVerified || tx.transRef)}
+                        qrCrcValid={tx.qrCrcValid}
+                        roomLabel={roomChip}
+                        selected={selectedTx?.id === tx.id && panelMode === 'tx'}
+                        onClick={() => {
+                          focusPanel();
+                          setSelectedTxId(tx.id);
+                          setPanelMode('tx');
+                        }}
+                      />
+                    );
+                  })}
                   {filteredTransactions.length === 0 && (
                     <div
                       style={{
@@ -2272,6 +2351,43 @@ export default function App() {
                         <span style={{ color: 'var(--t3)' }}>ผู้โอน (Sender)</span>
                         <span>{selectedTx.sender}</span>
                       </div>
+                      {(selectedTx.qrVerified || selectedTx.transRef || selectedTx.qrCrcValid === false) && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ color: 'var(--t3)' }}>🔐 ผลตรวจ Mini-QR</span>
+                          {selectedTx.qrCrcValid === false ? (
+                            <strong style={{ color: '#ff5252', fontSize: '12px' }}>
+                              ⚠️ CRC-16 ไม่ถูกต้อง (เสี่ยงตัดต่อ)
+                            </strong>
+                          ) : (
+                            <span
+                              onClick={() => {
+                                if (selectedTx.transRef) {
+                                  navigator.clipboard?.writeText(selectedTx.transRef);
+                                  showToast(`📋 คัดลอกเลขอ้างอิง QR: ${selectedTx.transRef}`);
+                                }
+                              }}
+                              title="คลิกเพื่อคัดลอกเลขอ้างอิงธุรกรรม Mini-QR"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '3px 8px',
+                                borderRadius: '8px',
+                                background: 'rgba(68, 216, 149, 0.12)',
+                                border: '1px solid rgba(68, 216, 149, 0.35)',
+                                color: '#44d895',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                fontFamily: "'Space Mono', monospace",
+                                cursor: selectedTx.transRef ? 'pointer' : 'default',
+                              }}
+                            >
+                              ✓ CRC-16 ผ่าน{selectedTx.sendingBankCode ? ` (${selectedTx.sendingBankCode})` : ''}
+                              {selectedTx.transRef ? ` · ${selectedTx.transRef.slice(0, 18)}` : ''}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {selectedTx.notes && (
                         <div style={{ paddingTop: '10px', borderTop: '1px solid var(--br)', fontSize: '12px', color: 'var(--t2)' }}>
                           ℹ️ {selectedTx.notes}
@@ -2792,6 +2908,56 @@ export default function App() {
                 </label>
               </div>
 
+              {scanQrInfo && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    padding: '10px 14px',
+                    borderRadius: '12px',
+                    background:
+                      scanQrInfo.crcValid === false
+                        ? 'rgba(255, 82, 82, 0.12)'
+                        : 'rgba(68, 216, 149, 0.1)',
+                    border:
+                      scanQrInfo.crcValid === false
+                        ? '1px solid rgba(255, 82, 82, 0.4)'
+                        : '1px solid rgba(68, 216, 149, 0.35)',
+                    fontSize: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                    <strong style={{ color: scanQrInfo.crcValid === false ? '#ff5252' : '#44d895' }}>
+                      {scanQrInfo.crcValid === false
+                        ? '🚨 ตรวจพบ Mini-QR ไม่ผ่าน CRC-16 มาตรฐานธนาคาร (จะถูกส่งเข้าคิว REVIEW)'
+                        : `🔐 ยืนยัน Mini-QR สำเร็จ · CRC-16 ✓${scanQrInfo.sendingBankCode ? ` · ต้นทาง ${scanQrInfo.sendingBankCode}` : ''}`}
+                    </strong>
+                    {scanQrInfo.transRef && (
+                      <span style={{ color: 'var(--t2)', fontFamily: "'Space Mono', monospace", fontSize: '11px' }}>
+                        TransRef (เชื่อมกันซ้ำทุกห้อง Telegram): {scanQrInfo.transRef}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setScanQrInfo(null)}
+                    style={{
+                      background: 'transparent',
+                      border: '1px solid var(--br)',
+                      color: 'var(--t3)',
+                      borderRadius: '8px',
+                      padding: '4px 8px',
+                      fontSize: '11px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ✕ ล้าง
+                  </button>
+                </div>
+              )}
+
               {/* 1-Click Quick Scenarios (demo only — hidden in live mode so test values never enter the real ledger) */}
               {!summary?.live && (
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -2799,6 +2965,7 @@ export default function App() {
                   variant="outline"
                   size="sm"
                   onClick={() => {
+                    setScanQrInfo(null);
                     setScanThb('10000');
                     setScanBank(summary?.pinnedBank.code || 'KBANK');
                     setScanAccount(summary?.pinnedBank.account || '');
@@ -2813,6 +2980,7 @@ export default function App() {
                   variant="outline"
                   size="sm"
                   onClick={() => {
+                    setScanQrInfo(null);
                     setScanThb('5000');
                     setScanBank('KTB');
                     setScanAccount('••••1670');
@@ -2827,6 +2995,7 @@ export default function App() {
                   variant="outline"
                   size="sm"
                   onClick={() => {
+                    setScanQrInfo(null);
                     setScanThb('15000');
                     setScanBank('KTB');
                     setScanAccount('xxx-x-x7413-x');
@@ -2841,6 +3010,7 @@ export default function App() {
                   variant="outline"
                   size="sm"
                   onClick={() => {
+                    setScanQrInfo(null);
                     setScanThb('8500');
                     setScanBank(summary?.pinnedBank.code || 'KBANK');
                     setScanAccount(summary?.pinnedBank.account || '');

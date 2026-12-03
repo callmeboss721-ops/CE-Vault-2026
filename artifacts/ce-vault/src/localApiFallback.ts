@@ -1363,20 +1363,31 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
 
     const summary = computeSummary(state);
     const usdtExpected = Number((thb / state.rate).toFixed(2));
-    const fingerprint = String(body.fingerprint || `FP-${thb}-${bank}-${sender}-${slipDate}`);
+    const transRef = body.transRef ? String(body.transRef).trim() : '';
+    const sendingBankId = body.sendingBankId ? String(body.sendingBankId).trim() : '';
+    const sendingBankCode = body.sendingBankCode ? String(body.sendingBankCode).trim() : '';
+    const qrCrcValid = typeof body.qrCrcValid === 'boolean' ? body.qrCrcValid : undefined;
+    const qrVerified = Boolean(body.qrVerified ?? (transRef && qrCrcValid !== false));
+    const fingerprint = String(
+      body.fingerprint || (transRef ? `QRREF-${sendingBankId}-${transRef}` : `FP-${thb}-${bank}-${sender}-${slipDate}`)
+    );
 
-    const existing = state.transactions.find((t) => t.fingerprint === fingerprint);
+    const existing = state.transactions.find(
+      (t: { status?: string; fingerprint?: string; transRef?: string }) =>
+        t.status !== 'REJECTED' && (t.fingerprint === fingerprint || (Boolean(transRef) && t.transRef === transRef))
+    );
     if (forceDuplicate || existing) {
       return jsonRes(200, {
         ok: true,
         duplicate: true,
+        duplicateRoom: 'DESK',
         originalTx: existing || state.transactions[0],
         summary: computeSummary(state),
         transactions: state.transactions,
       });
     }
 
-    if (confidence < 60) {
+    if (confidence < 60 && !qrVerified) {
       return jsonRes(422, {
         ok: false,
         error: 'ocr_failed',
@@ -1385,13 +1396,17 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     }
 
     let status = 'READY';
-    let notes = '◈ CE VISION ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓';
-    if (dateMismatch) {
+    const qrBadgeNote = qrVerified && transRef ? ` · 🔐 QR Ref ${transRef.slice(-8)} ✓` : '';
+    let notes = `◈ CE VISION ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓${qrBadgeNote}`;
+    if (qrCrcValid === false) {
+      status = 'REVIEW';
+      notes = '🚨 ข้อมูล QR บนสลิปไม่ผ่าน CRC-16 มาตรฐานธนาคาร — รอแอดมินตรวจทาน';
+    } else if (dateMismatch) {
       status = 'REVIEW';
       notes = `วันที่สลิปไม่ตรง (${slipDate}) — เวลาไม่ตรงกับปัจจุบัน (Slip Date Mismatch)`;
     } else if (confidence < 90) {
       status = 'REVIEW';
-      notes = 'สลิปไม่ชัดเจน — รอตรวจสอบก่อนยืนยัน (Review Required)';
+      notes = `สลิปไม่ชัดเจน — รอตรวจสอบก่อนยืนยัน (Review Required)${qrBadgeNote}`;
     } else if (!bankMatchesPin) {
       status = 'MISMATCH';
       notes = `บัญชีในสลิป (Slip) ${bank} (${account}) ≠ บัญชี PIN วันนี้ (${state.pinnedBank.code} · ${state.pinnedBank.account})`;
@@ -1416,6 +1431,10 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       bank,
       account,
       sender,
+      transRef: transRef || undefined,
+      sendingBankCode: sendingBankCode || undefined,
+      qrVerified,
+      qrCrcValid,
       time: nowHHMM(),
       slipDate,
       dateMismatch,

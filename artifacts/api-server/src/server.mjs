@@ -110,6 +110,8 @@ import {
 import {
   decodeSlipQrFromImageBuffer,
   buildCloseCycleConfirmCard,
+  buildPendingQueueCard,
+  buildWalletQuickCopyCard,
 } from './ce-vault-thai-qr.mjs';
 import {
   loadBotFleet,
@@ -575,6 +577,66 @@ function getRoomCustomerWallet(chatId) {
   if (room?.customerWallet?.address) return room.customerWallet;
   if (isMainOps && state.customerWallet?.address) return state.customerWallet;
   return null;
+}
+
+function buildPendingQueueForChat(chatId, chatType = '') {
+  const key = String(chatId || '').trim();
+  const mainOpsId = String(CFG.integrations.telegram.chatId || '').trim();
+  const isMainOps = Boolean(key && mainOpsId && key === mainOpsId);
+  const isPrivate = String(chatType || '') === 'private';
+  const isCrossRoom = isMainOps || isPrivate;
+  const scopeLabel = isCrossRoom ? 'รวมทุกห้อง CE1–CE45' : liveRoomTag(liveRoomLabelFor(key));
+
+  const scopedTxs = isCrossRoom
+    ? state.transactions
+    : state.transactions.filter((t) => String(t.chatId || '') === key);
+
+  const reviewCount = scopedTxs.filter((t) =>
+    ['REVIEW', 'MISMATCH', 'OCR'].includes(String(t.status || '').toUpperCase())
+  ).length;
+
+  const payableTxs = [...scopedTxs]
+    .filter(
+      (t) =>
+        ['READY', 'PENDING', 'SHORT'].includes(String(t.status || '').toUpperCase()) &&
+        Number(t.usdtExpected || 0) - Number(t.usdtSent || 0) > 0.005
+    )
+    .reverse(); // FIFO: บิลที่รอนานสุดอยู่ลำดับแรก
+
+  const items = payableTxs.map((tx) => {
+    const txChatId = tx.chatId || mainOpsId || '';
+    const roomLabel = tx.chatId
+      ? liveRoomTag(liveRoomLabelFor(tx.chatId))
+      : tx.roomTitle
+      ? liveRoomTag(tx.roomTitle)
+      : state.cycle || 'DESK';
+    const usdtRemaining = Math.max(
+      0,
+      Number((Number(tx.usdtExpected || 0) - Number(tx.usdtSent || 0)).toFixed(2))
+    );
+    const waitMinutes = tx.createdAtMs
+      ? Math.max(0, Math.floor((Date.now() - Number(tx.createdAtMs)) / 60000))
+      : undefined;
+    const cw = getRoomCustomerWallet(txChatId);
+    return {
+      id: tx.id,
+      roomLabel,
+      status: String(tx.status || 'READY').toUpperCase(),
+      thb: Number(tx.thb || 0),
+      usdtRemaining,
+      waitMinutes,
+      qrVerified: Boolean(tx.qrVerified || tx.transRef),
+      customerWallet: cw?.address ? { network: cw.network, address: cw.address } : null,
+    };
+  });
+
+  return buildPendingQueueCard({
+    scopeLabel,
+    isCrossRoom,
+    items,
+    reviewCount,
+    updatedAt: nowHHMM(),
+  });
 }
 
 function withDailyTotalsCard(payload, chatId) {
@@ -2142,15 +2204,48 @@ const server = http.createServer(async (req, res) => {
 
       const summary = computeSummary(state);
       const usdtExpected = Number((thb / state.rate).toFixed(2));
-      const fingerprint = body.fingerprint || `FP-${thb}-${bank}-${sender}-${slipDate}`;
+      const transRef = body.transRef ? String(body.transRef).trim() : '';
+      const sendingBankId = body.sendingBankId ? String(body.sendingBankId).trim() : '';
+      const sendingBankCode = body.sendingBankCode ? String(body.sendingBankCode).trim() : '';
+      const qrPayloadRaw = body.qrPayload ? String(body.qrPayload).trim() : '';
+      const qrCrcValid = typeof body.qrCrcValid === 'boolean' ? body.qrCrcValid : undefined;
+      const qrVerified = Boolean(body.qrVerified ?? (transRef && qrCrcValid !== false));
+      const qrKeyPayload = transRef ? `ref:${sendingBankId}:${transRef}` : qrPayloadRaw;
+      const qrGuardKey = qrKeyPayload ? buildSlipGuardKey({ qrPayload: qrKeyPayload }) : null;
+      const fingerprint =
+        body.fingerprint ||
+        (transRef ? `QRREF-${sendingBankId}-${transRef}` : `FP-${thb}-${bank}-${sender}-${slipDate}`);
 
-      // Check duplicate
-      const existing = state.transactions.find((t) => t.fingerprint === fingerprint);
-      if (forceDuplicate || existing) {
-        const dupRef = existing || state.transactions[0];
+      // Check unified duplicate across Web Desk + all Telegram rooms (CE1-CE45)
+      const existing = state.transactions.find(
+        (t) =>
+          t.status !== 'REJECTED' &&
+          (t.fingerprint === fingerprint || (transRef && t.transRef === transRef))
+      );
+      let crossDupRecord = null;
+      if (!existing && qrGuardKey && crossRoomGuard.has(qrGuardKey)) {
+        const probe = crossRoomGuard.checkAndRegister(
+          { key: qrGuardKey, txId: '-', room: 'DESK', seenAtText: formatThaiSlipDateTime(), thb, usdt: usdtExpected },
+          'DESK'
+        );
+        if (probe.isDuplicate && probe.original) {
+          crossDupRecord = {
+            id: probe.original.txId,
+            thb: probe.original.thb,
+            usdtExpected: probe.original.usdt,
+            roomTitle: probe.original.room,
+            status: 'SETTLED',
+          };
+        }
+      }
+      if (forceDuplicate || existing || crossDupRecord) {
+        const dupRef = existing || crossDupRecord || state.transactions[0];
         return sendJson(res, 200, {
           ok: true,
           duplicate: true,
+          duplicateRoom: existing?.chatId
+            ? liveRoomTag(liveRoomLabelFor(existing.chatId))
+            : crossDupRecord?.roomTitle || 'DESK',
           originalTx: dupRef,
           summary: computeSummary(state),
           transactions: state.transactions,
@@ -2158,20 +2253,24 @@ const server = http.createServer(async (req, res) => {
       }
 
       let status = 'READY';
-      let notes = '◈ CE VISION ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓';
+      const qrBadgeNote = qrVerified && transRef ? ` · 🔐 QR Ref ${transRef.slice(-8)} ✓` : '';
+      let notes = `◈ CE VISION ✓ · บัญชีตรง ✓ · วงเงินผ่าน ✓${qrBadgeNote}`;
 
-      if (confidence < 60) {
+      if (confidence < 60 && !qrVerified) {
         return sendJson(res, 422, {
           ok: false,
           error: 'ocr_failed',
           message: 'อ่านสลิปไม่สำเร็จ กรุณาถ่ายรูปสลิปใหม่ให้ชัดเจน',
         });
+      } else if (qrCrcValid === false) {
+        status = 'REVIEW';
+        notes = '🚨 ข้อมูล QR บนสลิปไม่ผ่าน CRC-16 มาตรฐานธนาคาร — รอแอดมินตรวจทาน (QR Checksum Invalid)';
       } else if (dateMismatch) {
         status = 'REVIEW';
         notes = `วันที่สลิปไม่ตรง (${slipDate}) — เวลาไม่ตรงกับปัจจุบัน (Slip Date Mismatch)`;
       } else if (confidence < 90) {
         status = 'REVIEW';
-        notes = 'สลิปไม่ชัดเจน — รอตรวจสอบก่อนยืนยัน (Review Required)';
+        notes = `สลิปไม่ชัดเจน — รอตรวจสอบก่อนยืนยัน (Review Required)${qrBadgeNote}`;
       } else if (!bankMatchesPin) {
         status = 'MISMATCH';
         notes = `บัญชีในสลิป (Slip) ${bank} (${account}) ≠ บัญชี PIN วันนี้ (${state.pinnedBank.code} · ${state.pinnedBank.account})`;
@@ -2196,6 +2295,10 @@ const server = http.createServer(async (req, res) => {
         bank,
         account,
         sender,
+        transRef: transRef || undefined,
+        sendingBankCode: sendingBankCode || undefined,
+        qrVerified,
+        qrCrcValid,
         time: nowHHMM(),
         createdAtMs: Date.now(),
         slipDate,
@@ -2206,6 +2309,21 @@ const server = http.createServer(async (req, res) => {
         settlements: [],
         notes,
       };
+
+      if (qrGuardKey) {
+        crossRoomGuard.checkAndRegister(
+          {
+            key: qrGuardKey,
+            txId: newTx.id,
+            room: state.cycle || 'DESK',
+            seenAtText: formatThaiSlipDateTime(),
+            thb: newTx.thb,
+            usdt: newTx.usdtExpected,
+          },
+          state.cycle || 'DESK'
+        );
+        state.slipGuardRecords = crossRoomGuard.exportRecords(500);
+      }
 
       state.transactions.unshift(newTx);
       saveState(state);
@@ -2918,6 +3036,156 @@ const server = http.createServer(async (req, res) => {
             newCycle: nextCycle,
             edited,
           });
+        }
+
+        // 0-pending-queue. Cross-Room Pending Queue actions: pending:refresh | pending:settle:<txId> | pending:wallet:<txId>
+        const pendingCbMatch = data.match(/^pending:(refresh|settle|wallet)(?::(.+))?$/);
+        if (pendingCbMatch) {
+          const [, pAct, targetTxId] = pendingCbMatch;
+          const cbChatType = cb.message?.chat?.type || '';
+
+          if (pAct === 'refresh') {
+            const qCard = buildPendingQueueForChat(cbChatId, cbChatType);
+            await answerCallbackQuery(CFG, cb.id, '🔄 อัปเดตคิวบิลรอโอนล่าสุดแล้ว');
+            if (origCaption.includes('คิวบิลค้างโอน')) {
+              const edited = await updateCardInPlace(cbChatId, cbMsgId, qCard.text, qCard.reply_markup);
+              return sendJson(res, 200, { ok: true, handled: 'cb-pending-refresh', edited });
+            }
+            const sent = await sendTelegramDetailed(CFG, qCard.text, {
+              event: 'cb-pending-open',
+              overrideChatId: cbChatId,
+              replyMarkup: qCard.reply_markup,
+            });
+            return sendJson(res, 200, { ok: true, handled: 'cb-pending-open', sent });
+          }
+
+          const tx = state.transactions.find((t) => t.id === targetTxId);
+          if (!tx) {
+            await answerCallbackQuery(CFG, cb.id, `❌ ไม่พบบิล ${targetTxId || ''}`, true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-pending-missing' });
+          }
+
+          if (pAct === 'wallet') {
+            const txChatId = tx.chatId || CFG.integrations.telegram.chatId || '';
+            const roomLabel = tx.chatId
+              ? liveRoomTag(liveRoomLabelFor(tx.chatId))
+              : tx.roomTitle
+              ? liveRoomTag(tx.roomTitle)
+              : state.cycle || 'DESK';
+            const usdtRem = Math.max(0, Number((Number(tx.usdtExpected || 0) - Number(tx.usdtSent || 0)).toFixed(2)));
+            const cw = getRoomCustomerWallet(txChatId);
+            const wCard = buildWalletQuickCopyCard({
+              id: tx.id,
+              roomLabel,
+              thb: Number(tx.thb || 0),
+              usdtRemaining: usdtRem || Number(tx.usdtExpected || 0),
+              qrVerified: Boolean(tx.qrVerified || tx.transRef),
+              transRef: tx.transRef,
+              customerWallet: cw?.address ? { network: cw.network, address: cw.address } : null,
+            });
+            await answerCallbackQuery(
+              CFG,
+              cb.id,
+              cw?.address ? `📋 แสดงกระเป๋า ${cw.network} ของห้อง ${roomLabel}` : `ℹ️ ห้อง ${roomLabel} ยังไม่ผูกกระเป๋า`
+            );
+            const sent = await sendTelegramDetailed(CFG, wCard.text, {
+              event: 'cb-pending-wallet-copy',
+              overrideChatId: cbChatId,
+              replyMarkup: wCard.reply_markup,
+            });
+            return sendJson(res, 200, { ok: true, handled: 'cb-pending-wallet', txId: tx.id, sent });
+          }
+
+          if (pAct === 'settle') {
+            if (!['READY', 'PENDING', 'SHORT'].includes(String(tx.status || '').toUpperCase())) {
+              await answerCallbackQuery(CFG, cb.id, `ℹ️ บิล ${tx.id} อยู่สถานะ ${tx.status} แล้ว`, true);
+              if (origCaption.includes('คิวบิลค้างโอน')) {
+                const qCard = buildPendingQueueForChat(cbChatId, cbChatType);
+                await updateCardInPlace(cbChatId, cbMsgId, qCard.text, qCard.reply_markup);
+              }
+              return sendJson(res, 200, { ok: true, handled: 'cb-pending-already-settled', status: tx.status });
+            }
+
+            const remain = Math.max(0, Number((Number(tx.usdtExpected || 0) - Number(tx.usdtSent || 0)).toFixed(2)));
+            tx.usdtSent = tx.usdtExpected;
+            tx.status = 'SETTLED';
+            tx.settledAtMs = Date.now();
+            tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
+            if (cbActor) tx.operator = cbActor;
+            stalledMonitor.clearAlert(tx.id);
+            stalledEscalator.clear(tx.id);
+            if (remain > 0 || !(tx.settlements && tx.settlements.length)) {
+              tx.settlements = [
+                ...(tx.settlements || []),
+                { id: `SE-00${(tx.settlements?.length || 0) + 1}`, usdt: remain || tx.usdtExpected, time: nowHHMM() },
+              ];
+            }
+            tx.notes = `โอนเหรียญครบสมบูรณ์ผ่านคิวรวม /pending โดย ${cbActor || 'Admin'} (SETTLED)`;
+            saveState(state);
+
+            const txRoomLabel = tx.chatId
+              ? liveRoomTag(liveRoomLabelFor(tx.chatId))
+              : tx.roomTitle
+              ? liveRoomTag(tx.roomTitle)
+              : state.cycle || 'DESK';
+
+            await answerCallbackQuery(
+              CFG,
+              cb.id,
+              `✅ ตัดบิล ${tx.id} [${txRoomLabel}] · ${fmtNum(tx.usdtSent)} USDT เรียบร้อย!`
+            );
+
+            let edited;
+            if (origCaption.includes('คิวบิลค้างโอน')) {
+              const nextQueueCard = buildPendingQueueForChat(cbChatId, cbChatType);
+              edited = await updateCardInPlace(cbChatId, cbMsgId, nextQueueCard.text, nextQueueCard.reply_markup);
+            } else {
+              edited = await updateCardInPlace(
+                cbChatId,
+                cbMsgId,
+                `◈ <b>CE VAULT · ตัดบิลโอนเหรียญสำเร็จ</b> · <code>${escapeHtml(tx.id)}</code> <b>[${escapeHtml(txRoomLabel)}]</b>\n<blockquote>✅ โอนครบ <b>${fmtNum(tx.usdtSent)} USDT</b> <i>(${fmtNum(tx.thb, 0)} THB)</i>\n🛡️ ดำเนินการโดย: <b>${escapeHtml(cbActor || 'Admin')}</b></blockquote>`,
+                {
+                  inline_keyboard: [
+                    [
+                      { text: '🧾 ออกใบเสร็จลูกค้า', callback_data: `tx:receipt:${tx.id}` },
+                      { text: '🔄 ดูคิวรอโอนต่อ', callback_data: 'pending:refresh' },
+                    ],
+                  ],
+                }
+              );
+            }
+
+            // แจ้งเตือนห้องลูกค้าปลายทางอัตโนมัติเมื่อแอดมินกดตัดบิลข้ามห้อง
+            if (tx.chatId && String(tx.chatId) !== String(cbChatId) && CFG.integrations.telegram.token) {
+              void (async () => {
+                const custCard = withDailyTotalsCard(
+                  CE_TEMPLATES.TX_SETTLED({
+                    id: tx.id,
+                    thb: tx.thb,
+                    rate: tx.rate,
+                    usdt: tx.usdtSent,
+                    bank: tx.bank,
+                    account: tx.account,
+                    slip_time: tx.slipDate || formatThaiSlipDateTime(),
+                  }),
+                  tx.chatId
+                );
+                await sendTelegramPayload(CFG, custCard, {
+                  event: 'cross-room-settle-notify',
+                  overrideChatId: tx.chatId,
+                  replyMarkup: keyboardForStatus('SETTLED', tx.id),
+                });
+              })();
+            }
+
+            return sendJson(res, 200, {
+              ok: true,
+              handled: 'cb-pending-settle',
+              txId: tx.id,
+              room: txRoomLabel,
+              edited,
+            });
+          }
         }
 
         // 0-bank-rotate. Auto-Switch Bank Rotation: bank:rotate:<room>:<nextCode>
@@ -4394,6 +4662,23 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, handled: cmd, sent: banner });
       }
 
+      if (cmd === 'pending' || cmd === 'queue' || cmd === 'q') {
+        if (!(await isMsgAdmin())) {
+          const sent = await sendReply(
+            '🔒 <b>เฉพาะแอดมินเท่านั้นที่เรียกดูคิวบิลค้างโอนและตัดบิลข้ามห้องได้</b>',
+            'webhook-pending-denied'
+          );
+          return sendJson(res, 200, { ok: true, handled: 'pending-denied', sent });
+        }
+        const qCard = buildPendingQueueForChat(chatId, msg?.chat?.type || '');
+        const sent = await sendTelegramDetailed(CFG, qCard.text, {
+          event: 'webhook-pending-queue',
+          overrideChatId: chatId,
+          replyMarkup: qCard.reply_markup,
+        });
+        return sendJson(res, 200, { ok: true, handled: 'pending-queue', sent });
+      }
+
       if (cmd === 'closecycle' || cmd === 'newcycle') {
         if (!(await isMsgAdmin())) {
           const sent = await sendReply(
@@ -5206,6 +5491,7 @@ async function bootstrapTelegramBotOnStart() {
           { command: 'rate', description: '💱 เช็กเรทสด Binance TH / ตั้งเรทห้อง' },
           { command: 'calc', description: '🧮 คำนวณยอดเงิน & ออกใบเสนอราคาด่วน' },
           { command: 'setwallet', description: '💎 ผูกกระเป๋ารับเหรียญลูกค้าประจำห้อง' },
+          { command: 'pending', description: '⏳ คิวบิลค้างโอนรวมทุกห้อง & ตัดบิลด่วน' },
           { command: 'bill', description: '🧾 เช็กสถานะบิลล่าสุดในห้อง' },
           { command: 'status', description: '📊 ดูแบนเนอร์สรุปยอดสะสมวันนี้' },
           { command: 'welcome', description: '✨ การ์ดต้อนรับ & ปุ่มเมนูทางลัด' },
