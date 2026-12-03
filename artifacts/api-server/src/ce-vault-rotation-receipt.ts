@@ -16,6 +16,9 @@ import QRCode from "qrcode";
 import { InlineKeyboardMarkup, safeCallback } from "./ce-vault-keyboards";
 import { TelegramCardPayload, escapeHtml, fmtClean, formatPinCard } from "../../ce-vault/src/ce-vault-messages";
 
+sharp.cache(false);
+sharp.concurrency(1);
+
 const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 
 // ============================================================================

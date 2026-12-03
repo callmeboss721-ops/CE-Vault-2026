@@ -15,6 +15,8 @@ import sharp from "sharp";
 import QRCode from "qrcode";
 import { safeCallback } from "./ce-vault-keyboards.mjs";
 import { escapeHtml, fmtClean, formatPinCard } from "./ce-vault-messages.mjs";
+sharp.cache(false);
+sharp.concurrency(1);
 const FOOTER_LINE = "◈ <i>CE VAULT · Automated OTC Desk</i>";
 export class BankRotationMonitor {
     alertedKeys = new Set();

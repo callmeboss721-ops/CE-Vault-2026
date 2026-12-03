@@ -10,6 +10,8 @@ import sharp from "sharp";
 import jsQR from "jsqr";
 import { safeCallback } from "./ce-vault-keyboards.mjs";
 import { escapeHtml, fmtClean, FOOTER_LINE } from "./ce-vault-messages.mjs";
+sharp.cache(false);
+sharp.concurrency(1);
 const BOT_BANK_CODE_MAP = {
     "002": "BBL",
     "004": "KBANK",

@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-"""OpenThai 2.1 OCR Text runner for CE Vault slip scanning."""
+"""OpenThai 2.1 OCR Text runner for CE Vault slip scanning (Low-Memory Render 512Mi Edition)."""
+import gc
 import json
 import os
 import sys
+
+# Constrain OpenMP / BLAS / OpenCV thread pools BEFORE importing numpy/cv2/onnxruntime
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
 MODEL_DIRS = [
     os.environ.get("CE_OCR_MODEL_DIR", ""),
@@ -22,17 +30,27 @@ if len(sys.argv) < 2 or not os.path.isfile(sys.argv[1]):
 sys.path.insert(0, model_dir)
 from runtime.line_engine import LineOCR
 
-ocr = LineOCR(model_dir, threads=int(os.environ.get("CE_OCR_THREADS", "2")))
+threads = int(os.environ.get("CE_OCR_THREADS", "1"))
+ocr = LineOCR(
+    model_dir,
+    threads=threads,
+    runtime={"ort_low_memory": True},
+    det={"limit": 1152, "rescan_max": 1440},
+    rec={"batch": 6},
+)
 res = ocr.read(sys.argv[1])
 lines = res.get("lines") or []
 confs = [float(l.get("confidence", 0)) for l in lines if l.get("text", "").strip()]
 avg_conf = round((sum(confs) / len(confs)) * 100.0, 1) if confs else 0.0
 
-print(json.dumps({
+out = {
     "ok": True,
     "engine": "OpenThai2.1-OCR-Text",
     "text": res.get("text", ""),
     "confidence": avg_conf,
     "lineCount": len(lines),
     "lines": [{"text": l.get("text", ""), "confidence": round(float(l.get("confidence", 0)) * 100.0, 1)} for l in lines],
-}, ensure_ascii=False))
+}
+del res, ocr
+gc.collect()
+print(json.dumps(out, ensure_ascii=False))

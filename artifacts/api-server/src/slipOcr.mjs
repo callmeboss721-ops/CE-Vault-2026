@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import { THAI_BANKS, formatThaiSlipDateTime } from './smartPin.mjs';
+
+sharp.cache(false);
+sharp.concurrency(1);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = path.join(__dirname, 'ocr_runner.py');
@@ -11,29 +15,41 @@ const FX_RUNNER = path.join(__dirname, 'render_scan_fx.py');
 const VENV_PY = path.resolve(__dirname, '..', '..', '..', '.venv', 'bin', 'python3');
 const PYTHON_BIN = fs.existsSync(VENV_PY) ? VENV_PY : 'python3';
 
+// Global single-flight queue for CPU/RAM-heavy child processes (Python OCR / FX)
+// Prevents 2+ concurrent slips from exceeding Render's 512Mi cgroup RAM limit.
+let heavyTaskChain = Promise.resolve();
+export function runHeavyTaskSerial(fn) {
+  const next = heavyTaskChain.then(fn, fn);
+  heavyTaskChain = next.catch(() => {});
+  return next;
+}
+
 export function renderDynamicScanMp4({ slipBuffer, ext = '.jpg', thb = 0, rate = 34, usdt = 0, bank = 'BANK', kind = 'ok' } = {}) {
-  return new Promise((resolve) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const tmpSlip = slipBuffer ? path.join(os.tmpdir(), `ce-fx-slip-${id}${ext}`) : '-';
-    const outMp4 = path.join(os.tmpdir(), `ce-fx-out-${id}.mp4`);
-    try {
-      if (slipBuffer) fs.writeFileSync(tmpSlip, slipBuffer);
-    } catch {
-      return resolve(null);
-    }
-    execFile(
-      PYTHON_BIN,
-      [FX_RUNNER, tmpSlip, String(thb), String(rate), String(usdt), String(bank || 'BANK'), String(kind), outMp4],
-      { timeout: 25000 },
-      (err) => {
-        if (slipBuffer) {
-          try { fs.unlinkSync(tmpSlip); } catch {}
+  return runHeavyTaskSerial(
+    () =>
+      new Promise((resolve) => {
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const tmpSlip = slipBuffer ? path.join(os.tmpdir(), `ce-fx-slip-${id}${ext}`) : '-';
+        const outMp4 = path.join(os.tmpdir(), `ce-fx-out-${id}.mp4`);
+        try {
+          if (slipBuffer) fs.writeFileSync(tmpSlip, slipBuffer);
+        } catch {
+          return resolve(null);
         }
-        if (err || !fs.existsSync(outMp4)) return resolve(null);
-        resolve(outMp4);
-      }
-    );
-  });
+        execFile(
+          PYTHON_BIN,
+          [FX_RUNNER, tmpSlip, String(thb), String(rate), String(usdt), String(bank || 'BANK'), String(kind), outMp4],
+          { timeout: 25000 },
+          (err) => {
+            if (slipBuffer) {
+              try { fs.unlinkSync(tmpSlip); } catch {}
+            }
+            if (err || !fs.existsSync(outMp4)) return resolve(null);
+            resolve(outMp4);
+          }
+        );
+      })
+  );
 }
 
 const THAI_MONTHS = {
@@ -45,26 +61,52 @@ const THAI_MONTHS = {
 };
 
 export function runOpenThaiOcrBuffer(buffer, ext = '.jpg') {
-  return new Promise((resolve) => {
-    const tmpFile = path.join(os.tmpdir(), `ce-slip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${ext}`);
+  return runHeavyTaskSerial(async () => {
+    let ocrBuf = buffer;
+    let ocrExt = ext || '.jpg';
     try {
-      fs.writeFileSync(tmpFile, buffer);
-    } catch (err) {
-      return resolve({ ok: false, error: 'write_failed', message: String(err) });
-    }
-    execFile(PYTHON_BIN, [RUNNER, tmpFile], { timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
-      try { fs.unlinkSync(tmpFile); } catch {}
-      const raw = String(stdout || '').trim();
-      if (raw) {
-        try {
-          return resolve(JSON.parse(raw));
-        } catch {}
+      const meta = await sharp(buffer).metadata();
+      if ((meta.width && meta.width > 1440) || (meta.height && meta.height > 1800) || buffer.length > 900 * 1024) {
+        ocrBuf = await sharp(buffer)
+          .resize({ width: 1360, height: 1800, fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 88 })
+          .toBuffer();
+        ocrExt = '.jpg';
       }
-      resolve({
-        ok: false,
-        error: 'ocr_exec_failed',
-        message: String(stderr || err?.message || 'OCR execution failed').slice(0, 300),
-      });
+    } catch {
+      ocrBuf = buffer;
+    }
+
+    return new Promise((resolve) => {
+      const tmpFile = path.join(os.tmpdir(), `ce-slip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${ocrExt}`);
+      try {
+        fs.writeFileSync(tmpFile, ocrBuf);
+      } catch (err) {
+        return resolve({ ok: false, error: 'write_failed', message: String(err) });
+      }
+      execFile(
+        PYTHON_BIN,
+        [RUNNER, tmpFile],
+        {
+          timeout: 30000,
+          maxBuffer: 4 * 1024 * 1024,
+          env: { ...process.env, CE_OCR_THREADS: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1' },
+        },
+        (err, stdout, stderr) => {
+          try { fs.unlinkSync(tmpFile); } catch {}
+          const raw = String(stdout || '').trim();
+          if (raw) {
+            try {
+              return resolve(JSON.parse(raw));
+            } catch {}
+          }
+          resolve({
+            ok: false,
+            error: 'ocr_exec_failed',
+            message: String(stderr || err?.message || 'OCR execution failed').slice(0, 300),
+          });
+        }
+      );
     });
   });
 }

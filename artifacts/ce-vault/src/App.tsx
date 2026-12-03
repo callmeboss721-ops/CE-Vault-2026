@@ -51,6 +51,7 @@ interface Transaction {
   slipDate?: string;
   dateMismatch?: boolean;
   status: TxStatus;
+  isOutgoingPayout?: boolean;
   confidence: number;
   fingerprint?: string;
   settlements: SettlementEntry[];
@@ -511,6 +512,13 @@ export default function App() {
       const data = await res.json();
       if (!res.ok || !data.ok) {
         showToast(`❌ อ่านสลิปไม่สำเร็จ: ${data.message || data.error || 'Error'}`);
+        return;
+      }
+      if (data.isCryptoOnly) {
+        const cs = data.cryptoSlip;
+        const amtStr = cs?.usdtAmount ? `${cs.direction === 'OUT' ? '-' : '+'}${cs.usdtAmount} USDT` : 'USDT';
+        const netStr = cs?.network ? ` (${cs.network})` : '';
+        showToast(`💎 ตรวจพบสลิปคริปโต ${amtStr}${netStr} — ช่องสแกนนี้สำหรับรับสลิปเงินบาท (ส่งสลิปคริปโตในห้อง Telegram เพื่อตัดยอดอัตโนมัติได้เลย)`);
         return;
       }
       const p = data.parsed || {};
@@ -2142,7 +2150,8 @@ export default function App() {
                         key={tx.id}
                         id={tx.id}
                         thb={fmtThb(tx.thb)}
-                        usdt={fmtUsdt(tx.usdtExpected)}
+                        usdt={tx.isOutgoingPayout ? `-${fmtUsdt(tx.usdtSent)}` : fmtUsdt(tx.usdtExpected)}
+                        isUsdtOnly={tx.thb === 0}
                         bank={tx.bank}
                         sender={tx.sender}
                         time={tx.time}

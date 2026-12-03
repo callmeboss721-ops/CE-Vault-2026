@@ -67,7 +67,7 @@ export function parseQuickCommand(rawText: string): ParsedQuickCommand | null {
     .replace(/^\/sub\s+/i, "-");
 
   const amtMatch = normalized.match(
-    /^([+-])\s*(\d[\d,]*(?:\.\d{1,4})?)\s*(u|usdt|b|thb|บาท)?(?:\s+(.+))?$/i
+    /^([+-])\s*(\d[\d,]*(?:\.\d{1,4})?)\s*(u|usdt|ยู|b|thb|บาท)?(?:\s+(.+))?$/i
   );
   if (!amtMatch) return null;
 
@@ -76,7 +76,7 @@ export function parseQuickCommand(rawText: string): ParsedQuickCommand | null {
   if (!Number.isFinite(amount) || amount <= 0) return null;
 
   const unitRaw = (amtMatch[3] || "").toLowerCase();
-  const isUsdt = unitRaw === "u" || unitRaw === "usdt";
+  const isUsdt = unitRaw === "u" || unitRaw === "usdt" || unitRaw === "ยู";
 
   return {
     type: isUsdt ? "ADJUST_USDT" : "ADJUST_THB",

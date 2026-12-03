@@ -14,6 +14,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+sharp.cache(false);
+sharp.concurrency(1);
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ASSETS_DIR = path.join(__dirname, "..", "assets");
@@ -429,6 +431,7 @@ export async function renderPinnedAccountMp4(input) {
         ]);
         await execFileAsync(process.env.FFMPEG_PATH || "ffmpeg", [
             "-y",
+            "-threads", "1",
             "-i", srcVideo,
             "-loop", "1", "-t", "4", "-i", tmpOv,
             "-loop", "1", "-t", "4", "-i", tmpSh,
@@ -436,16 +439,18 @@ export async function renderPinnedAccountMp4(input) {
             "[0:v]fps=30[bg];[1:v]format=rgba,fade=t=in:st=0:d=0.22:alpha=1[hud];[bg][hud]overlay=0:0:shortest=1[v1];[2:v]format=rgba[sh];[v1][sh]overlay=x='-190+460*(t-0.22)':y=0:shortest=1:enable='between(t,0.22,1.38)'[outv]",
             "-map", "[outv]",
             "-an",
+            "-threads", "1",
             "-c:v", "libx264",
             "-profile:v", "high",
-            "-preset", "veryfast",
-            "-crf", "19",
+            "-preset", "superfast",
+            "-crf", "20",
+            "-x264-params", "rc-lookahead=5:ref=1:bframes=0",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             tmpOut,
         ], { timeout: 14000 });
         const mp4Buf = await fs.promises.readFile(tmpOut);
-        if (PIN_MP4_CACHE.size >= 40) {
+        if (PIN_MP4_CACHE.size >= 8) {
             const oldest = PIN_MP4_CACHE.keys().next().value;
             if (oldest)
                 PIN_MP4_CACHE.delete(oldest);

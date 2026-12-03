@@ -718,7 +718,7 @@ async function prepareLiveBanner(data, { fast = false } = {}) {
 
 function rememberLiveBanner(prepared, res) {
   if (!prepared || !res?.fileId) return;
-  liveBannerCache.set(prepared.cacheKey, { buffer: prepared.buffer, fileId: res.fileId });
+  liveBannerCache.set(prepared.cacheKey, { fileId: res.fileId });
 }
 
 // ส่งการ์ดใหม่พร้อม Live Data Banner (mp4 → sendAnimation, png → sendPhoto) + แคปชัน Secure Ledger
@@ -1459,10 +1459,8 @@ async function analyzeSlip({ fileId, chatId, operator, isSenderAdmin }) {
         };
       }
     }
-    const [ocr, qrInfo] = await Promise.all([
-      runOpenThaiOcrBuffer(imgBuf, path.extname(filePath) || '.jpg'),
-      decodeSlipQrFromImageBuffer(imgBuf),
-    ]);
+    const qrInfo = await decodeSlipQrFromImageBuffer(imgBuf);
+    const ocr = await runOpenThaiOcrBuffer(imgBuf, path.extname(filePath) || '.jpg');
     if (!ocr.ok) {
       return { kind: 'fail', handled: 'slip-ocr-fail', card: CE_TEMPLATES.OCR_FAIL(), event: 'webhook-slip-fail', note: 'อ่านสลิปไม่สำเร็จ' };
     }
@@ -1757,7 +1755,8 @@ async function analyzeSlip({ fileId, chatId, operator, isSenderAdmin }) {
     const todayDate = formatThaiSlipDateTime().split(' ')[0];
     const dateMismatch = Boolean(parsed.slipDate) && parsed.slipDate.split(' ')[0] !== todayDate;
     const bankMatch = !pinAcct || parsed.bank.toUpperCase() === pinCode;
-    const confOk = parsed.confidence >= 90;
+    const confOk =
+      parsed.confidence >= 88 || Boolean(qrInfo?.isThaiSlipQr && qrInfo.crcValid !== false);
     const qrTampered = Boolean(qrInfo?.rawPayload && qrInfo.crcValid === false);
     const roomLimit = Number(room.limitThb || state.limitThb || 500000);
     const roomUsedThb = state.transactions
@@ -1772,9 +1771,6 @@ async function analyzeSlip({ fileId, chatId, operator, isSenderAdmin }) {
     if (qrTampered) {
       status = 'REVIEW';
       alertNote = '🚨 ข้อมูล QR บนสลิปไม่ผ่าน CRC-16 (กรุณาตรวจสอบสลิปจริงก่อนยืนยัน)';
-    } else if (!pinAcct) {
-      status = 'REVIEW';
-      alertNote = 'กรุณาตั้ง /pin ก่อนยืนยัน หรือกดยืนยันสลิปด้านล่าง';
     } else if (dateMismatch) {
       status = 'REVIEW';
       alertNote = `วันที่ในสลิป ${parsed.slipDate} ≠ วันนี้ (${todayDate})`;
@@ -1878,7 +1874,7 @@ async function analyzeSlip({ fileId, chatId, operator, isSenderAdmin }) {
     }
     state.slipGuardRecords = crossRoomGuard.exportRecords(500);
     state.transactions.unshift(newTx);
-    const poolTouched = status === 'READY' ? reconcileRoomUsdtPool(chatId) : [];
+    const poolTouched = newTx.status === 'READY' ? reconcileRoomUsdtPool(chatId) : [];
     saveState(state);
     maybeAlertPinLimit(chatId);
 
@@ -1914,7 +1910,7 @@ async function analyzeSlip({ fileId, chatId, operator, isSenderAdmin }) {
           used: currentSummary.usedThb,
           limit: roomLimit,
         })
-      : !pinAcct || !confOk
+      : !confOk
       ? CE_TEMPLATES.OCR_LOW_CONFIDENCE({
           id: newTx.id,
           room: liveRoomLabelFor(chatId),
@@ -2050,11 +2046,13 @@ async function flushSlipBatch(chatId, slips) {
       operator: slips[0].operator,
       isSenderAdmin: slips[0].isSenderAdmin,
     });
-    if (Array.isArray(o.touchedBills) && o.touchedBills.length > 0) {
-      for (const b of o.touchedBills) {
-        void syncBillCardInChat(b);
+    const syncTouchedAfterSend = async () => {
+      if (Array.isArray(o.touchedBills) && o.touchedBills.length > 0) {
+        for (const b of o.touchedBills) {
+          await syncBillCardInChat(b);
+        }
       }
-    }
+    };
     if (o.kind === 'ok' && o.isUsdtSlip && o.tx && LIVE_BANNER_MODE !== 'off') {
       try {
         const isOut = o.usdtSlip.direction === 'OUT';
@@ -2093,31 +2091,34 @@ async function flushSlipBatch(chatId, slips) {
           o.tx.cardMessageId = sent.messageId;
           saveState(state);
         }
+        await syncTouchedAfterSend();
         return;
       } catch (err) {
         console.warn('[usdt-slip-ocr] render failed:', err?.message || err);
       }
     }
-    if (o.kind === 'ok' && o.tx && o.tx.status === 'READY') {
-      // อ่านสลิปสำเร็จ → OCR_RESULT Giant Hero-Number + ภาพสลิปจริงบน Cinema MP4
+    if (o.kind === 'ok' && o.tx && (o.tx.status === 'READY' || o.tx.status === 'SETTLED')) {
+      const bannerKind = o.tx.status === 'SETTLED' ? 'TX_SETTLED' : 'OCR_RESULT';
       const sent = await sendLiveBannerCard(
-        { ...liveTxData('OCR_RESULT', o.tx, liveRoomLabelFor(chatId), chatId), slipImageBuffer: o.imgBuf },
+        { ...liveTxData(bannerKind, o.tx, liveRoomLabelFor(chatId), chatId), slipImageBuffer: o.imgBuf },
         o.card,
         {
           chatId,
           replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
           event: o.event,
-          semantic: 'ocr_ready',
+          semantic: o.tx.status === 'SETTLED' ? 'settled' : 'ocr_ready',
         }
       );
       if (sent?.messageId) {
         o.tx.cardMessageId = sent.messageId;
         saveState(state);
       }
+      await syncTouchedAfterSend();
       return;
     }
     if (o.kind === 'ok' && o.tx && !o.isUsdtSlip && LIVE_BANNER_MODE !== 'off') {
-      const stepKind = o.tx.status === 'MISMATCH' ? 'ALERT' : 'REVIEW';
+      const stepKind =
+        o.tx.status === 'MISMATCH' ? 'ALERT' : o.tx.status === 'SHORT' ? 'WAIT' : 'REVIEW';
       const sent = await sendGiantStepCard(stepKind, o.tx, o.card, {
         chatId,
         replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
@@ -2129,6 +2130,7 @@ async function flushSlipBatch(chatId, slips) {
         o.tx.cardMessageId = sent.messageId;
         saveState(state);
       }
+      await syncTouchedAfterSend();
       return;
     }
     const sent = await send(o.card, o.event, o.replyMarkup ?? rateAndSummaryKeyboard());
@@ -2136,6 +2138,7 @@ async function flushSlipBatch(chatId, slips) {
       o.tx.cardMessageId = sent.messageId;
       saveState(state);
     }
+    await syncTouchedAfterSend();
     return;
   }
 
@@ -2150,6 +2153,7 @@ async function flushSlipBatch(chatId, slips) {
   const messageId = scanSent?.messageId || null;
 
   const entries = [];
+  const deferredTouchSync = [];
   for (let i = 0; i < slips.length; i++) {
     const o = await analyzeSlip({
       fileId: slips[i].fileId,
@@ -2158,7 +2162,9 @@ async function flushSlipBatch(chatId, slips) {
       isSenderAdmin: slips[i].isSenderAdmin,
     });
     if (Array.isArray(o.touchedBills) && o.touchedBills.length > 0) {
-      for (const b of o.touchedBills) void syncBillCardInChat(b);
+      for (const b of o.touchedBills) {
+        if (!deferredTouchSync.includes(b)) deferredTouchSync.push(b);
+      }
     }
     if (o.isUsdtSlip && o.usdtSlip?.direction === 'OUT') {
       entries.push({
@@ -2206,6 +2212,9 @@ async function flushSlipBatch(chatId, slips) {
     });
   } else {
     await send({ media: result.media, text: result.text, parse_mode: 'HTML' }, 'webhook-batch-result', result.reply_markup);
+  }
+  for (const b of deferredTouchSync) {
+    await syncBillCardInChat(b);
   }
 }
 
@@ -2633,10 +2642,8 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: 'invalid_image', message: 'ไฟล์รูปไม่ถูกต้องหรือใหญ่เกิน 10MB' });
       }
       const ext = /\.png$/i.test(String(body.filename || '')) ? '.png' : '.jpg';
-      const [ocr, qrInfo] = await Promise.all([
-        runOpenThaiOcrBuffer(buf, ext),
-        decodeSlipQrFromImageBuffer(buf),
-      ]);
+      const qrInfo = await decodeSlipQrFromImageBuffer(buf);
+      const ocr = await runOpenThaiOcrBuffer(buf, ext);
       if (!ocr.ok) {
         return sendJson(res, 503, { ok: false, error: ocr.error || 'ocr_unavailable', message: 'ระบบสแกนสลิป CE VISION ไม่พร้อมใช้งานชั่วคราว' });
       }
@@ -2972,6 +2979,7 @@ const server = http.createServer(async (req, res) => {
         tx.notes = body.toPending
           ? 'เข้าคิวรอโอน USDT (Queued · PENDING)'
           : 'ยืนยันสลิปแล้ว พร้อมโอน USDT (Confirmed · READY)';
+        reconcileRoomUsdtPool(tx.chatId || CFG.integrations.telegram.chatId);
         if (CFG.notifyEvents.onScan) {
           const confirmPayload = body.toPending
             ? CE_TEMPLATES.TX_QUEUED({
@@ -2993,7 +3001,7 @@ const server = http.createServer(async (req, res) => {
                 account: tx.account,
                 slip_time: tx.slipDate || formatThaiSlipDateTime(),
               });
-          void sendTelegramPayload(CFG, confirmPayload, {
+          void sendTelegramPayload(CFG, withDailyTotalsCard(confirmPayload, tx.chatId), {
             event: 'tx-confirm',
             overrideChatId: tx.chatId || undefined,
             replyMarkup: keyboardForStatus(tx.status, tx.id),
@@ -3029,16 +3037,20 @@ const server = http.createServer(async (req, res) => {
         tx.dateMismatch = false;
         tx.overrideReason = reason;
         tx.notes = `⚡ อนุมัติพิเศษ (OVERRIDE): ${reason}`;
+        reconcileRoomUsdtPool(tx.chatId || CFG.integrations.telegram.chatId);
         if (CFG.notifyEvents.onMismatch) {
           void sendTelegramPayload(
             CFG,
-            CE_TEMPLATES.OVERRIDE_SUCCESS({
-              thb: tx.thb,
-              usdt: tx.usdtExpected,
-              operator: body.operator || 'OPERATOR',
-              time: nowHHMM(),
-              reason,
-            }),
+            withDailyTotalsCard(
+              CE_TEMPLATES.OVERRIDE_SUCCESS({
+                thb: tx.thb,
+                usdt: tx.usdtExpected,
+                operator: body.operator || 'OPERATOR',
+                time: nowHHMM(),
+                reason,
+              }),
+              tx.chatId
+            ),
             {
               event: 'override',
               overrideChatId: tx.chatId || undefined,
@@ -3050,10 +3062,11 @@ const server = http.createServer(async (req, res) => {
         if (String(tx.bank).toUpperCase() === String(state.pinnedBank.code).toUpperCase()) {
           tx.status = 'READY';
           tx.notes = 'ตรวจสอบซ้ำผ่าน ✓ บัญชีตรงกับ PIN ปัจจุบันแล้ว (Recheck Passed)';
+          reconcileRoomUsdtPool(tx.chatId || CFG.integrations.telegram.chatId);
           if (CFG.notifyEvents.onMismatch) {
             void sendTelegramPayload(
               CFG,
-              CE_TEMPLATES.MISMATCH_CLEARED({ thb: tx.thb, usdt: tx.usdtExpected }),
+              withDailyTotalsCard(CE_TEMPLATES.MISMATCH_CLEARED({ thb: tx.thb, usdt: tx.usdtExpected }), tx.chatId),
               {
                 event: 'recheck-cleared',
                 overrideChatId: tx.chatId || undefined,
@@ -4115,6 +4128,9 @@ const server = http.createServer(async (req, res) => {
             );
             return sendJson(res, 200, { ok: true, handled: 'cb-batch-stale', stillBad });
           }
+          if (bAct === 'confirm' || bAct === 'recheck') {
+            reconcileRoomUsdtPool(cbChatId);
+          }
           saveState(state);
           const result = batchCardFor(batch);
           const popup =
@@ -4162,6 +4178,7 @@ const server = http.createServer(async (req, res) => {
           if (matched) {
             tx.status = 'READY';
             tx.notes = `ตรวจสอบซ้ำผ่าน: ตรงกับบัญชี PIN (${pinCode})`;
+            reconcileRoomUsdtPool(cbChatId);
             cardPayload = CE_TEMPLATES.MISMATCH_CLEARED({
               thb: tx.thb,
               usdt: tx.usdtExpected,
@@ -4306,24 +4323,49 @@ const server = http.createServer(async (req, res) => {
             tx.status = 'READY';
             tx.dateMismatch = false;
             tx.notes = 'ยืนยันสลิปผ่าน Telegram (READY)';
+            reconcileRoomUsdtPool(cbChatId);
             saveState(state);
-            const card = CE_TEMPLATES.TX_READY({
-              id: tx.id,
-              thb: tx.thb,
-              rate: tx.rate,
-              usdt: tx.usdtExpected,
-              bank: tx.bank,
-              account: tx.account,
-              slip_time: tx.slipDate || formatThaiSlipDateTime(),
-            });
+            const card =
+              tx.status === 'SETTLED'
+                ? CE_TEMPLATES.TX_SETTLED({
+                    id: tx.id,
+                    thb: tx.thb,
+                    rate: tx.rate,
+                    usdt: tx.usdtSent,
+                    bank: tx.bank,
+                    account: tx.account,
+                    slip_time: tx.slipDate || formatThaiSlipDateTime(),
+                  })
+                : tx.status === 'SHORT'
+                ? CE_TEMPLATES.TX_SHORT({
+                    id: tx.id,
+                    thb: tx.thb,
+                    rate: tx.rate,
+                    usdt_expected: tx.usdtExpected,
+                    usdt_sent: tx.usdtSent,
+                    usdt_short: Math.max(0, Number((tx.usdtExpected - tx.usdtSent).toFixed(2))),
+                    bank: tx.bank,
+                    account: tx.account,
+                    slip_time: tx.slipDate || formatThaiSlipDateTime(),
+                  })
+                : CE_TEMPLATES.TX_READY({
+                    id: tx.id,
+                    thb: tx.thb,
+                    rate: tx.rate,
+                    usdt: tx.usdtExpected,
+                    bank: tx.bank,
+                    account: tx.account,
+                    slip_time: tx.slipDate || formatThaiSlipDateTime(),
+                  });
             const kb = keyboardForStatus(tx.status, tx.id);
             const enrichedCard = withDailyTotalsCard(card, cbChatId);
-            await answerCallbackQuery(CFG, cb.id, `✅ ยืนยัน ${tx.id} พร้อมโอนแล้ว`);
+            await answerCallbackQuery(CFG, cb.id, `✅ ยืนยัน ${tx.id} เรียบร้อย (${tx.status})`);
+            const stepForConfirm = tx.status === 'SETTLED' ? 'SETTLED' : tx.status === 'SHORT' ? 'WAIT' : 'IN';
             const edited =
               LIVE_BANNER_MODE !== 'off'
-                ? await editGiantStepCard('IN', tx, enrichedCard.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
+                ? await editGiantStepCard(stepForConfirm, tx, enrichedCard.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
                 : await updateCardInPlace(cbChatId, cbMsgId, enrichedCard.text, kb);
-            return sendJson(res, 200, { ok: true, handled: 'cb-tx-confirm', edited });
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-confirm', status: tx.status, edited });
           }
 
           if (act === 'override') {
@@ -4331,6 +4373,7 @@ const server = http.createServer(async (req, res) => {
             tx.dateMismatch = false;
             tx.overrideReason = 'ยืนยันโดยเจ้าหน้าที่ผ่าน Telegram';
             tx.notes = `อนุมัติพิเศษ (Override): ${tx.overrideReason}`;
+            reconcileRoomUsdtPool(cbChatId);
             saveState(state);
             const card = CE_TEMPLATES.OVERRIDE_SUCCESS({
               thb: tx.thb,
@@ -4341,12 +4384,13 @@ const server = http.createServer(async (req, res) => {
             });
             const kb = keyboardForStatus(tx.status, tx.id);
             const enrichedCard = withDailyTotalsCard(card, cbChatId);
-            await answerCallbackQuery(CFG, cb.id, `⚡ อนุมัติพิเศษ ${tx.id} สำเร็จ`);
+            await answerCallbackQuery(CFG, cb.id, `⚡ อนุมัติพิเศษ ${tx.id} สำเร็จ (${tx.status})`);
+            const stepForOverride = tx.status === 'SETTLED' ? 'SETTLED' : tx.status === 'SHORT' ? 'WAIT' : 'IN';
             const edited =
               LIVE_BANNER_MODE !== 'off'
-                ? await editGiantStepCard('IN', tx, enrichedCard.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
+                ? await editGiantStepCard(stepForOverride, tx, enrichedCard.text, { chatId: cbChatId, messageId: cbMsgId, replyMarkup: kb })
                 : await updateCardInPlace(cbChatId, cbMsgId, enrichedCard.text, kb);
-            return sendJson(res, 200, { ok: true, handled: 'cb-tx-override', edited });
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-override', status: tx.status, edited });
           }
 
           if (act === 'queue') {

@@ -18,6 +18,8 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { fmtClean } from "./ce-vault-messages.mjs";
+sharp.cache(false);
+sharp.concurrency(1);
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ASSETS_DIR = path.join(__dirname, "..", "assets");
@@ -116,7 +118,7 @@ class BannerCache {
         this.map.set(key, val);
     }
 }
-export const liveBannerCache = new BannerCache(120);
+export const liveBannerCache = new BannerCache(16);
 export function makeBannerCacheKey(data, mode) {
     const { slipImageBuffer: _omit, ...rest } = data;
     return crypto
@@ -485,24 +487,35 @@ export function buildLiveHudSvg(data) {
     </svg>
   `);
 }
+let ffmpegEncodeChain = Promise.resolve();
+function runFfmpegSerial(fn) {
+    const next = ffmpegEncodeChain.then(fn, fn);
+    ffmpegEncodeChain = next.catch(() => { });
+    return next;
+}
 async function encodeSmoothLuxuryMp4(srcVideo, overlayPngPath, sheenPngPath, outMp4Path) {
-    await execFileAsync(ffmpegBin(), [
-        "-y",
-        "-i", srcVideo,
-        "-loop", "1", "-t", "4", "-i", overlayPngPath,
-        "-loop", "1", "-t", "4", "-i", sheenPngPath,
-        "-filter_complex",
-        "[0:v]fps=30[bg];[1:v]format=rgba,fade=t=in:st=0:d=0.24:alpha=1[hud];[bg][hud]overlay=0:0:shortest=1[v1];[2:v]format=rgba[sh];[v1][sh]overlay=x='-220+520*(t-0.20)':y=0:shortest=1:enable='between(t,0.20,1.45)'[outv]",
-        "-map", "[outv]",
-        "-an",
-        "-c:v", "libx264",
-        "-profile:v", "high",
-        "-preset", "veryfast",
-        "-crf", "19",
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
-        outMp4Path,
-    ], { timeout: 14000 });
+    await runFfmpegSerial(async () => {
+        await execFileAsync(ffmpegBin(), [
+            "-y",
+            "-threads", "1",
+            "-i", srcVideo,
+            "-loop", "1", "-t", "4", "-i", overlayPngPath,
+            "-loop", "1", "-t", "4", "-i", sheenPngPath,
+            "-filter_complex",
+            "[0:v]fps=30[bg];[1:v]format=rgba,fade=t=in:st=0:d=0.24:alpha=1[hud];[bg][hud]overlay=0:0:shortest=1[v1];[2:v]format=rgba[sh];[v1][sh]overlay=x='-220+520*(t-0.20)':y=0:shortest=1:enable='between(t,0.20,1.45)'[outv]",
+            "-map", "[outv]",
+            "-an",
+            "-threads", "1",
+            "-c:v", "libx264",
+            "-profile:v", "high",
+            "-preset", "superfast",
+            "-crf", "20",
+            "-x264-params", "rc-lookahead=5:ref=1:bframes=0",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            outMp4Path,
+        ], { timeout: 14000 });
+    });
 }
 /**
  * 3. เรนเดอร์การ์ดขั้นตอน (Fast Live PNG ~35ms)

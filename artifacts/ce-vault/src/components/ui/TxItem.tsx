@@ -16,6 +16,7 @@ interface TxItemProps {
   qrVerified?: boolean
   qrCrcValid?: boolean
   roomLabel?: string
+  isUsdtOnly?: boolean
   selected?: boolean
   onClick?: () => void
 }
@@ -33,7 +34,7 @@ const STATUS_ACCENT: Record<TxStatus, string> = {
   DUPLICATE: '#9977ee',
 }
 
-export function TxItem({ id, thb, usdt, bank, sender, time, status, qrVerified, qrCrcValid, roomLabel, selected, onClick }: TxItemProps) {
+export function TxItem({ id, thb, usdt, bank, sender, time, status, qrVerified, qrCrcValid, roomLabel, isUsdtOnly, selected, onClick }: TxItemProps) {
   const accent = STATUS_ACCENT[status]
   return (
     <div
@@ -78,13 +79,13 @@ export function TxItem({ id, thb, usdt, bank, sender, time, status, qrVerified, 
             style={{
               fontSize:           '17.5px',
               fontWeight:         800,
-              color:              'var(--t1)',
+              color:              isUsdtOnly ? 'var(--c)' : 'var(--t1)',
               fontFamily:         "'Space Mono', monospace",
               fontVariantNumeric: 'tabular-nums',
               letterSpacing:      '-0.3px',
             }}
           >
-            ฿{thb}
+            {isUsdtOnly ? '💎 USDT' : `฿${thb}`}
           </span>
           <span style={{ fontSize: '11px', color: 'var(--t3)', fontFamily: "'Space Mono', monospace" }}>
             {id}

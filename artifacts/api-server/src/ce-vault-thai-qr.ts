@@ -11,6 +11,9 @@ import jsQR from "jsqr";
 import { InlineKeyboardMarkup, safeCallback } from "./ce-vault-keyboards";
 import { escapeHtml, fmtClean, FOOTER_LINE } from "../../ce-vault/src/ce-vault-messages";
 
+sharp.cache(false);
+sharp.concurrency(1);
+
 const BOT_BANK_CODE_MAP: Record<string, string> = {
   "002": "BBL",
   "004": "KBANK",

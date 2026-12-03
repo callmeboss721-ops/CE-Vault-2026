@@ -665,6 +665,59 @@ try {
     okStep('Process 12: /closecycle Admin Guard + 1-Tap cycle:close + Web Desk new-cycle + Carry-over');
   }
 
+  // =========================================================================
+  // PROCESS 13: Anti-OOM Concurrent OCR Serialization + Confirm Pool Reconcile + Thai ยู
+  // =========================================================================
+  {
+    // First clear the carried-over reviewDeskTxId so -50ยู creates a clean 50 USDT prepaid pool
+    await api('POST', `/api/transactions/${encodeURIComponent(reviewDeskTxId)}/reject`, { reason: 'clear' });
+
+    // 13a. Thai keyboard ยู quick command (-50ยู -> creates 50 USDT prepaid pool in MAIN_CHAT_ID)
+    const pThaiU = await sendWebhookMsg('-50ยู', { from: ADMIN_USER });
+    assert.equal(pThaiU.json.handled, 'quick-cmd-preview');
+    assert.equal(pThaiU.json.type, 'ADJUST_USDT');
+    const cThaiU = await sendWebhookCb(`qcmd:ok:${pThaiU.json.actionId}`, { from: ADMIN_USER });
+    assert.equal(cThaiU.json.handled, 'cb-qcmd-ok');
+
+    // 13b. Scan a REVIEW bill (100 USDT expected) -> confirm -> must automatically absorb the 50 USDT pool (-> SHORT with usdtSent=50)!
+    const revScan = await api('POST', '/api/transactions/scan', {
+      thb: 3434,
+      bank: 'SCB',
+      account: '3074087884',
+      sender: 'ทดสอบยืนยันหักพูล',
+      confidence: 82.0, // REVIEW (<90%)
+      transRef: '20261203POOLCONFIRM01',
+      sendingBankId: '014',
+      qrCrcValid: true,
+    });
+    assert.equal(revScan.status, 201);
+    assert.equal(revScan.json.tx.status, 'REVIEW');
+    const confPool = await api('POST', `/api/transactions/${encodeURIComponent(revScan.json.tx.id)}/confirm`, {});
+    assert.equal(confPool.status, 200);
+    assert.equal(confPool.json.tx.status, 'SHORT');
+    assert.equal(confPool.json.tx.usdtSent, 50);
+
+    // 13c. Concurrent /api/transactions/scan-image stress test (3 simultaneous high-res images)
+    const samplePngPath = fs.existsSync('/home/antigravity/Screenshot_20261203-154324.png')
+      ? '/home/antigravity/Screenshot_20261203-154324.png'
+      : getSummaryBannerPath();
+    const b64 = `data:image/png;base64,${fs.readFileSync(samplePngPath).toString('base64')}`;
+    const [o1, o2, o3] = await Promise.all([
+      api('POST', '/api/transactions/scan-image', { imageBase64: b64, filename: 's1.png' }),
+      api('POST', '/api/transactions/scan-image', { imageBase64: b64, filename: 's2.png' }),
+      api('POST', '/api/transactions/scan-image', { imageBase64: b64, filename: 's3.png' }),
+    ]);
+    assert.equal(o1.status, 200);
+    assert.equal(o2.status, 200);
+    assert.equal(o3.status, 200);
+    if (samplePngPath.includes('154324')) {
+      assert.equal(o1.json.isCryptoOnly, true);
+      assert.equal(o1.json.cryptoSlip.usdtAmount, 139);
+      assert.equal(o1.json.parsed.thb, 0);
+    }
+    okStep('Process 13: Anti-OOM 3x Concurrent OCR Stress + Confirm Pool Reconcile + Thai ยู Quick Cmd');
+  }
+
   console.log(`\n✅ ALL ${passed} END-TO-END PROCESS SUITES PASSED WITH ZERO ERRORS!`);
 } catch (err) {
   console.error('\n❌ E2E SUITE FAILED:', err);
