@@ -75,6 +75,13 @@ function escXml(v) {
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&apos;");
 }
+function svgSafeRoom(v, fallback = "VIP ROOM") {
+    const cleaned = String(v ?? "")
+        .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}\u{20E3}]/gu, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    return cleaned || fallback;
+}
 function fmtThb(n) {
     if (!n || !Number.isFinite(Number(n)))
         return "";
@@ -170,7 +177,7 @@ export async function renderNewPinnedAccountCard(input) {
     if (limitStr)
         subParts.push(`วงเงิน ฿${limitStr}`);
     if (input.room)
-        subParts.push(`ห้อง ${input.room}`);
+        subParts.push(`ห้อง ${svgSafeRoom(input.room)}`);
     else if (input.rate && Number.isFinite(Number(input.rate)))
         subParts.push(`เรท ${Number(input.rate).toFixed(2)}`);
     const metaLine = subParts.join("   ·   ") || "โอนเข้าบัญชีนี้เท่านั้น";
@@ -240,9 +247,10 @@ export async function renderPinnedAccountCard(input) {
 export async function renderNewLiveRateCard(input) {
     const assetsDir = input.assetsDir || DEFAULT_ASSETS_DIR;
     const rateStr = Number(input.rate || 0).toFixed(2);
+    const safeRoom = svgSafeRoom(input.room, "VIP ROOM");
     const mktLine = input.marketRate
-        ? `ตลาด Binance TH: ${Number(input.marketRate).toFixed(2)}   ·   ${escXml(input.room || "CE VAULT")}`
-        : `${escXml(input.room || "CE VAULT")}   ·   อัปเดตสด ${escXml(input.updatedAt || "LIVE")}`;
+        ? `ตลาด Binance TH: ${Number(input.marketRate).toFixed(2)}   ·   ${escXml(safeRoom)}`
+        : `${escXml(safeRoom)}   ·   อัปเดตสด ${escXml(input.updatedAt || "LIVE")}`;
     const svg = Buffer.from(`
     <svg width="1376" height="768" xmlns="http://www.w3.org/2000/svg">
       <defs>
@@ -292,13 +300,13 @@ export async function renderPinnedAccountMp4(input) {
     const cacheKey = crypto
         .createHash("sha1")
         .update(JSON.stringify({
-        v: "pinCinemaV6Smooth30",
+        v: "pinCinemaV6Smooth30_v2",
         code,
         account: input.account,
         holder: input.holder,
         limitThb: input.limitThb,
         rate: input.rate,
-        room: input.room,
+        room: svgSafeRoom(input.room),
     }))
         .digest("hex")
         .slice(0, 16);
@@ -341,7 +349,7 @@ export async function renderPinnedAccountMp4(input) {
     if (limitStr)
         subParts.push(`วงเงิน ฿${limitStr}`);
     if (input.room)
-        subParts.push(`ห้อง ${input.room}`);
+        subParts.push(`ห้อง ${svgSafeRoom(input.room)}`);
     else if (input.rate && Number.isFinite(Number(input.rate)))
         subParts.push(`เรท ${Number(input.rate).toFixed(2)}`);
     const metaLine = subParts.join("  ·  ") || "โอนเข้าบัญชีนี้เท่านั้น";

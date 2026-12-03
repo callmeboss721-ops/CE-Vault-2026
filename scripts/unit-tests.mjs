@@ -21,6 +21,10 @@ import {
   buildCustomerWalletBoundCard,
   buildAdminListCard,
 } from '../artifacts/api-server/src/ce-vault-admin-wallet.mjs';
+import {
+  parseUsdtCryptoSlip,
+  buildUsdtOutgoingSettledCard,
+} from '../artifacts/api-server/src/ce-vault-usdt-slip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -49,6 +53,8 @@ const requiredFiles = [
   'artifacts/api-server/src/autoconfig.mjs',
   'artifacts/api-server/src/ce-vault-admin-wallet.mjs',
   'artifacts/api-server/src/ce-vault-thai-qr.mjs',
+  'artifacts/api-server/src/ce-vault-usdt-slip.ts',
+  'artifacts/api-server/src/ce-vault-usdt-slip.mjs',
 ];
 
 for (const rel of requiredFiles) {
@@ -206,4 +212,52 @@ validateTelegramHtml(buildCustomerWalletPendingCard({ bindId: 'b1', roomLabel: a
 validateTelegramHtml(buildCustomerWalletBoundCard({ roomLabel: adv, network: 'TRC20', address: 'TXk9vQp7LzM2n8Rw4YcB1sDf99CE12VIPa', approvedBy: adv }), 'buildCustomerWalletBoundCard');
 validateTelegramHtml(buildAdminListCard(['boss_admin'], 123, adv), 'buildAdminListCard');
 
-console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 35+ HTML templates, 64-byte keyboards, Mini-QR CRC-16, /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);
+// Outgoing Binance / Crypto USDT Withdrawal Slip Regression Tests (-139 USDT + TRX + 2-line address + Network 2 USDT fee)
+const binanceOutOcr = [
+  'รายละเอียดการถอน',
+  '-139 USDT',
+  '() คำสังรอการอนุมัติ',
+  'ระบนกำลังตำเรืินการ ตำเพินการถอนส่ำเร็อ',
+  'Network TRX',
+  'Address',
+  'TP7AQVzD7v5QZxEvhjnBBb',
+  'ezwyjVsupRFe',
+  'ศาอขรมเนียผ Network',
+  '2 USDT',
+].join('\n');
+const parsedOut = parseUsdtCryptoSlip(binanceOutOcr, { isThaiSlipQr: false, isSenderAdmin: true });
+assert.equal(parsedOut.isUsdtSlip, true);
+assert.equal(parsedOut.direction, 'OUT');
+assert.equal(parsedOut.usdtAmount, 139);
+assert.equal(parsedOut.feeUsdt, 2);
+assert.equal(parsedOut.network, 'TRC20');
+assert.equal(parsedOut.toAddress, 'TP7AQVzD7v5QZxEvhjnBBbezwyjVsupRFe');
+assert.equal(parsedOut.isPendingChain, true);
+
+// Thai Bank Slip with EMVCo QR must NEVER be classified as a USDT slip
+assert.equal(parseUsdtCryptoSlip(binanceOutOcr, { isThaiSlipQr: true }).isUsdtSlip, false);
+
+// Explicit +USDT deposit slip
+const depositIn = parseUsdtCryptoSlip('รายละเอียดการฝาก\n+250.50 USDT\nNetwork BEP20\nAddress 0x8f4a9cd1209b3ee7741abc9012ce28bb45123456', { isThaiSlipQr: false });
+assert.equal(depositIn.isUsdtSlip, true);
+assert.equal(depositIn.direction, 'IN');
+assert.equal(depositIn.usdtAmount, 250.5);
+assert.equal(depositIn.network, 'BEP20');
+
+const outCard = buildUsdtOutgoingSettledCard({
+  roomLabel: '❤️',
+  usdtAmount: 139,
+  thbEquivalent: 4773,
+  rate: 34.34,
+  network: 'TRC20',
+  toAddress: 'TP7AQVzD7v5QZxEvhjnBBbezwyjVsupRFe',
+  settledIds: ['#CE-2026-A001'],
+  isPendingChain: true,
+  slipTime: '3 ธ.ค. 69 15:42 น.',
+});
+validateTelegramHtml(outCard.text, 'buildUsdtOutgoingSettledCard');
+assert.ok(outCard.text.includes('-139 USDT'), 'Outgoing card must display -139 USDT');
+assert.ok(outCard.text.includes('❤️'), 'HTML caption must preserve emoji room title');
+
+console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 36+ HTML templates, 64-byte keyboards, Outgoing USDT Slip (-139 USDT), Mini-QR CRC-16, /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);
+

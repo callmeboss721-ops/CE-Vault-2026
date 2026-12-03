@@ -107,6 +107,9 @@ export interface GiantTxBannerInput {
   usdt: number;
   rate: number;
   bankCode: string;
+  direction?: "IN" | "OUT";
+  amountBoxLabel?: string;
+  bankBoxPrefix?: string;
   todayInThb?: number;
   todaySentUsdt?: number;
   todayNetPendingUsdt?: number;
@@ -135,7 +138,11 @@ export interface UsdtSlipOcrInput {
   thb?: number;
   network?: string;
   txHash?: string;
+  direction?: "IN" | "OUT";
   status?: "VERIFIED" | "PENDING_CHAIN" | "HASH_MISMATCH";
+  todayInThb?: number;
+  todaySentUsdt?: number;
+  todayNetPendingUsdt?: number;
   slipImageBuffer?: Buffer;
 }
 
@@ -175,6 +182,14 @@ function escXml(v: unknown): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+function svgSafeRoom(v: unknown, fallback = "VIP ROOM"): string {
+  const cleaned = String(v ?? "")
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}\u{20E3}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || fallback;
 }
 
 function shortHash(hash?: string): string {
@@ -271,10 +286,18 @@ async function getSpecularSheenPng(): Promise<Buffer> {
  */
 export function buildGiantTxHudSvg(input: GiantTxBannerInput, hasSlip: boolean): Buffer {
   const st = STEP_META[input.step];
-  const sign = input.step === "OCR" || input.step === "IN" ? "+" : "";
+  const isOut = input.direction === "OUT" || input.step === "OUTGOING";
+  const sign = isOut ? "-" : input.step === "OCR" || input.step === "IN" ? "+" : "";
   const heroNum = `${sign}${fmtClean(input.usdt, 2)}`;
-  const thbNum = `${sign}${fmtClean(input.thb, 0)}`;
+  const thbSign = isOut ? "" : sign;
+  const thbNum = `${thbSign}${fmtClean(input.thb, 0)}`;
   const bank = escXml((input.bankCode || "BANK").toUpperCase());
+  const safeRoom = escXml(svgSafeRoom(input.room));
+  const amountLabel = escXml(
+    input.amountBoxLabel ||
+      (isOut ? "มูลค่าเทียบเท่าโอนออก · EQUIVALENT" : "ยอดเงินบาทที่รับเข้า · AMOUNT IN")
+  );
+  const bankPrefix = escXml(input.bankBoxPrefix || (isOut ? "เครือข่าย" : "ธนาคาร"));
   const boxW = hasSlip ? 378 : 458;
   const maskW = hasSlip ? 650 : 548;
   const heroSize = heroNum.length > 10 ? 56 : heroNum.length > 8 ? 64 : 72;
@@ -319,19 +342,19 @@ export function buildGiantTxHudSvg(input: GiantTxBannerInput, hasSlip: boolean):
       <line x1="56" y1="217" x2="${38 + boxW - 24}" y2="217" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1"/>
       <rect x="38" y="234" width="5" height="112" rx="2.5" fill="${st.color}"/>
 
-      <text x="60" y="246" class="lbl">ยอดเงินบาทที่รับเข้า · AMOUNT IN</text>
+      <text x="60" y="246" class="lbl">${amountLabel}</text>
       <text x="60" y="298" class="sec" filter="url(#heroDepth)">${escXml(thbNum)} <tspan class="thbu">THB</tspan></text>
 
       <rect x="60" y="316" width="146" height="30" rx="9" fill="#06101d" stroke="#3fe0ff" stroke-opacity="0.35" stroke-width="1"/>
       <text x="133" y="336" text-anchor="middle" class="chip">เรท <tspan fill="#f5cd5e">${fmtClean(input.rate, 2)}</tspan></text>
 
       <rect x="216" y="316" width="${Math.min(184, boxW - 190)}" height="30" rx="9" fill="#06101d" stroke="${st.color}" stroke-opacity="0.35" stroke-width="1"/>
-      <text x="${216 + Math.min(184, boxW - 190) / 2}" y="336" text-anchor="middle" class="chip">ธนาคาร <tspan fill="${st.color}">${bank}</tspan></text>
+      <text x="${216 + Math.min(184, boxW - 190) / 2}" y="336" text-anchor="middle" class="chip">${bankPrefix} <tspan fill="${st.color}">${bank}</tspan></text>
 
       <!-- Bottom Daily Totals + Room/TX Glass Bar -->
       <rect x="38" y="382" width="${boxW}" height="112" rx="16" fill="url(#obsidianCard)" stroke="#3fe0ff" stroke-opacity="0.34" stroke-width="1.3"/>
       <line x1="54" y1="383" x2="${38 + boxW - 20}" y2="383" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1"/>
-      <text x="58" y="410" class="lbl">บิล ${escXml(input.txId)}  ·  ห้อง ${escXml(input.room)}</text>
+      <text x="58" y="410" class="lbl">บิล ${escXml(input.txId)}  ·  ห้อง ${safeRoom}</text>
       ${
         input.todayInThb !== undefined
           ? (() => {
@@ -340,11 +363,11 @@ export function buildGiantTxHudSvg(input: GiantTxBannerInput, hasSlip: boolean):
                 net > 0.005
                   ? `ค้างส่ง ${fmtClean(net, 2)} USDT`
                   : net < -0.005
-                  ? `ส่งเกิน +${fmtClean(Math.abs(net), 2)} USDT`
+                  ? `โอนออกสะสม ${fmtClean(Math.abs(net), 2)} USDT`
                   : `เคลียร์ครบ 0.00 USDT`;
-              const netCol = net > 0.005 ? "#f5cd5e" : net < -0.005 ? "#c084fc" : "#44d895";
+              const netCol = net > 0.005 ? "#f5cd5e" : "#44d895";
               return `<text x="58" y="444" class="foot">รับสะสม <tspan fill="#44d895">฿${fmtClean(input.todayInThb, 0)}</tspan>   ·   โอนออก <tspan fill="#3fe0ff">${fmtClean(input.todaySentUsdt ?? 0, 2)} U</tspan></text>
-                      <rect x="58" y="458" width="240" height="24" rx="7" fill="${netCol}" fill-opacity="0.14"/>
+                      <rect x="58" y="458" width="248" height="24" rx="7" fill="${netCol}" fill-opacity="0.14"/>
                       <text x="68" y="475" style="font:700 13.5px 'Noto Sans Thai','Noto Sans',sans-serif;fill:${netCol};">● สถานะวันนี้: ${netTxt}</text>`;
             })()
           : `<text x="58" y="454" class="foot">◈ CE VAULT · VERIFIED OTC LEDGER</text>`
@@ -367,6 +390,7 @@ export function buildGiantLedgerHudSvg(input: GiantLedgerBannerInput): Buffer {
   const pSign = input.netProfitThb >= 0 ? "+" : "-";
   const thbStr = fmtClean(input.totalInThb, 0);
   const heroSz = thbStr.length > 9 ? 50 : 58;
+  const safeRoom = escXml(svgSafeRoom(input.room));
   return Buffer.from(`
     <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
       <defs>
@@ -395,7 +419,7 @@ export function buildGiantLedgerHudSvg(input: GiantLedgerBannerInput): Buffer {
 
       <rect x="36" y="34" width="266" height="34" rx="17" fill="#09182b" stroke="#3fe0ff" stroke-opacity="0.7" stroke-width="1.6"/>
       <circle cx="56" cy="51" r="4.5" fill="#3fe0ff"/>
-      <text x="70" y="56" class="pill">TODAY LEDGER · ${escXml(input.room)}</text>
+      <text x="70" y="56" class="pill">TODAY LEDGER · ${safeRoom}</text>
 
       <text x="38" y="100" class="lbl">ยอดรับเงินบาทสะสม · TOTAL IN</text>
       <text x="36" y="160" class="hero" filter="url(#heroDepth)">${thbStr} <tspan class="thbu">THB</tspan></text>
@@ -435,7 +459,7 @@ export function buildGiantLedgerHudSvg(input: GiantLedgerBannerInput): Buffer {
  * 2b. SVG HUD สำหรับ LIVE_RATE และ BATCH_RESULT (เข้าชุด Cinema v6.0)
  */
 export function buildLiveHudSvg(data: LiveBannerData): Buffer {
-  const room = data.room || "CE VAULT";
+  const room = svgSafeRoom(data.room, "VIP ROOM");
   if (data.kind === "OCR_RESULT") {
     return buildGiantTxHudSvg(
       {
@@ -645,9 +669,11 @@ export async function renderGiantTxBannerMp4(
     .createHash("sha1")
     .update(
       JSON.stringify({
-        v: "cinema6_lux30fps",
+        v: "cinema6_lux30fps_v2",
         step: input.step,
+        direction: input.direction,
         txId: input.txId,
+        room: svgSafeRoom(input.room),
         thb: input.thb,
         usdt: input.usdt,
         rate: input.rate,
@@ -714,22 +740,35 @@ export async function renderGiantTxBannerMp4(
 }
 
 /**
- * 6. เรนเดอร์เฟรม OCR สลิป USDT
+ * 6. เรนเดอร์เฟรม OCR สลิป USDT (รองรับทั้งโอนเหรียญออก OUT และรับเข้า IN)
  */
 export async function renderUsdtSlipOcrBanner(
   input: UsdtSlipOcrInput,
   baseImagePath: string
 ): Promise<Buffer> {
+  const isOut = input.direction === "OUT";
   const thbVal = input.thb !== undefined ? input.thb : Number((input.usdt * input.rate).toFixed(2));
+  const step: SlipStepKind =
+    input.status === "HASH_MISMATCH"
+      ? "ALERT"
+      : isOut
+      ? "SETTLED"
+      : "OCR";
   return renderGiantTxBannerPng(
     {
-      step: input.status === "HASH_MISMATCH" ? "ALERT" : "OCR",
-      txId: `${input.txId} · ${shortHash(input.txHash)}`,
+      step,
+      direction: input.direction,
+      amountBoxLabel: isOut ? "มูลค่าเทียบเท่าโอนออก · EQUIVALENT" : undefined,
+      bankBoxPrefix: "เครือข่าย",
+      txId: input.txHash ? `${input.txId} · ${shortHash(input.txHash)}` : input.txId,
       room: input.room,
       thb: thbVal,
       usdt: input.usdt,
       rate: input.rate,
       bankCode: (input.network || "TRC20").toUpperCase(),
+      todayInThb: input.todayInThb,
+      todaySentUsdt: input.todaySentUsdt,
+      todayNetPendingUsdt: input.todayNetPendingUsdt,
       slipImageBuffer: input.slipImageBuffer,
     },
     baseImagePath
@@ -741,16 +780,29 @@ export async function renderUsdtSlipOcrMp4(
   mediaDir: string,
   fallbackBasePng?: string
 ): Promise<RenderedBanner> {
+  const isOut = input.direction === "OUT";
   const thbVal = input.thb !== undefined ? input.thb : Number((input.usdt * input.rate).toFixed(2));
+  const step: SlipStepKind =
+    input.status === "HASH_MISMATCH"
+      ? "ALERT"
+      : isOut
+      ? "SETTLED"
+      : "OCR";
   return renderGiantTxBannerMp4(
     {
-      step: input.status === "HASH_MISMATCH" ? "ALERT" : "OCR",
-      txId: `${input.txId} · ${shortHash(input.txHash)}`,
+      step,
+      direction: input.direction,
+      amountBoxLabel: isOut ? "มูลค่าเทียบเท่าโอนออก · EQUIVALENT" : undefined,
+      bankBoxPrefix: "เครือข่าย",
+      txId: input.txHash ? `${input.txId} · ${shortHash(input.txHash)}` : input.txId,
       room: input.room,
       thb: thbVal,
       usdt: input.usdt,
       rate: input.rate,
       bankCode: (input.network || "TRC20").toUpperCase(),
+      todayInThb: input.todayInThb,
+      todaySentUsdt: input.todaySentUsdt,
+      todayNetPendingUsdt: input.todayNetPendingUsdt,
       slipImageBuffer: input.slipImageBuffer,
     },
     mediaDir,

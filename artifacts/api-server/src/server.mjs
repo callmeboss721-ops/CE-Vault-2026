@@ -114,6 +114,10 @@ import {
   buildWalletQuickCopyCard,
 } from './ce-vault-thai-qr.mjs';
 import {
+  parseUsdtCryptoSlip,
+  buildUsdtOutgoingSettledCard,
+} from './ce-vault-usdt-slip.mjs';
+import {
   loadBotFleet,
   saveBotFleet,
   sanitizeBot,
@@ -860,6 +864,70 @@ async function editLiveBannerCard(data, caption, { chatId, messageId, replyMarku
   return { ...res, liveBanner: { kind: data.kind, format: prepared.format, cacheKey: prepared.cacheKey } };
 }
 
+async function syncBillCardInChat(tx) {
+  const targetChatId = String(tx?.chatId || CFG.integrations.telegram.chatId || '').trim();
+  const msgId = tx?.cardMessageId;
+  if (!targetChatId || !msgId || !CFG.integrations.telegram.token) return null;
+  try {
+    const st = String(tx.status || '').toUpperCase();
+    const kb = keyboardForStatus(st, tx.id);
+    if (st === 'SETTLED') {
+      const card = withDailyTotalsCard(
+        CE_TEMPLATES.TX_SETTLED({
+          id: tx.id,
+          thb: tx.thb,
+          rate: tx.rate,
+          usdt: tx.usdtSent || tx.usdtExpected,
+          bank: tx.bank,
+          account: tx.account,
+          slip_time: tx.slipDate || formatThaiSlipDateTime(),
+        }),
+        targetChatId
+      );
+      if (LIVE_BANNER_MODE !== 'off') {
+        return await editLiveBannerCard(
+          liveTxData('TX_SETTLED', tx, liveRoomLabelFor(targetChatId), targetChatId),
+          card.text,
+          { chatId: targetChatId, messageId: msgId, replyMarkup: kb }
+        );
+      }
+      return await editTelegramCaption(CFG, {
+        chatId: targetChatId,
+        messageId: msgId,
+        caption: card.text,
+        replyMarkup: kb,
+      });
+    }
+    if (st === 'PENDING' || st === 'READY') {
+      const rem = Math.max(0, Number((Number(tx.usdtExpected || 0) - Number(tx.usdtSent || 0)).toFixed(2)));
+      const card = withDailyTotalsCard(
+        CE_TEMPLATES.OCR_READY({
+          id: tx.id,
+          room: liveRoomLabelFor(targetChatId),
+          thb: tx.thb,
+          rate: tx.rate,
+          usdt: tx.usdtExpected,
+          usdt_sent: tx.usdtSent,
+          usdt_outstanding: rem,
+          bank: tx.bank,
+          account: tx.account,
+          slip_time: tx.slipDate || formatThaiSlipDateTime(),
+        }),
+        targetChatId
+      );
+      return await editTelegramCaption(CFG, {
+        chatId: targetChatId,
+        messageId: msgId,
+        caption: card.text,
+        replyMarkup: kb,
+      });
+    }
+  } catch (err) {
+    console.warn('[syncBillCardInChat] non-fatal edit error:', err?.message || err);
+  }
+  return null;
+}
+
 function liveBatchData(batch, items) {
   const real = items.filter((x) => x.status !== 'DUPLICATE' && x.status !== 'FAILED');
   const totalInThb = Math.round(real.reduce((sum, x) => sum + Number(x.thb || 0), 0));
@@ -1266,7 +1334,7 @@ function getRoomRemainingUsdt(chatId) {
 const SLIP_BATCH_WINDOW_MS = Number(process.env.CE_BATCH_WINDOW_MS || 3000);
 
 // Read + OCR + classify one slip photo. Pure analysis: persists the tx but never sends to Telegram.
-async function analyzeSlip({ fileId, chatId, operator }) {
+async function analyzeSlip({ fileId, chatId, operator, isSenderAdmin }) {
   const tgToken = CFG.integrations.telegram.token;
   const room = getRoom(state, chatId);
   try {
@@ -1314,79 +1382,259 @@ async function analyzeSlip({ fileId, chatId, operator }) {
     const roomPin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
     const roomRate = Number(room.rate || state.rate || 34.0);
     const ocrRaw = String(ocr.text || '');
-    const isUsdtCryptoSlip =
-      /\b(USDT|TRC20|BEP20|ERC20|TXID|TXHASH)\b/i.test(ocrRaw) ||
-      /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/.test(ocrRaw) ||
-      /\b0x[a-fA-F0-9]{40,64}\b/.test(ocrRaw);
-    if (isUsdtCryptoSlip) {
-      const usdtAmtMatch =
-        ocrRaw.match(/(\d[\d,]*(?:\.\d{1,4})?)\s*USDT/i) ||
-        ocrRaw.match(/Amount[:\s]+(\d[\d,]*(?:\.\d{1,4})?)/i);
-      const usdtVal = usdtAmtMatch ? Number(usdtAmtMatch[1].replace(/,/g, '')) : 0;
-      if (Number.isFinite(usdtVal) && usdtVal > 0) {
-        const netMatch = ocrRaw.match(/\b(TRC20|BEP20|ERC20|SOL|TON)\b/i);
-        const network = (netMatch ? netMatch[1] : 'TRC20').toUpperCase();
-        const hashMatch = ocrRaw.match(/\b([a-fA-F0-9]{64}|0x[a-fA-F0-9]{64})\b/);
-        const txHash = hashMatch ? hashMatch[1] : undefined;
-        const thbEq = Math.round(usdtVal * roomRate);
-        const maxExisting = state.transactions.reduce((m, t) => {
-          const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
-          return n > m ? n : m;
-        }, state.live ? 0 : 45);
-        const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
-        state.txSeq = nextNum;
-        const newTx = {
-          id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
-          thb: thbEq,
-          usdtExpected: usdtVal,
-          usdtSent: 0,
-          rate: roomRate,
-          chatId,
-          roomTitle: room.title,
-          operator: operator || room.title || '',
-          bank: network,
-          account: txHash ? `${txHash.slice(0, 12)}…` : '-',
-          sender: 'CRYPTO',
-          time: nowHHMM(),
-          createdAtMs: Date.now(),
-          slipDate: formatThaiSlipDateTime(),
-          dateMismatch: false,
-          status: 'READY',
-          confidence: Number(ocr.confidence || 95),
-          fingerprint: `USDT-${usdtVal}-${network}-${txHash || Date.now()}`,
-          settlements: [],
-          notes: `◈ CE VISION ✓ · สลิป USDT (${network})`,
-        };
-        state.transactions.unshift(newTx);
-        saveState(state);
-        const card = withDailyTotalsCard(
-          CE_TEMPLATES.OCR_READY({
-            id: newTx.id,
-            room: liveRoomLabelFor(chatId),
-            thb: thbEq,
-            rate: roomRate,
-            usdt: usdtVal,
-            usdt_sent: 0,
-            usdt_outstanding: usdtVal,
-            bank: network,
-            account: newTx.account,
-            slip_time: newTx.slipDate,
-            ...getRoomDailyTotals(chatId),
-          }),
-          chatId
+    const isMainOpsChat = String(chatId || '') === String(CFG.integrations.telegram.chatId || '');
+    const hasOpenRoomBills = state.transactions.some(
+      (t) =>
+        ['READY', 'PENDING', 'SHORT'].includes(t.status) &&
+        (t.chatId ? String(t.chatId) === String(chatId) : isMainOpsChat)
+    );
+    const cryptoSlip = parseUsdtCryptoSlip(ocrRaw, {
+      isThaiSlipQr: Boolean(qrInfo?.isThaiSlipQr),
+      hasOpenRoomBills,
+      isSenderAdmin: Boolean(isSenderAdmin),
+    });
+
+    if (cryptoSlip.isUsdtSlip && cryptoSlip.usdtAmount > 0) {
+      const usdtVal = cryptoSlip.usdtAmount;
+      const network = cryptoSlip.network;
+      const txHash = cryptoSlip.txHash;
+      const toAddress = cryptoSlip.toAddress;
+
+      // 1) Outgoing USDT Withdrawal / Payout Slip (เช่น สลิปถอน Binance -139 USDT) -> ตัดบิล / บันทึกยอดส่งออก (ห้ามบวกเงินบาทเข้า!)
+      if (cryptoSlip.direction === 'OUT') {
+        if (txHash) {
+          const existingHashTx = state.transactions.find(
+            (t) => t.status !== 'REJECTED' && (t.txHash === txHash || String(t.fingerprint || '').includes(txHash))
+          );
+          if (existingHashTx) {
+            return {
+              kind: 'dup',
+              handled: 'usdt-slip-dup',
+              duplicateOf: existingHashTx.id,
+              card: CE_TEMPLATES.DUPLICATE({
+                id: existingHashTx.id,
+                thb: existingHashTx.thb || Math.round(usdtVal * roomRate),
+                usdt: usdtVal,
+                slip_time: existingHashTx.slipDate || formatThaiSlipDateTime(),
+              }),
+              event: 'webhook-usdt-slip-dup',
+              replyMarkup: rateAndSummaryKeyboard(),
+              item: { id: existingHashTx.id, thb: 0, usdt: usdtVal, bank: network, status: 'DUPLICATE' },
+            };
+          }
+        }
+
+        const matchedCustChat = toAddress ? findRoomChatIdByCustomerWallet(toAddress) : null;
+        const settleChatId = isMainOpsChat && matchedCustChat ? matchedCustChat : chatId;
+        const settleRoom = getRoom(state, settleChatId);
+        const settleRate = Number(settleRoom.rate || roomRate || 34.0);
+        const isMainSettle = String(settleChatId || '') === String(CFG.integrations.telegram.chatId || '');
+        const thbEq = Math.round(usdtVal * settleRate);
+
+        const openBills = state.transactions.filter(
+          (t) =>
+            ['READY', 'PENDING', 'SHORT'].includes(t.status) &&
+            (t.chatId ? String(t.chatId) === String(settleChatId) : isMainSettle)
         );
+        const exact = openBills.find(
+          (t) => Math.abs(Number(t.usdtExpected || 0) - Number(t.usdtSent || 0) - usdtVal) <= 0.5
+        );
+        const targets = exact ? [exact] : [...openBills].reverse();
+        let left = usdtVal;
+        const settledTxs = [];
+        const partialTxs = [];
+
+        for (const tx of targets) {
+          if (left <= 0.005) break;
+          const need = Math.max(0, Number((Number(tx.usdtExpected || 0) - Number(tx.usdtSent || 0)).toFixed(2)));
+          if (need <= 0) continue;
+          const take = exact ? need : Number(Math.min(left, need).toFixed(2));
+          tx.usdtSent = Number((Number(tx.usdtSent || 0) + take).toFixed(2));
+          if (txHash) tx.txHash = txHash;
+          tx.settlements = [
+            ...(tx.settlements || []),
+            { id: `OUT-${Date.now().toString(36).slice(-4).toUpperCase()}`, usdt: take, time: nowHHMM() },
+          ];
+          left = Number((left - take).toFixed(2));
+          if (Number(tx.usdtExpected || 0) - tx.usdtSent <= 0.005) {
+            tx.usdtSent = tx.usdtExpected;
+            tx.status = 'SETTLED';
+            tx.settledAtMs = Date.now();
+            tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
+            if (operator) tx.operator = operator;
+            stalledMonitor.clearAlert(tx.id);
+            stalledEscalator.clear(tx.id);
+            tx.notes = `◈ CE VISION ✓ · ตัดบิลด้วยสลิปโอนเหรียญออก (-${fmtNum(usdtVal)} USDT · ${network})`;
+            settledTxs.push(tx);
+          } else {
+            tx.status = 'PENDING';
+            tx.notes = `◈ CE VISION ✓ · โอนเหรียญออกบางส่วน (-${fmtNum(take)} USDT · ${network})`;
+            partialTxs.push(tx);
+          }
+        }
+
+        let outTx = null;
+        if (left > 0.005) {
+          const maxExisting = state.transactions.reduce((m, t) => {
+            const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
+            return n > m ? n : m;
+          }, state.live ? 0 : 45);
+          const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
+          state.txSeq = nextNum;
+          outTx = {
+            id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
+            thb: 0,
+            usdtExpected: 0,
+            usdtSent: left,
+            rate: settleRate,
+            chatId: settleChatId,
+            roomTitle: settleRoom.title,
+            operator: operator || settleRoom.title || 'ADMIN',
+            bank: network,
+            account: toAddress
+              ? `${toAddress.slice(0, 6)}…${toAddress.slice(-4)}`
+              : txHash
+              ? `${txHash.slice(0, 10)}…`
+              : '-',
+            txHash: txHash || undefined,
+            sender: operator || 'ADMIN',
+            time: nowHHMM(),
+            createdAtMs: Date.now(),
+            settledAtMs: Date.now(),
+            slipDate: formatThaiSlipDateTime(),
+            dateMismatch: false,
+            status: 'SETTLED',
+            isOutgoingPayout: true,
+            confidence: Number(ocr.confidence || 95),
+            fingerprint: `USDT-OUT-${usdtVal}-${network}-${txHash || imgGuardKey}`,
+            settlements: [{ id: `OUT-${Date.now().toString(36).slice(-4).toUpperCase()}`, usdt: left, time: nowHHMM() }],
+            notes: `◈ CE VISION ✓ · โอนเหรียญออก -${fmtNum(usdtVal)} USDT (${network})`,
+          };
+          state.transactions.unshift(outTx);
+        }
+
+        const primaryTx = settledTxs[0] || outTx || partialTxs[0];
+        crossRoomGuard.checkAndRegister(
+          {
+            key: imgGuardKey,
+            txId: primaryTx?.id || '-',
+            room: roomLabel,
+            seenAtText: formatThaiSlipDateTime(),
+            thb: 0,
+            usdt: usdtVal,
+          },
+          roomLabel
+        );
+        state.slipGuardRecords = crossRoomGuard.exportRecords(500);
+        saveState(state);
+
+        const totals = getRoomDailyTotals(settleChatId);
+        const card = withDailyTotalsCard(
+          buildUsdtOutgoingSettledCard({
+            roomLabel: liveRoomLabelFor(settleChatId),
+            usdtAmount: usdtVal,
+            thbEquivalent: thbEq,
+            rate: settleRate,
+            network,
+            toAddress,
+            txHash,
+            settledIds: settledTxs.map((t) => t.id),
+            partialIds: partialTxs.map((t) => t.id),
+            isPendingChain: cryptoSlip.isPendingChain,
+            slipTime: formatThaiSlipDateTime(),
+          }),
+          settleChatId
+        );
+
         return {
           kind: 'ok',
-          handled: 'usdt-slip-ocr',
+          handled: 'usdt-slip-outgoing',
           isUsdtSlip: true,
-          usdtSlip: { usdt: usdtVal, thb: thbEq, rate: roomRate, network, txHash },
+          usdtSlip: {
+            direction: 'OUT',
+            usdt: usdtVal,
+            thb: thbEq,
+            rate: settleRate,
+            network,
+            txHash,
+            isPendingChain: cryptoSlip.isPendingChain,
+            ...totals,
+          },
           imgBuf,
-          tx: newTx,
+          tx: primaryTx,
+          settleChatId,
+          touchedBills: [...settledTxs, ...partialTxs],
           card,
-          event: 'webhook-usdt-slip-ocr',
-          replyMarkup: keyboardForStatus(newTx.status, newTx.id),
+          event: 'webhook-usdt-slip-outgoing',
+          replyMarkup: rateAndSummaryKeyboard(),
         };
       }
+
+      // 2) Explicit Incoming USDT Deposit Slip (+USDT / รายละเอียดการฝาก)
+      const thbEq = Math.round(usdtVal * roomRate);
+      const maxExisting = state.transactions.reduce((m, t) => {
+        const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
+        return n > m ? n : m;
+      }, state.live ? 0 : 45);
+      const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
+      state.txSeq = nextNum;
+      const newTx = {
+        id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
+        thb: thbEq,
+        usdtExpected: usdtVal,
+        usdtSent: 0,
+        rate: roomRate,
+        chatId,
+        roomTitle: room.title,
+        operator: operator || room.title || '',
+        bank: network,
+        account: txHash ? `${txHash.slice(0, 12)}…` : toAddress ? `${toAddress.slice(0, 6)}…${toAddress.slice(-4)}` : '-',
+        sender: 'CRYPTO',
+        time: nowHHMM(),
+        createdAtMs: Date.now(),
+        slipDate: formatThaiSlipDateTime(),
+        dateMismatch: false,
+        status: 'READY',
+        confidence: Number(ocr.confidence || 95),
+        fingerprint: `USDT-IN-${usdtVal}-${network}-${txHash || imgGuardKey}`,
+        settlements: [],
+        notes: `◈ CE VISION ✓ · รับฝากเหรียญ USDT (${network})`,
+      };
+      crossRoomGuard.checkAndRegister(
+        { key: imgGuardKey, txId: newTx.id, room: roomLabel, seenAtText: formatThaiSlipDateTime(), thb: thbEq, usdt: usdtVal },
+        roomLabel
+      );
+      state.slipGuardRecords = crossRoomGuard.exportRecords(500);
+      state.transactions.unshift(newTx);
+      saveState(state);
+      const totals = getRoomDailyTotals(chatId);
+      const card = withDailyTotalsCard(
+        CE_TEMPLATES.OCR_READY({
+          id: newTx.id,
+          room: liveRoomLabelFor(chatId),
+          thb: thbEq,
+          rate: roomRate,
+          usdt: usdtVal,
+          usdt_sent: 0,
+          usdt_outstanding: usdtVal,
+          bank: network,
+          account: newTx.account,
+          slip_time: newTx.slipDate,
+          ...totals,
+        }),
+        chatId
+      );
+      return {
+        kind: 'ok',
+        handled: 'usdt-slip-ocr',
+        isUsdtSlip: true,
+        usdtSlip: { direction: 'IN', usdt: usdtVal, thb: thbEq, rate: roomRate, network, txHash, ...totals },
+        imgBuf,
+        tx: newTx,
+        card,
+        event: 'webhook-usdt-slip-ocr',
+        replyMarkup: keyboardForStatus(newTx.status, newTx.id),
+      };
     }
     const parsed = parseThaiSlipText(ocr.text, ocr.confidence, roomPin?.code || '');
     if (!parsed.thb || parsed.thb <= 0) {
@@ -1649,33 +1897,53 @@ async function flushSlipBatch(chatId, slips) {
 
   // 1 ใบ → การ์ดเดี่ยวเหมือนเดิม
   if (slips.length === 1) {
-    const o = await analyzeSlip({ fileId: slips[0].fileId, chatId, operator: slips[0].operator });
+    const o = await analyzeSlip({
+      fileId: slips[0].fileId,
+      chatId,
+      operator: slips[0].operator,
+      isSenderAdmin: slips[0].isSenderAdmin,
+    });
+    if (Array.isArray(o.touchedBills) && o.touchedBills.length > 0) {
+      for (const b of o.touchedBills) {
+        void syncBillCardInChat(b);
+      }
+    }
     if (o.kind === 'ok' && o.isUsdtSlip && o.tx && LIVE_BANNER_MODE !== 'off') {
       try {
+        const isOut = o.usdtSlip.direction === 'OUT';
+        const targetRoomChat = o.settleChatId || chatId;
         const usdtInput = {
           txId: o.tx.id,
-          room: liveRoomTag(liveRoomLabelFor(chatId)),
+          room: liveRoomTag(liveRoomLabelFor(targetRoomChat)),
           usdt: o.usdtSlip.usdt,
           rate: o.usdtSlip.rate,
           thb: o.usdtSlip.thb,
           network: o.usdtSlip.network,
           txHash: o.usdtSlip.txHash,
+          direction: o.usdtSlip.direction,
+          todayInThb: o.usdtSlip.todayInThb,
+          todaySentUsdt: o.usdtSlip.todaySentUsdt,
+          todayNetPendingUsdt: o.usdtSlip.todayNetPendingUsdt,
           slipImageBuffer: o.imgBuf,
         };
-        const poster = livePosterPath('OCR_RESULT');
+        const poster = isOut ? stepPosterPath('SETTLED') : livePosterPath('OCR_RESULT');
         const rendered =
           LIVE_BANNER_MODE === 'png'
             ? { buffer: await renderUsdtSlipOcrBanner(usdtInput, poster), format: 'png' }
             : await renderUsdtSlipOcrMp4(usdtInput, LIVE_MEDIA_DIR, poster);
-        await sendTelegramLiveBanner(CFG, {
+        const sent = await sendTelegramLiveBanner(CFG, {
           buffer: rendered.buffer,
           format: rendered.format,
           caption: o.card.text,
-          event: 'usdt-slip-ocr',
+          event: isOut ? 'usdt-slip-outgoing' : 'usdt-slip-ocr',
           overrideChatId: chatId,
           replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
-          semantic: 'ocr_ready',
+          semantic: isOut ? 'settled' : 'ocr_ready',
         });
+        if (!isOut && o.tx && sent?.messageId) {
+          o.tx.cardMessageId = sent.messageId;
+          saveState(state);
+        }
         return;
       } catch (err) {
         console.warn('[usdt-slip-ocr] render failed:', err?.message || err);
@@ -1683,26 +1951,42 @@ async function flushSlipBatch(chatId, slips) {
     }
     if (o.kind === 'ok' && o.tx && o.tx.status === 'READY') {
       // อ่านสลิปสำเร็จ → OCR_RESULT Giant Hero-Number + ภาพสลิปจริงบน Cinema MP4
-      await sendLiveBannerCard({ ...liveTxData('OCR_RESULT', o.tx, liveRoomLabelFor(chatId)), slipImageBuffer: o.imgBuf }, o.card, {
-        chatId,
-        replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
-        event: o.event,
-        semantic: 'ocr_ready',
-      });
+      const sent = await sendLiveBannerCard(
+        { ...liveTxData('OCR_RESULT', o.tx, liveRoomLabelFor(chatId), chatId), slipImageBuffer: o.imgBuf },
+        o.card,
+        {
+          chatId,
+          replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
+          event: o.event,
+          semantic: 'ocr_ready',
+        }
+      );
+      if (sent?.messageId) {
+        o.tx.cardMessageId = sent.messageId;
+        saveState(state);
+      }
       return;
     }
-    if (o.kind === 'ok' && o.tx && LIVE_BANNER_MODE !== 'off') {
+    if (o.kind === 'ok' && o.tx && !o.isUsdtSlip && LIVE_BANNER_MODE !== 'off') {
       const stepKind = o.tx.status === 'MISMATCH' ? 'ALERT' : 'REVIEW';
-      await sendGiantStepCard(stepKind, o.tx, o.card, {
+      const sent = await sendGiantStepCard(stepKind, o.tx, o.card, {
         chatId,
         replyMarkup: o.replyMarkup ?? rateAndSummaryKeyboard(),
         event: o.event,
         semantic: 'none',
         slipImageBuffer: o.imgBuf,
       });
+      if (sent?.messageId) {
+        o.tx.cardMessageId = sent.messageId;
+        saveState(state);
+      }
       return;
     }
-    await send(o.card, o.event, o.replyMarkup ?? rateAndSummaryKeyboard());
+    const sent = await send(o.card, o.event, o.replyMarkup ?? rateAndSummaryKeyboard());
+    if (o.tx && !o.tx.isOutgoingPayout && sent?.messageId) {
+      o.tx.cardMessageId = sent.messageId;
+      saveState(state);
+    }
     return;
   }
 
@@ -1718,7 +2002,15 @@ async function flushSlipBatch(chatId, slips) {
 
   const entries = [];
   for (let i = 0; i < slips.length; i++) {
-    const o = await analyzeSlip({ fileId: slips[i].fileId, chatId, operator: slips[i].operator });
+    const o = await analyzeSlip({
+      fileId: slips[i].fileId,
+      chatId,
+      operator: slips[i].operator,
+      isSenderAdmin: slips[i].isSenderAdmin,
+    });
+    if (Array.isArray(o.touchedBills) && o.touchedBills.length > 0) {
+      for (const b of o.touchedBills) void syncBillCardInChat(b);
+    }
     if (o.tx) entries.push({ txId: o.tx.id });
     else if (o.item) entries.push({ item: o.item });
     else entries.push({ item: { id: `#${i + 1}`, thb: 0, usdt: 0, bank: '', status: 'FAILED', note: o.note || 'อ่านสลิปไม่สำเร็จ' } });
@@ -3148,6 +3440,7 @@ const server = http.createServer(async (req, res) => {
             }
             tx.notes = `โอนเหรียญครบสมบูรณ์ผ่านคิวรวม /pending โดย ${cbActor || 'Admin'} (SETTLED)`;
             saveState(state);
+            void syncBillCardInChat(tx);
 
             const txRoomLabel = tx.chatId
               ? liveRoomTag(liveRoomLabelFor(tx.chatId))
@@ -3356,6 +3649,7 @@ const server = http.createServer(async (req, res) => {
           const { preview } = entry;
           const { parsed } = preview;
           const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
+          const touchedQcmdBills = [];
           if (parsed.type === 'SET_RATE') {
             room.rate = Number(parsed.amount.toFixed(4));
             room.rateMode = 'manual';
@@ -3364,7 +3658,7 @@ const server = http.createServer(async (req, res) => {
               state.rateMode = 'manual';
             }
           } else if (parsed.type === 'ADJUST_USDT' && parsed.sign < 0) {
-            // FIFO ตัดยอด / settle บิลค้างในห้องนี้
+            // FIFO ตัดยอด / settle บิลค้างในห้องนี้ + หากไม่มีบิลค้างหรือส่งเกิน ให้บันทึกยอดส่งออก USDT สะสมทันที
             let left = parsed.amount;
             const roomActive = state.transactions
               .filter((t) => ['READY', 'PENDING', 'SHORT'].includes(t.status) && (t.chatId ? String(t.chatId) === String(cbChatId) : isMainOpsCb))
@@ -3383,12 +3677,45 @@ const server = http.createServer(async (req, res) => {
                 tx.settledAtMs = Date.now();
                 tx.duration = tx.createdAtMs ? formatSlaDuration(tx.createdAtMs, tx.settledAtMs) : undefined;
                 stalledMonitor.clearAlert(tx.id);
-          stalledEscalator.clear(tx.id);
+                stalledEscalator.clear(tx.id);
                 tx.notes = `ตัดยอดด่วน (-${parsed.amount} USDT) · SETTLED`;
               } else {
                 tx.status = 'PENDING';
                 tx.notes = `ตัดยอดด่วนบางส่วน (${take} USDT)`;
               }
+              touchedQcmdBills.push(tx);
+            }
+            if (left > 0.005) {
+              const maxExisting = state.transactions.reduce((m, t) => {
+                const n = Number(String(t.id).match(/(\d+)$/)?.[1] || 0);
+                return n > m ? n : m;
+              }, state.live ? 0 : 45);
+              const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
+              state.txSeq = nextNum;
+              state.transactions.unshift({
+                id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
+                thb: 0,
+                usdtExpected: 0,
+                usdtSent: left,
+                rate: preview.rate,
+                chatId: cbChatId,
+                roomTitle: room.title,
+                operator: cbActor,
+                bank: 'MANUAL',
+                account: '-',
+                sender: cbActor,
+                time: nowHHMM(),
+                createdAtMs: Date.now(),
+                settledAtMs: Date.now(),
+                slipDate: formatThaiSlipDateTime(),
+                dateMismatch: false,
+                status: 'SETTLED',
+                isOutgoingPayout: true,
+                confidence: 100,
+                fingerprint: `QCMD-${actionId}`,
+                settlements: [{ id: `SE-Q${Date.now().toString(36).slice(-4)}`, usdt: left, time: nowHHMM() }],
+                notes: `คำสั่งด่วน ${parsed.raw}${parsed.note ? ' · ' + parsed.note : ''}`,
+              });
             }
           } else {
             const maxExisting = state.transactions.reduce((m, t) => {
@@ -3398,11 +3725,11 @@ const server = http.createServer(async (req, res) => {
             const nextNum = Math.max(Number(state.txSeq) || 0, maxExisting) + 1;
             state.txSeq = nextNum;
             const isThb = parsed.type === 'ADJUST_THB';
-            const thbAmt = isThb ? parsed.amount : preview.equivalentAmount;
+            const thbAmt = isThb ? parsed.amount : 0;
             const usdtAmt = isThb ? preview.equivalentAmount : parsed.amount;
             state.transactions.unshift({
               id: `#CE-2026-A${String(nextNum).padStart(3, '0')}`,
-              thb: parsed.sign * thbAmt,
+              thb: isThb ? parsed.sign * thbAmt : 0,
               usdtExpected: parsed.sign > 0 ? usdtAmt : 0,
               usdtSent: parsed.sign < 0 ? usdtAmt : 0,
               rate: preview.rate,
@@ -3424,9 +3751,16 @@ const server = http.createServer(async (req, res) => {
             });
           }
           saveState(state);
+          for (const b of touchedQcmdBills) {
+            void syncBillCardInChat(b);
+          }
           if (parsed.sign > 0 && parsed.type === 'ADJUST_THB') maybeAlertPinLimit(cbChatId);
           const newRemaining = getRoomRemainingUsdt(cbChatId);
-          const committedText = buildQuickAdjustCommittedText(preview, newRemaining);
+          const baseCommitted = buildQuickAdjustCommittedText(preview, newRemaining);
+          const committedText =
+            parsed.type === 'SET_RATE'
+              ? baseCommitted
+              : withDailyTotalsCard({ text: baseCommitted, parse_mode: 'HTML' }, cbChatId).text;
           await answerCallbackQuery(CFG, cb.id, '✅ บันทึกสำเร็จ');
           const edited = await updateCardInPlace(cbChatId, cbMsgId, committedText, { inline_keyboard: [] });
           return sendJson(res, 200, { ok: true, handled: 'cb-qcmd-ok', newRemaining, edited });
@@ -4176,9 +4510,11 @@ const server = http.createServer(async (req, res) => {
           : docImgFileId;
       if (photoFileId && tgToken) {
         // Collect slips sent back-to-back in the same room (window ≈ 3s) → 1 card (single) or 1 batch card (2+)
+        const senderIsAdmin = await isMsgAdmin();
         slipCollector.push(chatId, {
           fileId: photoFileId,
           operator: msg?.from?.first_name || msg?.from?.username || room.title || '',
+          isSenderAdmin: senderIsAdmin,
         });
         return sendJson(res, 200, { ok: true, handled: 'slip-batched' });
       }
@@ -4266,9 +4602,25 @@ const server = http.createServer(async (req, res) => {
           }
           pendingQuickCommands.set(actionId, { preview, chatId, createdAt: Date.now() });
           const card = buildQuickAdjustConfirmCard(preview);
+          let previewText = card.text;
+          if (quickParsed.type === 'ADJUST_USDT' && quickParsed.sign < 0) {
+            const recentSameOut = state.transactions.find(
+              (t) =>
+                t.status === 'SETTLED' &&
+                (t.chatId ? String(t.chatId) === String(chatId) : isMainOpsChat) &&
+                Date.now() - Number(t.settledAtMs || t.createdAtMs || 0) <= 3 * 60 * 1000 &&
+                Math.abs(Number(t.usdtSent || 0) - quickParsed.amount) <= 0.01
+            );
+            if (recentSameOut) {
+              previewText = previewText.replace(
+                '◈ <i>CE VAULT · Automated OTC Desk</i>',
+                `<blockquote>⚠️ <b>พบรายการโอนออก -${fmtNum(quickParsed.amount)} USDT (${escapeHtml(recentSameOut.id)}) เพิ่งบันทึกเมื่อสักครู่</b>\n<i>หากเป็นยอดเดียวกับสลิปที่เพิ่งส่ง กรุณากด <b>✕ ยกเลิก</b> เพื่อป้องกันการตัดยอดซ้ำ</i></blockquote>\n◈ <i>CE VAULT · Automated OTC Desk</i>`
+              );
+            }
+          }
           const sent = await sendTelegramPayload(
             CFG,
-            { text: card.text, parse_mode: 'HTML' },
+            { text: previewText, parse_mode: 'HTML' },
             { event: 'quick-cmd-preview', overrideChatId: chatId, replyMarkup: card.reply_markup }
           );
           return sendJson(res, 200, { ok: true, handled: 'quick-cmd-preview', actionId, type: quickParsed.type, sent });
@@ -4325,6 +4677,9 @@ const server = http.createServer(async (req, res) => {
             }
           }
           saveState(state);
+          for (const b of settledList) {
+            void syncBillCardInChat(b);
+          }
 
           const primaryTx = settledList[0] || targets[0];
           const text = [
@@ -5459,6 +5814,9 @@ const walletTimer = setInterval(async () => {
         }
       }
       saveState(state);
+      for (const b of settledList) {
+        void syncBillCardInChat(b);
+      }
 
       const roomLabel = liveRoomLabelFor(targetChat);
       const card = buildAutoWalletTransferCard({
