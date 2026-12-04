@@ -2580,7 +2580,16 @@ function serveStatic(pathname, res) {
       file = path.join(STATIC_DIR, 'index.html');
     }
   }
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+  const ext = path.extname(file);
+  const cacheHeader = pathname.startsWith('/assets/')
+    ? 'public, max-age=31536000, immutable'
+    : ext === '.html'
+      ? 'no-cache'
+      : 'public, max-age=86400';
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': cacheHeader,
+  });
   fs.createReadStream(file).pipe(res);
 }
 

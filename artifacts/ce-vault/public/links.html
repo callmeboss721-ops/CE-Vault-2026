@@ -3,36 +3,26 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#080a0f" />
-  <title>CE EMPIRE · ศูนย์รวมลิงก์อย่างเป็นทางการ (Official Link Hub)</title>
-  <meta name="description" content="ศูนย์รวมลิงก์อย่างเป็นทางการ CE EMPIRE — สมัครสมาชิก VIP, ติดต่อบอทอัตโนมัติ @Razen_7xbot, เช็คเรทสด THB ⇄ USDT, แจ้งสลิปโอนเงิน, ออกบัตรสมาชิกดิจิทัล และทางลัดสำหรับทีมงาน" />
-  <meta property="og:title" content="CE EMPIRE · ศูนย์รวมลิงก์อย่างเป็นทางการ" />
-  <meta property="og:description" content="สมัครสมาชิก VIP · เช็คเรทสด THB ⇄ USDT · แจ้งสลิปอัตโนมัติ · ติดต่อฝ่ายบริการ 24 ชม." />
+  <meta name="theme-color" content="#080b12" />
+  <title>CE EMPIRE · รวมลิงก์หลัก (Official Link Hub)</title>
+  <meta name="description" content="รวมลิงก์หลักอย่างเป็นทางการ CE EMPIRE — สมัครสมาชิก VIP, บอทอัตโนมัติ @Razen_7xbot, แจ้งสลิปโอนเงิน, เช็คเรทสด THB ⇄ USDT และทางลัดทีมงาน" />
+  <meta property="og:title" content="CE EMPIRE · รวมลิงก์หลักอย่างเป็นทางการ" />
+  <meta property="og:description" content="สมัครสมาชิก VIP · เช็คเรทสด THB ⇄ USDT · แจ้งสลิปอัตโนมัติ · บอท @Razen_7xbot" />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="/assets/summary-banner.png" />
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --c: #3fe0ff;
       --g: #d4af37;
       --gold-soft: #f0d78c;
-      --gold-deep: #9c771c;
       --emerald: #2ed573;
-      --bg-base: #07090e;
-      --surface-1: rgba(15, 20, 31, 0.86);
-      --surface-2: rgba(21, 28, 43, 0.92);
-      --surface-staff: rgba(13, 18, 28, 0.82);
-      --text-primary: #f7f4ec;
-      --text-secondary: rgba(247, 244, 236, 0.68);
-      --text-muted: rgba(247, 244, 236, 0.46);
-      --hairline: rgba(255, 255, 255, 0.08);
-      --hairline-gold: rgba(212, 175, 55, 0.28);
-      --radius-lg: 18px;
-      --radius-md: 14px;
-      --radius-sm: 10px;
+      --bg: #080b12;
+      --card: #101623;
+      --card-hover: #151d2e;
+      --text-1: #f6f4ee;
+      --text-2: rgba(246, 244, 238, 0.66);
+      --text-3: rgba(246, 244, 238, 0.44);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-gold: rgba(212, 175, 55, 0.34);
     }
 
     *, *::before, *::after {
@@ -44,17 +34,11 @@
       margin: 0;
       padding: 0;
       min-height: 100vh;
-      font-family: 'Noto Sans Thai', 'Space Grotesk', system-ui, -apple-system, sans-serif;
-      background-color: var(--bg-base);
-      background-image:
-        radial-gradient(ellipse 75% 48% at 50% 0%, rgba(212, 175, 55, 0.13) 0%, rgba(10, 14, 23, 0.88) 62%, rgba(7, 9, 14, 0.99) 100%),
-        url('/ui/vault-bg.webp');
-      background-size: cover;
-      background-position: center top;
-      background-attachment: fixed;
-      color: var(--text-primary);
-      line-height: 1.5;
-      overflow-x: hidden;
+      font-family: system-ui, -apple-system, 'Noto Sans Thai', sans-serif;
+      background-color: var(--bg);
+      background-image: radial-gradient(ellipse 80% 42% at 50% 0%, rgba(212, 175, 55, 0.11) 0%, rgba(8, 11, 18, 0) 70%);
+      color: var(--text-1);
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
 
@@ -72,1123 +56,600 @@
       outline-offset: 2px;
     }
 
-    /* ── ANNOUNCEMENT BAR ── */
-    .hub-notice-bar {
-      background: linear-gradient(90deg, rgba(12, 10, 6, 0.96) 0%, rgba(28, 22, 9, 0.94) 50%, rgba(12, 10, 6, 0.96) 100%);
-      border-bottom: 1px solid rgba(212, 175, 55, 0.26);
-      overflow: hidden;
-      white-space: nowrap;
-      padding: 7px 0;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--gold-soft);
-    }
-
-    .hub-notice-track {
-      display: inline-block;
-      animation: noticeScroll 30s linear infinite;
-    }
-
-    .hub-notice-track span {
-      display: inline-block;
-      padding-right: 64px;
-    }
-
-    @keyframes noticeScroll {
-      0% { transform: translateX(0); }
-      100% { transform: translateX(-50%); }
-    }
-
-    /* ── SHELL ── */
-    .hub-shell {
-      max-width: 620px;
+    .shell {
+      max-width: 540px;
       margin: 0 auto;
-      padding: 22px 16px calc(44px + env(safe-area-inset-bottom));
+      padding: 18px 15px calc(36px + env(safe-area-inset-bottom));
     }
 
-    /* ── TOP UTILITY ROW ── */
-    .hub-utility-row {
+    /* ── TOP BAR ── */
+    .topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      margin-bottom: 20px;
+      margin-bottom: 16px;
     }
 
-    .hub-status-indicator {
-      display: inline-flex;
+    .brand {
+      display: flex;
       align-items: center;
-      gap: 7px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-secondary);
-      padding: 6px 12px;
-      border-radius: 999px;
-      background: rgba(15, 20, 31, 0.72);
-      border: 1px solid var(--hairline);
+      gap: 11px;
+      min-width: 0;
     }
 
-    .hub-live-dot {
-      width: 7px;
-      height: 7px;
+    .brand-logo {
+      width: 46px;
+      height: 46px;
       border-radius: 50%;
-      background: var(--emerald);
-      box-shadow: 0 0 8px rgba(46, 213, 115, 0.65);
+      object-fit: cover;
+      border: 1.5px solid var(--g);
+      background: #0c1019;
       flex-shrink: 0;
     }
 
-    .hub-utility-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .hub-util-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 7px 12px;
-      border-radius: 999px;
-      border: 1px solid rgba(212, 175, 55, 0.3);
-      background: rgba(18, 23, 35, 0.85);
-      color: var(--text-primary);
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-      transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
-    }
-
-    .hub-util-btn:hover {
-      background: rgba(28, 35, 52, 0.95);
-      border-color: rgba(240, 215, 140, 0.55);
-    }
-
-    .hub-util-btn:active {
-      transform: scale(0.97);
-    }
-
-    /* ── PROFILE / BRAND HERO ── */
-    .hub-hero {
-      text-align: center;
-      padding: 6px 8px 20px;
-    }
-
-    .hub-avatar-ring {
-      position: relative;
-      width: 84px;
-      height: 84px;
-      margin: 0 auto 14px;
-      border-radius: 50%;
-      padding: 3px;
-      background: linear-gradient(145deg, #f6e39c 0%, #d4af37 48%, #7d5c12 100%);
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
-    }
-
-    .hub-avatar-ring img {
-      width: 100%;
-      height: 100%;
-      border-radius: 50%;
-      object-fit: cover;
-      display: block;
-      background: #0c1018;
-      border: 2px solid #090c12;
-    }
-
-    .hub-verified-seal {
-      position: absolute;
-      right: -2px;
-      bottom: -2px;
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      background: linear-gradient(180deg, #f5df91 0%, #c99d2c 100%);
-      border: 2px solid #080a0f;
-      color: #161004;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
-    }
-
-    .hub-title {
+    .brand h1 {
       margin: 0;
-      font-family: 'Space Grotesk', 'Noto Sans Thai', sans-serif;
-      font-size: clamp(24px, 5vw, 30px);
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      color: var(--text-primary);
-      line-height: 1.2;
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      line-height: 1.15;
     }
 
-    .hub-subtitle {
-      margin: 7px auto 0;
-      max-width: 460px;
-      font-size: 13.5px;
-      font-weight: 500;
-      color: var(--text-secondary);
-    }
-
-    /* ── LIVE RATE & INSTANT CONVERTER PANEL ── */
-    .hub-rate-panel {
-      background-color: var(--surface-1);
-      background-image:
-        linear-gradient(180deg, rgba(24, 31, 46, 0.88) 0%, rgba(12, 16, 25, 0.95) 100%),
-        url('/ui/card-obsidian.webp');
-      background-size: cover;
-      border: 1px solid var(--hairline-gold);
-      border-radius: var(--radius-lg);
-      padding: 15px 16px;
-      margin-bottom: 18px;
-      box-shadow: inset 0 1px 0 rgba(255, 245, 214, 0.12), 0 14px 32px rgba(0, 0, 0, 0.42);
-    }
-
-    .hub-rate-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--hairline);
-    }
-
-    .hub-rate-label {
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--gold-soft);
-      letter-spacing: 0.02em;
-    }
-
-    .hub-rate-value-row {
-      display: flex;
-      align-items: baseline;
-      gap: 7px;
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text-2);
       margin-top: 2px;
     }
 
-    .hub-rate-number {
-      font-family: 'Space Grotesk', monospace;
-      font-size: 24px;
+    .top-actions {
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .pill-btn {
+      padding: 7px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-gold);
+      background: var(--card);
+      color: var(--gold-soft);
+      font-size: 12px;
       font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+    }
+
+    .pill-btn:hover {
+      background: var(--card-hover);
+    }
+
+    /* ── COMPACT LIVE RATE & QUICK CALCULATOR ── */
+    .rate-box {
+      background: var(--card);
+      border: 1px solid var(--border-gold);
+      border-radius: 15px;
+      padding: 13px 14px;
+      margin-bottom: 18px;
+    }
+
+    .rate-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .rate-main {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+
+    .rate-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-2);
+    }
+
+    .rate-num {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 21px;
+      font-weight: 800;
       font-variant-numeric: tabular-nums;
       color: var(--c);
-      line-height: 1.1;
     }
 
-    .hub-rate-unit {
-      font-size: 12px;
+    .rate-unit {
+      font-size: 11.5px;
+      color: var(--text-2);
       font-weight: 600;
-      color: var(--text-secondary);
     }
 
-    .hub-rate-meta {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 4px;
-    }
-
-    .hub-bank-tag {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
+    .bank-chip {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
       border-radius: 999px;
       background: rgba(46, 213, 115, 0.12);
-      border: 1px solid rgba(46, 213, 115, 0.34);
+      border: 1px solid rgba(46, 213, 115, 0.3);
       color: #8bf0b5;
-      font-size: 11.5px;
-      font-weight: 700;
     }
 
-    .hub-refresh-btn {
-      background: transparent;
-      border: none;
-      color: var(--text-muted);
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-      padding: 2px 4px;
-      transition: color 0.15s ease;
-    }
-
-    .hub-refresh-btn:hover {
-      color: var(--gold-soft);
-    }
-
-    /* Instant Converter Row */
-    .hub-calc-row {
+    .calc-grid {
       display: grid;
-      grid-template-columns: 1fr auto 1fr auto;
+      grid-template-columns: 1fr auto 1fr;
       align-items: center;
       gap: 8px;
-      padding-top: 12px;
     }
 
-    .hub-calc-box {
+    .calc-field {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      background: rgba(7, 10, 16, 0.78);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: var(--radius-sm);
       padding: 7px 10px;
+      border-radius: 10px;
+      background: #090d15;
+      border: 1px solid var(--border);
     }
 
-    .hub-calc-box:focus-within {
-      border-color: rgba(63, 224, 255, 0.55);
+    .calc-field:focus-within {
+      border-color: rgba(63, 224, 255, 0.5);
     }
 
-    .hub-calc-input {
+    .calc-input {
       width: 100%;
       min-width: 0;
       background: transparent;
       border: none;
-      color: var(--text-primary);
-      font-family: 'Space Grotesk', monospace;
+      outline: none;
+      color: var(--text-1);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 14px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
-      outline: none;
     }
 
-    .hub-calc-Readout {
-      font-family: 'Space Grotesk', monospace;
+    .calc-out {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 14px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
       color: var(--gold-soft);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      cursor: pointer;
     }
 
-    .hub-calc-curr {
+    .calc-curr {
       font-size: 11px;
       font-weight: 700;
-      color: var(--text-muted);
+      color: var(--text-3);
       flex-shrink: 0;
     }
 
-    .hub-calc-arrow {
-      font-size: 13px;
-      color: var(--text-muted);
-      user-select: none;
-    }
-
-    .hub-calc-copy {
-      padding: 7px 10px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--hairline);
-      background: rgba(255, 255, 255, 0.05);
-      color: var(--text-secondary);
-      font-size: 11.5px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background-color 0.15s ease, color 0.15s ease;
-    }
-
-    .hub-calc-copy:hover {
-      background: rgba(212, 175, 55, 0.16);
-      color: var(--gold-soft);
-    }
-
-    /* ── AUDIENCE FILTER TABS ── */
-    .hub-filter-bar {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-      padding: 5px;
-      background: rgba(12, 16, 25, 0.86);
-      border: 1px solid var(--hairline);
-      border-radius: 13px;
+    /* ── ESSENTIAL LINK SECTIONS ── */
+    .sec {
       margin-bottom: 20px;
     }
 
-    .hub-filter-btn {
-      padding: 8px 10px;
-      border-radius: 9px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--text-secondary);
-      font-size: 12.5px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: all 0.16s ease;
-    }
-
-    .hub-filter-btn:hover {
-      color: var(--text-primary);
-    }
-
-    .hub-filter-btn.is-active {
-      background: linear-gradient(180deg, rgba(240, 215, 140, 0.2) 0%, rgba(212, 175, 55, 0.1) 100%);
-      border-color: rgba(240, 215, 140, 0.42);
-      color: var(--gold-soft);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
-    }
-
-    /* ── SECTION HEADERS ── */
-    .hub-section {
-      margin-bottom: 26px;
-    }
-
-    .hub-section[hidden] {
-      display: none !important;
-    }
-
-    .hub-section-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 11px;
-      padding: 0 4px;
-    }
-
-    .hub-section-title {
-      margin: 0;
-      font-size: 13px;
+    .sec-title {
+      margin: 0 0 8px;
+      padding: 0 2px;
+      font-size: 12px;
       font-weight: 800;
-      letter-spacing: 0.03em;
-      color: var(--gold-soft);
+      letter-spacing: 0.04em;
       text-transform: uppercase;
+      color: var(--gold-soft);
     }
 
-    .hub-section-title--staff {
+    .sec-title--staff {
       color: var(--c);
     }
 
-    .hub-section-count {
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--text-muted);
-    }
-
-    /* ── LINK STACK & CARDS ── */
-    .hub-link-list {
+    .list {
       display: flex;
       flex-direction: column;
-      gap: 11px;
+      gap: 9px;
     }
 
-    .hub-link-row {
-      position: relative;
+    .item {
       display: flex;
       align-items: stretch;
-      border-radius: var(--radius-md);
-      background-color: var(--surface-2);
-      background-image: linear-gradient(180deg, rgba(26, 34, 51, 0.85) 0%, rgba(14, 19, 30, 0.94) 100%);
-      border: 1px solid var(--hairline);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 20px rgba(0, 0, 0, 0.3);
-      transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.16s ease;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 13px;
       overflow: hidden;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
     }
 
-    .hub-link-row:hover {
-      transform: translateY(-2px);
-      border-color: rgba(240, 215, 140, 0.42);
-      box-shadow: inset 0 1px 0 rgba(255, 245, 214, 0.14), 0 12px 26px rgba(0, 0, 0, 0.44);
+    .item:hover {
+      background: var(--card-hover);
+      border-color: rgba(240, 215, 140, 0.4);
     }
 
-    .hub-link-row:active {
-      transform: translateY(0);
-    }
-
-    /* Featured Primary VIP CTA */
-    .hub-link-row--featured {
-      background-image:
-        linear-gradient(135deg, rgba(54, 41, 12, 0.92) 0%, rgba(23, 20, 15, 0.96) 60%, rgba(15, 20, 31, 0.96) 100%),
-        url('/ui/card-obsidian.webp');
-      background-size: cover;
+    .item--primary {
       border-color: rgba(240, 215, 140, 0.52);
-      box-shadow: inset 0 1px 0 rgba(255, 246, 208, 0.24), 0 12px 28px rgba(0, 0, 0, 0.48);
+      background: linear-gradient(135deg, #1f190c 0%, #101623 70%);
     }
 
-    .hub-link-row--staff {
-      background-color: var(--surface-staff);
-      background-image: linear-gradient(180deg, rgba(19, 26, 40, 0.84) 0%, rgba(11, 15, 24, 0.94) 100%);
-    }
-
-    .hub-link-row--staff:hover {
-      border-color: rgba(63, 224, 255, 0.38);
-    }
-
-    .hub-link-anchor {
+    .item-link {
       flex: 1;
       min-width: 0;
       display: flex;
       align-items: center;
-      gap: 14px;
-      padding: 14px 14px 14px 15px;
+      gap: 12px;
+      padding: 12px 13px;
     }
 
-    .hub-link-icon {
-      width: 46px;
-      height: 46px;
-      border-radius: 12px;
+    .item-ico {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
       object-fit: cover;
       flex-shrink: 0;
       background: #0a0e16;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--border);
     }
 
-    .hub-link-row--featured .hub-link-icon {
-      border-color: rgba(240, 215, 140, 0.55);
-    }
-
-    .hub-link-body {
+    .item-body {
       flex: 1;
       min-width: 0;
     }
 
-    .hub-link-title-line {
+    .item-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text-1);
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       flex-wrap: wrap;
     }
 
-    .hub-link-title {
-      font-size: 15px;
+    .badge {
+      font-size: 10px;
       font-weight: 700;
-      color: var(--text-primary);
-      line-height: 1.3;
-    }
-
-    .hub-link-row--featured .hub-link-title {
-      color: #fff6d6;
-    }
-
-    .hub-tag {
-      display: inline-block;
-      padding: 2px 8px;
+      padding: 1px 7px;
       border-radius: 999px;
-      font-size: 10.5px;
-      font-weight: 700;
-      letter-spacing: 0.02em;
       background: rgba(212, 175, 55, 0.18);
-      border: 1px solid rgba(240, 215, 140, 0.42);
       color: var(--gold-soft);
     }
 
-    .hub-tag--cyan {
-      background: rgba(63, 224, 255, 0.12);
-      border-color: rgba(63, 224, 255, 0.34);
-      color: var(--c);
-    }
-
-    .hub-link-desc {
-      margin-top: 3px;
-      font-size: 12.5px;
-      color: var(--text-secondary);
+    .item-desc {
+      font-size: 12px;
+      color: var(--text-2);
+      margin-top: 2px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
-    .hub-link-chevron {
-      color: var(--text-muted);
+    .item-arrow {
+      color: var(--text-3);
+      font-size: 15px;
       flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      transition: transform 0.16s ease, color 0.16s ease;
     }
 
-    .hub-link-row:hover .hub-link-chevron {
-      transform: translateX(3px);
-      color: var(--gold-soft);
-    }
-
-    .hub-link-row--staff:hover .hub-link-chevron {
-      color: var(--c);
-    }
-
-    .hub-copy-side {
-      width: 44px;
+    .copy-btn {
+      width: 42px;
       border: none;
-      border-left: 1px solid var(--hairline);
-      background: rgba(255, 255, 255, 0.02);
-      color: var(--text-muted);
+      border-left: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-3);
+      cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      cursor: pointer;
       flex-shrink: 0;
-      transition: background-color 0.15s ease, color 0.15s ease;
     }
 
-    .hub-copy-side:hover {
-      background: rgba(255, 255, 255, 0.07);
-      color: var(--text-primary);
+    .copy-btn:hover {
+      color: var(--text-1);
+      background: rgba(255, 255, 255, 0.05);
     }
 
-    /* ── FOOTER ── */
-    .hub-footer {
-      margin-top: 30px;
-      padding-top: 18px;
-      border-top: 1px solid var(--hairline);
-      text-align: center;
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-
-    .hub-footer-links {
-      display: flex;
-      justify-content: center;
-      gap: 16px;
-      flex-wrap: wrap;
-      margin-bottom: 8px;
-      font-weight: 600;
-      color: var(--text-secondary);
-    }
-
-    .hub-footer-links a:hover {
-      color: var(--gold-soft);
-    }
-
-    /* ── QR SHARE MODAL ── */
-    .hub-modal-backdrop {
+    /* ── QR MODAL ── */
+    .modal-bg {
       position: fixed;
       inset: 0;
-      z-index: 80;
-      background: rgba(4, 6, 10, 0.8);
-      backdrop-filter: blur(8px);
+      z-index: 60;
+      background: rgba(5, 7, 12, 0.85);
       display: none;
       align-items: center;
       justify-content: center;
       padding: 16px;
     }
 
-    .hub-modal-backdrop.is-open {
+    .modal-bg.is-open {
       display: flex;
     }
 
-    .hub-modal {
+    .modal {
       width: 100%;
-      max-width: 390px;
-      background: #0e131f;
-      border: 1px solid rgba(240, 215, 140, 0.42);
-      border-radius: 20px;
-      padding: 20px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+      max-width: 350px;
+      background: #101623;
+      border: 1px solid var(--border-gold);
+      border-radius: 18px;
+      padding: 18px;
       text-align: center;
     }
 
-    .hub-modal-top {
+    .modal-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
 
-    .hub-modal-title {
+    .modal-head h3 {
       margin: 0;
-      font-size: 16px;
-      font-weight: 800;
+      font-size: 15px;
       color: var(--gold-soft);
     }
 
-    .hub-modal-close {
-      width: 32px;
-      height: 32px;
+    .close-btn {
+      width: 30px;
+      height: 30px;
       border-radius: 50%;
-      border: 1px solid var(--hairline);
-      background: rgba(255, 255, 255, 0.05);
-      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-2);
       cursor: pointer;
-      font-size: 16px;
-      line-height: 1;
     }
 
-    .hub-qr-mode-switch {
+    .mode-tabs {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 6px;
+      gap: 5px;
       padding: 4px;
-      background: #080b12;
-      border: 1px solid var(--hairline);
-      border-radius: 10px;
-      margin-bottom: 14px;
+      background: #090d15;
+      border-radius: 9px;
+      margin-bottom: 12px;
     }
 
-    .hub-qr-mode-btn {
-      padding: 7px 8px;
-      border-radius: 7px;
+    .mode-tab {
+      padding: 6px;
+      border-radius: 6px;
       border: none;
       background: transparent;
-      color: var(--text-secondary);
+      color: var(--text-2);
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
     }
 
-    .hub-qr-mode-btn.is-active {
-      background: rgba(212, 175, 55, 0.2);
+    .mode-tab.is-active {
+      background: rgba(212, 175, 55, 0.22);
       color: var(--gold-soft);
     }
 
-    .hub-qr-frame {
-      width: 216px;
-      height: 216px;
-      margin: 0 auto 14px;
-      padding: 12px;
-      border-radius: 16px;
+    .qr-box {
+      width: 196px;
+      height: 196px;
+      margin: 0 auto 12px;
+      padding: 10px;
       background: #ffffff;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      border-radius: 14px;
     }
 
-    .hub-qr-frame img,
-    .hub-qr-frame svg {
+    .qr-box img {
       width: 100%;
       height: 100%;
       display: block;
     }
 
-    .hub-share-url-box {
-      padding: 9px 12px;
-      border-radius: 10px;
-      background: #080b12;
-      border: 1px solid var(--hairline);
-      font-family: 'Space Grotesk', monospace;
-      font-size: 12px;
+    .url-preview {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #090d15;
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
       color: var(--c);
       word-break: break-all;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
 
-    .hub-modal-actions {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-
-    .hub-btn-gold {
-      padding: 11px 14px;
-      border-radius: 11px;
-      border: 1px solid rgba(255, 245, 205, 0.6);
-      background: linear-gradient(180deg, #f5df91 0%, #d4af37 55%, #9c771c 100%);
-      color: #171104;
+    .btn-gold {
+      width: 100%;
+      padding: 10px;
+      border-radius: 10px;
+      border: none;
+      background: linear-gradient(180deg, #f3dc8c 0%, #c99f2c 100%);
+      color: #161004;
       font-size: 13px;
       font-weight: 800;
       cursor: pointer;
     }
 
-    .hub-btn-secondary {
-      padding: 11px 14px;
-      border-radius: 11px;
-      border: 1px solid var(--hairline);
-      background: rgba(255, 255, 255, 0.06);
-      color: var(--text-primary);
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    /* ── TOAST ── */
-    .hub-toast {
+    .toast {
       position: fixed;
       left: 50%;
-      bottom: 24px;
-      transform: translateX(-50%) translateY(20px);
-      z-index: 100;
-      padding: 10px 18px;
+      bottom: 20px;
+      transform: translateX(-50%);
+      z-index: 90;
+      padding: 9px 16px;
       border-radius: 999px;
-      background: rgba(14, 20, 32, 0.96);
-      border: 1px solid rgba(240, 215, 140, 0.55);
-      color: #fff6d6;
-      font-size: 13px;
+      background: #141c2c;
+      border: 1px solid var(--border-gold);
+      color: #fff5d6;
+      font-size: 12.5px;
       font-weight: 700;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.2s ease, transform 0.2s ease;
-      white-space: nowrap;
+      display: none;
     }
 
-    .hub-toast.is-visible {
-      opacity: 1;
-      transform: translateX(-50%) translateY(0);
+    .toast.is-visible {
+      display: block;
     }
 
-    /* ── RESPONSIVE ── */
-    @media (max-width: 520px) {
-      .hub-shell {
-        padding: 16px 13px calc(36px + env(safe-area-inset-bottom));
-      }
-
-      .hub-calc-row {
-        grid-template-columns: 1fr auto 1fr;
-      }
-
-      .hub-calc-copy {
-        grid-column: 1 / -1;
-        text-align: center;
-      }
-
-      .hub-link-desc {
+    @media (max-width: 440px) {
+      .item-desc {
         white-space: normal;
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-      }
-
-      .hub-rate-meta {
-        align-items: flex-start;
       }
     }
   </style>
 </head>
 <body>
-  <div id="hubToast" class="hub-toast" role="status" aria-live="polite">คัดลอกลิงก์เรียบร้อยแล้ว</div>
+  <div id="hubToast" class="toast" role="status" aria-live="polite">คัดลอกลิงก์แล้ว</div>
 
-  <!-- LIVE ANNOUNCEMENT BAR -->
-  <div class="hub-notice-bar" aria-live="polite">
-    <div id="hubNoticeTrack" class="hub-notice-track">
-      <span>CE EMPIRE VIP · บริการแลกเปลี่ยน THB ⇄ USDT อัตโนมัติ 24 ชม. · ตรวจสอบสลิปแม่นยำ · สมัครสมาชิกและรับบัตร VIP ดิจิทัลได้ทันที</span>
-      <span>CE EMPIRE VIP · บริการแลกเปลี่ยน THB ⇄ USDT อัตโนมัติ 24 ชม. · ตรวจสอบสลิปแม่นยำ · สมัครสมาชิกและรับบัตร VIP ดิจิทัลได้ทันที</span>
-    </div>
-  </div>
-
-  <main class="hub-shell">
-    <!-- TOP BAR -->
-    <div class="hub-utility-row">
-      <div class="hub-status-indicator" id="hubSystemBadge">
-        <span class="hub-live-dot"></span>
-        <span id="hubStatusText">ระบบออนไลน์ 24 ชม.</span>
+  <main class="shell">
+    <!-- COMPACT BRAND HEADER -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="/ui/ico-bot.webp" alt="CE EMPIRE" class="brand-logo" width="46" height="46" />
+        <div>
+          <h1>CE EMPIRE</h1>
+          <div class="brand-sub">ศูนย์รวมลิงก์หลัก · บริการ 24 ชม.</div>
+        </div>
       </div>
 
-      <div class="hub-utility-actions">
-        <button type="button" id="btnCopyHubUrl" class="hub-util-btn" title="คัดลอกลิงก์หน้ารวมลิงก์">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="9" y="9" width="13" height="13" rx="2"></rect>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-          </svg>
-          <span>คัดลอกลิงก์</span>
-        </button>
-
-        <button type="button" id="btnOpenShareQr" class="hub-util-btn" title="แสดง QR Code สำหรับแชร์หน้านี้">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7"></rect>
-            <rect x="14" y="3" width="7" height="7"></rect>
-            <rect x="3" y="14" width="7" height="7"></rect>
-            <path d="M14 14h3v3h-3zM18 18h3v3h-3zM18 14h3M14 18v3"></path>
-          </svg>
-          <span>QR แชร์</span>
-        </button>
+      <div class="top-actions">
+        <button type="button" id="btnCopyHubUrl" class="pill-btn">คัดลอกลิงก์</button>
+        <button type="button" id="btnOpenShareQr" class="pill-btn">QR แชร์</button>
       </div>
-    </div>
-
-    <!-- BRAND HERO -->
-    <header class="hub-hero">
-      <div class="hub-avatar-ring">
-        <img src="/ui/ico-bot.webp" alt="ตราสัญลักษณ์ CE EMPIRE" width="78" height="78" />
-        <span class="hub-verified-seal" title="Verified Official Portal" aria-hidden="true">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-        </span>
-      </div>
-
-      <h1 class="hub-title">CE EMPIRE</h1>
-      <p class="hub-subtitle">ศูนย์รวมช่องทางบริการอย่างเป็นทางการ · แลกเปลี่ยน THB ⇄ USDT อัตโนมัติ ปลอดภัย รวดเร็วตลอด 24 ชั่วโมง</p>
     </header>
 
-    <!-- LIVE RATE & INSTANT THB ⇄ USDT CALCULATOR -->
-    <section class="hub-rate-panel" aria-label="เรทแลกเปลี่ยนสดและเครื่องคำนวณด่วน">
-      <div class="hub-rate-top">
-        <div>
-          <div class="hub-rate-label">เรทแลกเปลี่ยนอ้างอิงสด (LIVE RATE)</div>
-          <div class="hub-rate-value-row">
-            <span id="liveRateValue" class="hub-rate-number">34.26</span>
-            <span class="hub-rate-unit">THB / USDT</span>
-          </div>
+    <!-- LIVE RATE + INSTANT CALCULATOR -->
+    <section class="rate-box" aria-label="เรทสดและคำนวณยอด">
+      <div class="rate-head">
+        <div class="rate-main">
+          <span class="rate-label">เรทสด</span>
+          <span id="liveRateValue" class="rate-num">34.26</span>
+          <span class="rate-unit">THB / USDT</span>
         </div>
-
-        <div class="hub-rate-meta">
-          <span id="livePinnedBadge" class="hub-bank-tag">พร้อมรับยอดโอนอัตโนมัติ</span>
-          <button type="button" id="btnRefreshRate" class="hub-refresh-btn">↻ อัปเดตเรทล่าสุด</button>
-        </div>
+        <span id="livePinnedBadge" class="bank-chip">พร้อมรับยอด</span>
       </div>
 
-      <div class="hub-calc-row">
-        <label class="hub-calc-box" for="calcThbInput">
-          <input id="calcThbInput" class="hub-calc-input" type="text" inputmode="decimal" value="10,000" aria-label="จำนวนเงินบาท (THB)" />
-          <span class="hub-calc-curr">THB</span>
+      <div class="calc-grid">
+        <label class="calc-field" for="calcThbInput">
+          <input id="calcThbInput" class="calc-input" type="text" inputmode="decimal" value="10,000" aria-label="ยอดเงินบาท THB" />
+          <span class="calc-curr">THB</span>
         </label>
-
-        <span class="hub-calc-arrow" aria-hidden="true">⇄</span>
-
-        <div class="hub-calc-box" aria-live="polite">
-          <span id="calcUsdtOutput" class="hub-calc-Readout">291.89</span>
-          <span class="hub-calc-curr">USDT</span>
-        </div>
-
-        <button type="button" id="btnCopyCalc" class="hub-calc-copy">คัดลอกยอด U</button>
-      </div>
-    </section>
-
-    <!-- AUDIENCE FILTER -->
-    <nav id="hubFilterBar" class="hub-filter-bar" aria-label="กรองหมวดหมู่ลิงก์">
-      <button type="button" id="filterBtnAll" class="hub-filter-btn is-active" data-filter="all">ทั้งหมด</button>
-      <button type="button" id="filterBtnVip" class="hub-filter-btn" data-filter="vip">สำหรับลูกค้า VIP</button>
-      <button type="button" id="filterBtnStaff" class="hub-filter-btn" data-filter="staff">สำหรับทีมงาน</button>
-    </nav>
-
-    <!-- SECTION 1: CUSTOMER VIP LINKS -->
-    <section id="sectionVip" class="hub-section" aria-labelledby="headingVip">
-      <div class="hub-section-head">
-        <h2 id="headingVip" class="hub-section-title">บริการสำหรับลูกค้า VIP</h2>
-        <span class="hub-section-count">5 ช่องทางหลัก</span>
-      </div>
-
-      <div class="hub-link-list">
-        <!-- 1. VIP Register -->
-        <div class="hub-link-row hub-link-row--featured">
-          <a id="link-vip-register" href="/register.html" class="hub-link-anchor">
-            <img src="/ui/ico-register.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">สมัครสมาชิก VIP & ผูกบัญชีรับยอด</span>
-                <span class="hub-tag">แนะนำ</span>
-              </div>
-              <div class="hub-link-desc">ลงทะเบียน 2 ขั้นตอนง่ายๆ พร้อมรับบัตรสมาชิก VIP ดิจิทัลทันที</div>
-            </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-            </span>
-          </a>
-          <button type="button" class="hub-copy-side" data-copy-href="/register.html" title="คัดลอกลิงก์สมัครสมาชิก VIP" aria-label="คัดลอกลิงก์สมัครสมาชิก VIP">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
-        </div>
-
-        <!-- 2. Telegram Bot @Razen_7xbot -->
-        <div class="hub-link-row">
-          <a id="link-telegram-bot" href="https://t.me/Razen_7xbot" target="_blank" rel="noopener noreferrer" class="hub-link-anchor">
-            <img src="/ui/ico-bot.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">บอทอัตโนมัติ & ฝ่ายบริการ 24 ชม.</span>
-                <span class="hub-tag">@Razen_7xbot</span>
-              </div>
-              <div class="hub-link-desc">แชทผ่าน Telegram เช็คเรท ส่งสลิปโอนเงิน และติดต่อแอดมินได้ทันที</div>
-            </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"></path><polyline points="7 7 17 7 17 17"></polyline></svg>
-            </span>
-          </a>
-          <button type="button" class="hub-copy-side" data-copy-href="https://t.me/Razen_7xbot" title="คัดลอกลิงก์ Telegram @Razen_7xbot" aria-label="คัดลอกลิงก์ Telegram @Razen_7xbot">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
-        </div>
-
-        <!-- 3. Submit / Verify Slip -->
-        <div class="hub-link-row">
-          <a id="link-vip-scan" href="/?tab=scan" class="hub-link-anchor">
-            <img src="/ui/ico-scan.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">แจ้งสลิปโอนเงิน & ตรวจยอดอัตโนมัติ</span>
-              </div>
-              <div class="hub-link-desc">อัปโหลดรูปสลิปธนาคาร ตรวจยอด THB และคำนวณ USDT แม่นยำ</div>
-            </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-            </span>
-          </a>
-          <button type="button" class="hub-copy-side" data-copy-href="/?tab=scan" title="คัดลอกลิงก์แจ้งสลิปโอนเงิน" aria-label="คัดลอกลิงก์แจ้งสลิปโอนเงิน">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
-        </div>
-
-        <!-- 4. Check Live Rate & Active Bank -->
-        <div class="hub-link-row">
-          <a id="link-vip-rate" href="/" class="hub-link-anchor">
-            <img src="/ui/ico-rate.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">เช็คเรทสด THB ⇄ USDT & บัญชีรับยอด</span>
-              </div>
-              <div class="hub-link-desc">ดูเรทอ้างอิงตลาดเรียลไทม์ พร้อมสถานะวงเงินและบัญชีที่เปิดรับ</div>
-            </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-            </span>
-          </a>
-          <button type="button" class="hub-copy-side" data-copy-href="/" title="คัดลอกลิงก์เช็คเรทสด" aria-label="คัดลอกลิงก์เช็คเรทสด">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
-        </div>
-
-        <!-- 5. Digital VIP Member Card -->
-        <div class="hub-link-row">
-          <a id="link-vip-card" href="/register.html?view=card" class="hub-link-anchor">
-            <img src="/ui/action-id.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">บัตรสมาชิก VIP ดิจิทัล</span>
-              </div>
-              <div class="hub-link-desc">เปิดดูข้อมูลบัตรสมาชิก หรือดาวน์โหลดรูปบัตร VIP ความละเอียดสูง (PNG)</div>
-            </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-            </span>
-          </a>
-          <button type="button" class="hub-copy-side" data-copy-href="/register.html?view=card" title="คัดลอกลิงก์บัตรสมาชิก VIP" aria-label="คัดลอกลิงก์บัตรสมาชิก VIP">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
+        <span style="color:var(--text-3); font-size:13px;" aria-hidden="true">⇄</span>
+        <div class="calc-field" id="calcUsdtBox" title="แตะเพื่อคัดลอกยอด USDT">
+          <span id="calcUsdtOutput" class="calc-out">291.89</span>
+          <span class="calc-curr">USDT</span>
         </div>
       </div>
     </section>
 
-    <!-- SECTION 2: STAFF & OPERATOR SHORTCUTS -->
-    <section id="sectionStaff" class="hub-section" aria-labelledby="headingStaff">
-      <div class="hub-section-head">
-        <h2 id="headingStaff" class="hub-section-title hub-section-title--staff">ทางลัดสำหรับทีมงาน (Operator Hub)</h2>
-        <span class="hub-section-count">สำหรับแอดมิน</span>
-      </div>
-
-      <div class="hub-link-list">
-        <!-- 1. Operator Command Desk -->
-        <div class="hub-link-row hub-link-row--staff">
-          <a id="link-staff-desk" href="/" class="hub-link-anchor">
-            <img src="/ui/ico-home.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">โต๊ะควบคุมหลัก CE Vault Desk</span>
-                <span class="hub-tag hub-tag--cyan">Desk</span>
-              </div>
-              <div class="hub-link-desc">จัดการคิวบิล ปักหมุดบัญชีรับยอด (/pin) ปรับเรทห้อง และสรุปยอดรอบบิล</div>
+    <!-- ESSENTIAL VIP CUSTOMER LINKS -->
+    <section class="sec" aria-labelledby="headingVip">
+      <h2 id="headingVip" class="sec-title">สำหรับลูกค้า VIP</h2>
+      <div class="list">
+        <div class="item item--primary">
+          <a id="link-vip-register" href="/register.html" class="item-link">
+            <img src="/ui/ico-register.webp" alt="" class="item-ico" loading="lazy" />
+            <div class="item-body">
+              <div class="item-title">สมัครสมาชิก VIP & ผูกบัญชี <span class="badge">แนะนำ</span></div>
+              <div class="item-desc">ลงทะเบียน 2 ขั้นตอน รับบัตรสมาชิก VIP ทันที</div>
             </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-            </span>
+            <span class="item-arrow">›</span>
           </a>
-          <button type="button" class="hub-copy-side" data-copy-href="/" title="คัดลอกลิงก์ CE Vault Desk" aria-label="คัดลอกลิงก์ CE Vault Desk">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
+          <button type="button" class="copy-btn" data-copy-href="/register.html" aria-label="คัดลอกลิงก์สมัคร VIP">📋</button>
         </div>
 
-        <!-- 2. Team Pre-Registration & Staff ID Card -->
-        <div class="hub-link-row hub-link-row--staff">
-          <a id="link-staff-idcard" href="/?tab=register" class="hub-link-anchor">
-            <img src="/ui/action-id.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">ลงทะเบียนทีมงาน & ออกบัตรพนักงาน</span>
-              </div>
-              <div class="hub-link-desc">แกะข้อมูลอัตโนมัติ อัปโหลดรูปโปรไฟล์ และส่งบัตรเข้าบอทในคลิกเดียว</div>
+        <div class="item">
+          <a id="link-telegram-bot" href="https://t.me/Razen_7xbot" target="_blank" rel="noopener noreferrer" class="item-link">
+            <img src="/ui/ico-bot.webp" alt="" class="item-ico" loading="lazy" />
+            <div class="item-body">
+              <div class="item-title">บอทอัตโนมัติ & ติดต่อแอดมิน <span class="badge">@Razen_7xbot</span></div>
+              <div class="item-desc">เช็คเรท ส่งสลิป และแชทกับฝ่ายบริการ 24 ชม.</div>
             </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-            </span>
+            <span class="item-arrow">↗</span>
           </a>
-          <button type="button" class="hub-copy-side" data-copy-href="/?tab=register" title="คัดลอกลิงก์ออกบัตรทีมงาน" aria-label="คัดลอกลิงก์ออกบัตรทีมงาน">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
+          <button type="button" class="copy-btn" data-copy-href="https://t.me/Razen_7xbot" aria-label="คัดลอกลิงก์บอท">📋</button>
         </div>
 
-        <!-- 3. Bot Fleet & Rooms -->
-        <div class="hub-link-row hub-link-row--staff">
-          <a id="link-staff-bots" href="/?tab=bots" class="hub-link-anchor">
-            <img src="/ui/action-tg.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">จัดการบอท Telegram & ห้อง VIP</span>
-              </div>
-              <div class="hub-link-desc">ตรวจสอบสถานะ Webhook, ห้องลูกค้า VIP และส่งการ์ดคำสั่งด่วน</div>
+        <div class="item">
+          <a id="link-vip-scan" href="/?tab=scan" class="item-link">
+            <img src="/ui/ico-scan.webp" alt="" class="item-ico" loading="lazy" />
+            <div class="item-body">
+              <div class="item-title">แจ้งสลิปโอนเงิน</div>
+              <div class="item-desc">อัปโหลดรูปสลิปเพื่อตรวจยอด THB / USDT อัตโนมัติ</div>
             </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-            </span>
+            <span class="item-arrow">›</span>
           </a>
-          <button type="button" class="hub-copy-side" data-copy-href="/?tab=bots" title="คัดลอกลิงก์จัดการบอท" aria-label="คัดลอกลิงก์จัดการบอท">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
+          <button type="button" class="copy-btn" data-copy-href="/?tab=scan" aria-label="คัดลอกลิงก์แจ้งสลิป">📋</button>
         </div>
 
-        <!-- 4. System Settings & Banks -->
-        <div class="hub-link-row hub-link-row--staff">
-          <a id="link-staff-settings" href="/?tab=settings" class="hub-link-anchor">
-            <img src="/ui/ico-settings.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">ตั้งค่าระบบ ข้อความบอท & บัญชีสำรอง</span>
-              </div>
-              <div class="hub-link-desc">กำหนดเรทส่วนต่าง บัญชีธนาคารสำรอง และข้อความแถบไฟวิ่งประกาศ</div>
+        <div class="item">
+          <a id="link-vip-card" href="/register.html?view=card" class="item-link">
+            <img src="/ui/action-id.webp" alt="" class="item-ico" loading="lazy" />
+            <div class="item-body">
+              <div class="item-title">บัตรสมาชิก VIP ดิจิทัล</div>
+              <div class="item-desc">ดูข้อมูลหรือดาวน์โหลดรูปบัตรสมาชิก PNG</div>
             </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
-            </span>
+            <span class="item-arrow">›</span>
           </a>
-          <button type="button" class="hub-copy-side" data-copy-href="/?tab=settings" title="คัดลอกลิงก์ตั้งค่าระบบ" aria-label="คัดลอกลิงก์ตั้งค่าระบบ">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
-        </div>
-
-        <!-- 5. Direct Backup Server (Render) -->
-        <div class="hub-link-row hub-link-row--staff">
-          <a id="link-staff-render" href="https://ce-vault-operator-desk.onrender.com" target="_blank" rel="noopener noreferrer" class="hub-link-anchor">
-            <img src="/ui/action-pin.webp" alt="" class="hub-link-icon" />
-            <div class="hub-link-body">
-              <div class="hub-link-title-line">
-                <span class="hub-link-title">เซิร์ฟเวอร์สำรองโดยตรง (Render Direct)</span>
-                <span class="hub-tag hub-tag--cyan">Backup</span>
-              </div>
-              <div class="hub-link-desc">ทางเข้าตรงเซิร์ฟเวอร์ API & OCR หลัก กรณีโดเมนหน้าบ้านขัดข้อง</div>
-            </div>
-            <span class="hub-link-chevron" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"></path><polyline points="7 7 17 7 17 17"></polyline></svg>
-            </span>
-          </a>
-          <button type="button" class="hub-copy-side" data-copy-href="https://ce-vault-operator-desk.onrender.com" title="คัดลอกลิงก์เซิร์ฟเวอร์สำรอง" aria-label="คัดลอกลิงก์เซิร์ฟเวอร์สำรอง">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          </button>
+          <button type="button" class="copy-btn" data-copy-href="/register.html?view=card" aria-label="คัดลอกลิงก์บัตรสมาชิก">📋</button>
         </div>
       </div>
     </section>
 
-    <footer class="hub-footer">
-      <div class="hub-footer-links">
-        <a href="/register.html">สมัครสมาชิก VIP</a>
-        <a href="https://t.me/Razen_7xbot" target="_blank" rel="noopener noreferrer">ติดต่อฝ่ายบริการ 24/7</a>
-        <a href="/">กระดานเช็คเรท</a>
+    <!-- ESSENTIAL STAFF LINKS (HIDDEN WHEN ?lock=vip) -->
+    <section id="sectionStaff" class="sec" aria-labelledby="headingStaff">
+      <h2 id="headingStaff" class="sec-title sec-title--staff">สำหรับทีมงาน</h2>
+      <div class="list">
+        <div class="item">
+          <a id="link-staff-desk" href="/" class="item-link">
+            <img src="/ui/ico-home.webp" alt="" class="item-ico" loading="lazy" />
+            <div class="item-body">
+              <div class="item-title">โต๊ะควบคุมหลัก (CE Vault Desk)</div>
+              <div class="item-desc">จัดการคิวบิล ตั้งบัญชี /pin ปรับเรท และปิดรอบ</div>
+            </div>
+            <span class="item-arrow">›</span>
+          </a>
+          <button type="button" class="copy-btn" data-copy-href="/" aria-label="คัดลอกลิงก์ Desk">📋</button>
+        </div>
+
+        <div class="item">
+          <a id="link-staff-idcard" href="/?tab=register" class="item-link">
+            <img src="/ui/action-id.webp" alt="" class="item-ico" loading="lazy" />
+            <div class="item-body">
+              <div class="item-title">ออกบัตรพนักงาน / ลงทะเบียนทีมงาน</div>
+              <div class="item-desc">ออกบัตร 960×580 PNG และส่งเข้าบอทในคลิกเดียว</div>
+            </div>
+            <span class="item-arrow">›</span>
+          </a>
+          <button type="button" class="copy-btn" data-copy-href="/?tab=register" aria-label="คัดลอกลิงก์ออกบัตรพนักงาน">📋</button>
+        </div>
+
+        <div class="item">
+          <a id="link-staff-settings" href="/?tab=settings" class="item-link">
+            <img src="/ui/ico-settings.webp" alt="" class="item-ico" loading="lazy" />
+            <div class="item-body">
+              <div class="item-title">ตั้งค่าบอท & ระบบ</div>
+              <div class="item-desc">ตั้งค่าบอท Telegram เรทออโต้ และกระเป๋าประจำห้อง</div>
+            </div>
+            <span class="item-arrow">›</span>
+          </a>
+          <button type="button" class="copy-btn" data-copy-href="/?tab=settings" aria-label="คัดลอกลิงก์ตั้งค่า">📋</button>
+        </div>
       </div>
-      <div>◈ CE EMPIRE · Automated THB ⇄ USDT OTC Vault</div>
-    </footer>
+    </section>
   </main>
 
-  <!-- QR SHARE MODAL -->
-  <div id="shareModalBackdrop" class="hub-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
-    <div class="hub-modal">
-      <div class="hub-modal-top">
-        <h3 id="shareModalTitle" class="hub-modal-title">แชร์หน้ารวมลิงก์ CE EMPIRE</h3>
-        <button type="button" id="btnCloseModal" class="hub-modal-close" aria-label="ปิดหน้าต่าง">✕</button>
+  <!-- LIGHTWEIGHT QR SHARE MODAL -->
+  <div id="shareModalBackdrop" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="shareModalTitle">แชร์หน้ารวมลิงก์</h3>
+        <button type="button" id="btnCloseModal" class="close-btn" aria-label="ปิด">✕</button>
       </div>
 
-      <div class="hub-qr-mode-switch" role="tablist" aria-label="เลือกรูปแบบลิงก์ที่จะแชร์">
-        <button type="button" id="qrModeCustomer" class="hub-qr-mode-btn is-active" data-share-mode="customer">ส่งให้ลูกค้า VIP</button>
-        <button type="button" id="qrModeFull" class="hub-qr-mode-btn" data-share-mode="full">ลิงก์เต็ม (รวมทีมงาน)</button>
+      <div class="mode-tabs">
+        <button type="button" id="qrModeCustomer" class="mode-tab is-active" data-share-mode="customer">ส่งให้ลูกค้า VIP</button>
+        <button type="button" id="qrModeFull" class="mode-tab" data-share-mode="full">ลิงก์เต็ม (รวมทีมงาน)</button>
       </div>
 
-      <div id="qrImageFrame" class="hub-qr-frame" aria-label="QR Code สำหรับสแกนเข้าหน้ารวมลิงก์">
-        <img id="qrImageEl" alt="QR Code หน้ารวมลิงก์ CE EMPIRE" src="" />
+      <div class="qr-box">
+        <img id="qrImageEl" alt="QR Code" src="" />
       </div>
 
-      <div id="shareUrlPreview" class="hub-share-url-box"></div>
-
-      <div class="hub-modal-actions">
-        <button type="button" id="btnModalCopy" class="hub-btn-gold">คัดลอกลิงก์</button>
-        <button type="button" id="btnModalNativeShare" class="hub-btn-secondary">แชร์ด่วน...</button>
-      </div>
+      <div id="shareUrlPreview" class="url-preview"></div>
+      <button type="button" id="btnModalCopy" class="btn-gold">คัดลอกลิงก์นี้</button>
     </div>
   </div>
 
@@ -1199,239 +660,102 @@
       let shareMode = 'customer';
       let toastTimer = null;
 
-      function showToast(msg) {
-        const t = $('hubToast');
-        if (!t) return;
-        t.textContent = msg;
-        t.classList.add('is-visible');
+      function toast(msg) {
+        const el = $('hubToast');
+        el.textContent = msg;
+        el.classList.add('is-visible');
         if (toastTimer) clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => t.classList.remove('is-visible'), 2200);
+        toastTimer = setTimeout(() => el.classList.remove('is-visible'), 1800);
       }
 
-      async function copyText(text, label) {
-        try {
-          await navigator.clipboard.writeText(text);
-          showToast(label || 'คัดลอกลิงก์เรียบร้อยแล้ว');
-        } catch {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.select();
-          try { document.execCommand('copy'); } catch {}
-          document.body.removeChild(ta);
-          showToast(label || 'คัดลอกลิงก์เรียบร้อยแล้ว');
+      function copyText(str, label) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(str).catch(() => {});
         }
+        toast(label || 'คัดลอกลิงก์แล้ว');
       }
 
-      function resolveFullUrl(href) {
-        try {
-          return new URL(href, window.location.origin).toString();
-        } catch {
-          return href;
-        }
-      }
-
-      function getCleanHubBase() {
-        return window.location.origin + '/links';
-      }
-
-      function getShareTargetUrl() {
-        const base = getCleanHubBase();
-        return shareMode === 'customer' ? base + '?lock=vip' : base;
-      }
-
-      // ── 1. QUERY PARAMS: ?lock=vip or ?view=vip|staff ──
       const params = new URLSearchParams(window.location.search);
-      const lockVip = params.get('lock') === 'vip';
-      const initialView = lockVip ? 'vip' : (params.get('view') || 'all');
-
-      function applyFilter(mode) {
-        const secVip = $('sectionVip');
-        const secStaff = $('sectionStaff');
-        if (secVip) secVip.hidden = mode === 'staff';
-        if (secStaff) secStaff.hidden = mode === 'vip' || lockVip;
-
-        document.querySelectorAll('[data-filter]').forEach((btn) => {
-          btn.classList.toggle('is-active', btn.getAttribute('data-filter') === mode);
-        });
-      }
-
-      if (lockVip) {
-        const filterBar = $('hubFilterBar');
-        if (filterBar) filterBar.style.display = 'none';
-      }
-      applyFilter(initialView === 'vip' || initialView === 'staff' ? initialView : 'all');
-
-      document.querySelectorAll('[data-filter]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          applyFilter(btn.getAttribute('data-filter') || 'all');
-        });
-      });
-
-      // ── 2. INSTANT THB -> USDT CALCULATOR ──
-      function parseNumeric(raw) {
-        const cleaned = String(raw || '').replace(/[^0-9.]/g, '');
-        const num = parseFloat(cleaned);
-        return Number.isFinite(num) && num >= 0 ? num : 0;
+      const lockVip = params.get('lock') === 'vip' || params.get('view') === 'vip';
+      if (lockVip && $('sectionStaff')) {
+        $('sectionStaff').style.display = 'none';
       }
 
       function updateCalc() {
-        const thb = parseNumeric($('calcThbInput').value);
+        const raw = String($('calcThbInput').value || '').replace(/[^0-9.]/g, '');
+        const thb = parseFloat(raw) || 0;
         const usdt = currentRate > 0 ? thb / currentRate : 0;
-        $('calcUsdtOutput').textContent = usdt.toLocaleString('en-US', {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2
-        });
+        $('calcUsdtOutput').textContent = usdt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       }
 
       $('calcThbInput').addEventListener('input', updateCalc);
-      $('calcThbInput').addEventListener('blur', () => {
-        const thb = parseNumeric($('calcThbInput').value);
-        $('calcThbInput').value = thb > 0 ? thb.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '0';
-        updateCalc();
+      $('calcUsdtBox').addEventListener('click', () => {
+        const u = $('calcUsdtOutput').textContent;
+        copyText(u, 'คัดลอก ' + u + ' USDT แล้ว');
       });
 
-      $('btnCopyCalc').addEventListener('click', () => {
-        const usdtText = $('calcUsdtOutput').textContent.trim();
-        copyText(usdtText, 'คัดลอกยอด ' + usdtText + ' USDT แล้ว');
-      });
-
-      // ── 3. LIVE TELEMETRY & ANNOUNCEMENT SYNC ──
-      async function refreshLiveTelemetry(manual) {
+      async function refreshRate() {
+        if (document.hidden) return;
         try {
-          const res = await fetch('/api/dashboard/vault', { cache: 'no-store' });
-          if (!res.ok) throw new Error('vault fetch failed');
-          const data = await res.json();
-          const summary = data && data.summary ? data.summary : {};
-          const rate = Number(summary.rate);
-          if (Number.isFinite(rate) && rate > 0) {
-            currentRate = rate;
-            $('liveRateValue').textContent = rate.toFixed(2);
+          const r = await fetch('/api/healthz', { cache: 'no-store' });
+          if (!r.ok) return;
+          const d = await r.json();
+          if (Number(d.rate) > 0) {
+            currentRate = Number(d.rate);
+            $('liveRateValue').textContent = currentRate.toFixed(2);
             updateCalc();
           }
-
-          const bank = summary.pinnedBank;
-          if (bank && bank.code && bank.account) {
-            $('livePinnedBadge').textContent = 'เปิดรับยอด: ' + (bank.name || bank.code);
-          } else {
-            $('livePinnedBadge').textContent = 'พร้อมรับยอดโอนอัตโนมัติ';
+          if (d.pinnedBank) {
+            $('livePinnedBadge').textContent = 'เปิดรับ: ' + d.pinnedBank;
           }
-
-          if (summary.cycle) {
-            $('hubStatusText').textContent = 'ออนไลน์ · รอบ ' + summary.cycle;
-          }
-          if (manual) showToast('อัปเดตเรทสดล่าสุด ' + currentRate.toFixed(2) + ' THB');
-        } catch {
-          try {
-            const hRes = await fetch('/api/healthz', { cache: 'no-store' });
-            const h = await hRes.json();
-            if (h && Number(h.rate) > 0) {
-              currentRate = Number(h.rate);
-              $('liveRateValue').textContent = currentRate.toFixed(2);
-              updateCalc();
-            }
-          } catch {}
-        }
+        } catch {}
       }
 
-      fetch('/api/settings')
-        .then((r) => r.json())
-        .then((d) => {
-          const notice = d && (d.customBotNotice || (d.telegram && d.telegram.customBotNotice));
-          const track = $('hubNoticeTrack');
-          if (notice && track) {
-            const line = 'ประกาศ: ' + notice + '   ·   CE EMPIRE VIP · บริการแลกเปลี่ยน THB ⇄ USDT อัตโนมัติ 24 ชม.';
-            track.innerHTML = '';
-            for (let i = 0; i < 2; i++) {
-              const s = document.createElement('span');
-              s.textContent = line;
-              track.appendChild(s);
-            }
-          }
-        })
-        .catch(() => {});
+      refreshRate();
+      setInterval(refreshRate, 45000);
 
-      $('btnRefreshRate').addEventListener('click', () => refreshLiveTelemetry(true));
-      refreshLiveTelemetry(false);
-      setInterval(() => refreshLiveTelemetry(false), 25000);
-
-      // ── 4. INDIVIDUAL & TOP COPY BUTTONS ──
-      document.querySelectorAll('[data-copy-href]').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const rawHref = btn.getAttribute('data-copy-href') || '/';
-          copyText(resolveFullUrl(rawHref), 'คัดลอกลิงก์เรียบร้อยแล้ว');
+      document.querySelectorAll('[data-copy-href]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const href = b.getAttribute('data-copy-href') || '/';
+          copyText(new URL(href, window.location.origin).toString(), 'คัดลอกลิงก์แล้ว');
         });
       });
 
+      function hubUrl(forCustomer) {
+        const base = window.location.origin + '/links';
+        return forCustomer ? base + '?lock=vip' : base;
+      }
+
       $('btnCopyHubUrl').addEventListener('click', () => {
-        const url = lockVip ? getCleanHubBase() + '?lock=vip' : getCleanHubBase();
-        copyText(url, 'คัดลอกลิงก์หน้ารวมลิงก์แล้ว');
+        copyText(hubUrl(lockVip), 'คัดลอกลิงก์หน้ารวมลิงก์แล้ว');
       });
 
-      // ── 5. QR SHARE MODAL ──
-      function renderShareModal() {
-        const targetUrl = getShareTargetUrl();
-        $('shareUrlPreview').textContent = targetUrl;
-        $('qrImageEl').src = '/api/qr?text=' + encodeURIComponent(targetUrl);
+      function renderQr() {
+        const u = hubUrl(shareMode === 'customer');
+        $('shareUrlPreview').textContent = u;
+        $('qrImageEl').src = '/api/qr?text=' + encodeURIComponent(u);
         $('qrModeCustomer').classList.toggle('is-active', shareMode === 'customer');
         $('qrModeFull').classList.toggle('is-active', shareMode === 'full');
       }
 
       $('btnOpenShareQr').addEventListener('click', () => {
-        renderShareModal();
+        renderQr();
         $('shareModalBackdrop').classList.add('is-open');
       });
 
-      $('btnCloseModal').addEventListener('click', () => {
-        $('shareModalBackdrop').classList.remove('is-open');
-      });
-
+      $('btnCloseModal').addEventListener('click', () => $('shareModalBackdrop').classList.remove('is-open'));
       $('shareModalBackdrop').addEventListener('click', (e) => {
-        if (e.target === $('shareModalBackdrop')) {
-          $('shareModalBackdrop').classList.remove('is-open');
-        }
+        if (e.target === $('shareModalBackdrop')) $('shareModalBackdrop').classList.remove('is-open');
       });
 
-      document.querySelectorAll('[data-share-mode]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          shareMode = btn.getAttribute('data-share-mode') || 'customer';
-          renderShareModal();
+      document.querySelectorAll('[data-share-mode]').forEach((b) => {
+        b.addEventListener('click', () => {
+          shareMode = b.getAttribute('data-share-mode') || 'customer';
+          renderQr();
         });
       });
 
-      $('btnModalCopy').addEventListener('click', () => {
-        copyText(getShareTargetUrl(), 'คัดลอกลิงก์สำหรับแชร์แล้ว');
-      });
-
-      $('btnModalNativeShare').addEventListener('click', async () => {
-        const url = getShareTargetUrl();
-        if (navigator.share) {
-          try {
-            await navigator.share({
-              title: 'CE EMPIRE · ศูนย์รวมลิงก์อย่างเป็นทางการ',
-              text: 'สมัครสมาชิก VIP เช็คเรทสด THB ⇄ USDT และติดต่อบอทอัตโนมัติ 24 ชม.',
-              url
-            });
-            return;
-          } catch {}
-        }
-        copyText(url, 'คัดลอกลิงก์สำหรับแชร์แล้ว');
-      });
-
-      // ── 6. TELEGRAM MINI APP READY ──
-      try {
-        const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-        if (tg) {
-          tg.ready();
-          tg.expand();
-          if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor('#080a0f');
-          if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor('#07090e');
-        }
-      } catch {}
+      $('btnModalCopy').addEventListener('click', () => copyText(hubUrl(shareMode === 'customer'), 'คัดลอกลิงก์แชร์แล้ว'));
     })();
   </script>
 </body>

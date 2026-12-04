@@ -1,7 +1,6 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo, Suspense, lazy } from 'react';
 import {
   CeIcon,
-  IconName,
   StatusBadge,
   TxStatus,
   CeButton,
@@ -9,12 +8,13 @@ import {
   BankLogo,
   resolveBankAsset,
   POPULAR_BANK_CODES,
-  ALL_BANK_CODES,
 } from './components/ui';
 import { MSG, MSG_PAYLOAD, type TelegramCardPayload, type VaultMediaKey } from './constants/messages';
 import { parseSmartPinText, formatThaiSlipDateTime } from './utils/smartPin';
-import { BotRecord, FleetSummary } from './constants/botFleetSeed';
-import { PreRegistrationView } from './components/PreRegistrationView';
+
+const PreRegistrationView = lazy(() =>
+  import('./components/PreRegistrationView').then((m) => ({ default: m.PreRegistrationView }))
+);
 
 interface SettlementEntry {
   id: string;
@@ -111,18 +111,6 @@ interface DetectedChat {
   type: string;
 }
 
-interface DeliveryLogItem {
-  id: string;
-  timestamp: string;
-  event: string;
-  chatId: string;
-  ok: boolean;
-  messageId: number | null;
-  status: number;
-  latencyMs: number;
-  detail: string;
-}
-
 interface NotifyEvents {
   onScan: boolean;
   onSettle: boolean;
@@ -130,14 +118,9 @@ interface NotifyEvents {
   onNewCycle: boolean;
 }
 
-type MainTab = 'desk' | 'scan' | 'register' | 'bots' | 'settings';
-type ThemeName = 'midnight' | 'gold' | 'light';
-
-const THEMES: { id: ThemeName; label: string; swatch: string }[] = [
-  { id: 'midnight', label: 'Midnight', swatch: '#3fe0ff' },
-  { id: 'gold', label: 'Gold', swatch: '#e8b84a' },
-  { id: 'light', label: 'Light', swatch: '#f2f4f8' },
-];
+type MainTab = 'desk' | 'scan' | 'register' | 'settings';
+type PanelMode = 'tx' | 'pin' | 'rate' | 'cycle';
+type SimpleQueueFilter = 'ALL' | 'ACTION' | 'PENDING' | 'SETTLED';
 
 function readInitialTab(): MainTab {
   try {
@@ -145,37 +128,12 @@ function readInitialTab(): MainTab {
     const q = (params.get('tab') || params.get('view') || window.location.hash.replace('#', '')).toLowerCase();
     if (q === 'register' || q === 'onboarding' || q === 'idcard') return 'register';
     if (q === 'scan') return 'scan';
-    if (q === 'bots') return 'bots';
-    if (q === 'settings') return 'settings';
+    if (q === 'settings' || q === 'bots') return 'settings';
   } catch {
     /* ignore */
   }
   return 'desk';
 }
-
-function readStoredTheme(): ThemeName {
-  try {
-    const t = localStorage.getItem('ce-theme');
-    if (t === 'midnight' || t === 'gold' || t === 'light') return t;
-  } catch {
-    /* storage unavailable */
-  }
-  return 'midnight';
-}
-type SettingsSubTab = 'api' | 'messages' | 'banks';
-type PanelMode = 'tx' | 'pin' | 'rate' | 'cycle';
-type SimpleQueueFilter = 'ALL' | 'ACTION' | 'PENDING' | 'SETTLED';
-
-const ALL_ICONS: IconName[] = [
-  'receive', 'send', 'rate', 'limit', 'profit', 'cycle', 'bank', 'pin', 'scan', 'user', 'amount', 'usdt',
-  'ready', 'pending', 'settled', 'short', 'mismatch', 'duplicate', 'review', 'rejected', 'reversed', 'ocr',
-  'check', 'edit', 'trash', 'recheck', 'override', 'alert', 'search', 'copy', 'close', 'back', 'refresh', 'gem',
-  'settings', 'bot', 'key', 'link',
-];
-
-const ALL_STATUSES: TxStatus[] = [
-  'READY', 'PENDING', 'SETTLED', 'SHORT', 'MISMATCH', 'REVIEW', 'OCR', 'DUPLICATE', 'REJECTED', 'REVERSED',
-];
 
 function fmtThb(n: number): string {
   return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -191,28 +149,14 @@ function fmtUsdt(n: number): string {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>(readInitialTab);
-  const [theme, setTheme] = useState<ThemeName>(readStoredTheme);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem('ce-theme', theme);
-    } catch {
-      /* storage unavailable */
-    }
-  }, [theme]);
-  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('api');
+    document.documentElement.dataset.theme = 'midnight';
+  }, []);
   const [summary, setSummary] = useState<VaultSummary | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [banks, setBanks] = useState<BankOption[]>([]);
   const [cycleHistory, setCycleHistory] = useState<CycleRecord[]>([]);
-  const [bots, setBots] = useState<BotRecord[]>([]);
-  const [fleetSummary, setFleetSummary] = useState<FleetSummary | null>(null);
-  const [botCatFilter, setBotCatFilter] = useState<string>('ALL');
-  const [editingBotSlug, setEditingBotSlug] = useState<string | null>(null);
-  const [botCustomToken, setBotCustomToken] = useState<string>('');
-  const [botCustomChatId, setBotCustomChatId] = useState<string>('');
-  const [botHandleInput, setBotHandleInput] = useState<string>('');
   const [selectedTxId, setSelectedTxId] = useState<string | null>(null);
   const [panelMode, setPanelMode] = useState<PanelMode>('tx');
   const [queueFilter, setQueueFilter] = useState<SimpleQueueFilter>('ALL');
@@ -271,8 +215,8 @@ export default function App() {
   const [cwRoomInput, setCwRoomInput] = useState<string>('');
   const [cwAddressInput, setCwAddressInput] = useState<string>('');
   const [customTestMsg, setCustomTestMsg] = useState<string>('');
-  const [deliveryLog, setDeliveryLog] = useState<DeliveryLogItem[]>([]);
   const [tgStatusBanner, setTgStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const settingsLoadedRef = useRef<boolean>(false);
 
   // Action form states
   const [activeRooms, setActiveRooms] = useState<Array<{ chatId: string; title: string; rate: number; rateMode: string }>>([]);
@@ -298,44 +242,33 @@ export default function App() {
   const [scanResultMsg, setScanResultMsg] = useState<string>('');
   const [scanQrInfo, setScanQrInfo] = useState<SlipQrInfo | null>(null);
 
-  // Messages filter
-  const [msgGroup, setMsgGroup] = useState<string>('ALL');
-
-  type StepFx = 'ocr' | 'match' | 'in' | 'wait' | 'settled' | 'pin' | 'alert' | 'rate';
-  const [fxAnim, setFxAnim] = useState<StepFx | null>(null);
-  const fxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const triggerFx = useCallback((name: StepFx) => {
-    setFxAnim(name);
-    if (fxTimerRef.current) clearTimeout(fxTimerRef.current);
-    fxTimerRef.current = setTimeout(() => setFxAnim(null), 2600);
-  }, []);
+  const selectedTxIdRef = useRef<string | null>(null);
+  selectedTxIdRef.current = selectedTxId;
+  const panelModeRef = useRef<PanelMode>('tx');
+  panelModeRef.current = panelMode;
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), msg.startsWith('❌') ? 6000 : 3500);
-    if (msg.includes('📌') || msg.includes('บัญชีหลัก')) triggerFx('pin');
-    else if (msg.includes('PENDING')) triggerFx('wait');
-    else if (msg.includes('READY')) triggerFx('in');
-    else if (msg.includes('REVIEW') || msg.includes('ตรวจข้อมูล')) triggerFx('match');
-    else if (msg.includes('CE VISION') || msg.includes('รับสลิป')) triggerFx('ocr');
-    else if (msg.includes('SETTLED') || msg.includes('🚀')) triggerFx('settled');
-    else if (msg.includes('💱') || msg.includes('📈') || msg.includes('เรท')) triggerFx('rate');
-    else if (msg.startsWith('❌') || msg.startsWith('⚠️')) triggerFx('alert');
-  }, [triggerFx]);
+    toastTimerRef.current = setTimeout(() => setToast(null), msg.startsWith('❌') ? 5000 : 2800);
+  }, []);
 
   const fetchSettings = useCallback(async () => {
     try {
       const res = await fetch('/api/settings');
       if (!res.ok) return;
       const data = await res.json();
+      settingsLoadedRef.current = true;
       setEngineMode(data.engineMode || 'backend-api-server');
       if (data.customApiBaseUrl !== undefined) setCustomApiUrlInput(data.customApiBaseUrl || '');
       if (data.customBotNotice !== undefined) setCustomBotNoticeInput(data.customBotNotice || '');
       if (Array.isArray(data.adminWhitelist)) setAdminWhitelist(data.adminWhitelist);
       if (Array.isArray(data.roomWallets)) setRoomWallets(data.roomWallets);
-      if (data.rateSpread !== undefined) setSpreadInput(Number(data.rateSpread).toFixed(2));
+      if (data.rateSpread !== undefined) {
+        setSpreadInput(Number(data.rateSpread).toFixed(2));
+        setAutoCfg({ rateSpread: Number(data.rateSpread) });
+      }
       if (data.telegram) {
         setHasSavedToken(Boolean(data.telegram.hasToken));
         setMaskedToken(data.telegram.maskedToken || '');
@@ -348,7 +281,6 @@ export default function App() {
           setAdminWhitelist(data.telegram.adminWhitelist);
         }
         if (data.telegram.notifyEvents) setNotifyEvents(data.telegram.notifyEvents);
-        if (Array.isArray(data.telegram.deliveryLog)) setDeliveryLog(data.telegram.deliveryLog);
       }
     } catch {
       /* ignore */
@@ -358,12 +290,9 @@ export default function App() {
   const fetchVault = useCallback(async () => {
     try {
       const t0 = performance.now();
-      const [vaultRes, healthRes] = await Promise.all([
-        fetch('/api/dashboard/vault'),
-        fetch('/api/healthz'),
-      ]);
+      const vaultRes = await fetch('/api/dashboard/vault');
       setApiLatencyMs(Math.round(performance.now() - t0));
-      setApiHealthy(healthRes.ok);
+      setApiHealthy(vaultRes.ok);
       if (vaultRes.ok) {
         const data = await vaultRes.json();
         setSummary(data.summary);
@@ -371,56 +300,50 @@ export default function App() {
         setBanks(data.banks || []);
         if (Array.isArray(data.rooms)) setActiveRooms(data.rooms);
         setCycleHistory(data.cycleHistory || []);
-        setRateInput(String(data.summary?.rate ?? 34.23));
-        setPinCodeInput(String(data.summary?.pinnedBank?.code ?? 'BBL'));
-        setLimitInput(String(data.summary?.limitThb ?? 500000));
-        if (!selectedTxId && data.transactions?.length > 0) {
+        if (data.summary?.marketRate) {
+          setMarket((prev) => ({
+            ...prev,
+            rate: data.summary.marketRate,
+          }));
+        }
+        if (panelModeRef.current === 'tx') {
+          setRateInput(String(data.summary?.rate ?? 34.23));
+          setPinCodeInput(String(data.summary?.pinnedBank?.code ?? 'KBANK'));
+          setLimitInput(String(data.summary?.limitThb ?? 500000));
+        }
+        if (!selectedTxIdRef.current && data.transactions?.length > 0) {
           setSelectedTxId(data.transactions[0].id);
         }
       }
     } catch {
       setApiHealthy(false);
     }
-  }, [selectedTxId]);
+  }, []);
 
   const fetchMarket = useCallback(async () => {
     try {
-      const [mRes, cRes] = await Promise.all([fetch('/api/market'), fetch('/api/config')]);
+      const mRes = await fetch('/api/market');
       if (mRes.ok) setMarket(await mRes.json());
-      if (cRes.ok) setAutoCfg(await cRes.json());
     } catch {
       /* offline */
     }
   }, []);
 
-  const fetchBots = useCallback(async () => {
-    try {
-      const res = await fetch('/api/bots');
-      if (res.ok) {
-        const data = await res.json();
-        setBots(data.bots || []);
-        setFleetSummary(data.summary || null);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
   useEffect(() => {
-    fetchVault();
-    fetchSettings();
-    fetchBots();
-  }, [fetchVault, fetchSettings, fetchBots]);
-
-  useEffect(() => {
-    fetchMarket();
+    void fetchVault();
     const id = setInterval(() => {
-      fetchMarket();
-      fetchVault();
-      fetchBots();
-    }, 60000);
+      if (!document.hidden) {
+        void fetchVault();
+      }
+    }, 45000);
     return () => clearInterval(id);
-  }, [fetchMarket, fetchVault, fetchBots]);
+  }, [fetchVault]);
+
+  useEffect(() => {
+    if (activeTab === 'settings' && !settingsLoadedRef.current) {
+      void fetchSettings();
+    }
+  }, [activeTab, fetchSettings]);
 
   const selectedTx = transactions.find((t) => t.id === selectedTxId) || transactions[0] || null;
   const selectedTxRoom = selectedTx?.chatId
@@ -756,7 +679,6 @@ export default function App() {
       if (Array.isArray(data.banks)) setBanks(data.banks);
       setPinCodeInput(data.pinnedBank.code);
       setLimitInput(String(data.summary.limitThb));
-      if (Array.isArray(data.deliveryLog)) setDeliveryLog(data.deliveryLog);
 
       if (sendToTelegram && data.telegram?.ok) {
         showToast(
@@ -791,7 +713,6 @@ export default function App() {
       const data = await res.json();
       if (res.ok && data.ok) {
         setSummary(data.summary);
-        fetchSettings();
         showToast(
           sendToTelegram && data.telegram?.ok
             ? `📌 ปักหมุดบัญชีเข้า Telegram สำเร็จ (${data.pinned ? 'Pinned ✓' : 'Sent ✓'})`
@@ -821,7 +742,6 @@ export default function App() {
         setSummary(data.summary);
         if (Array.isArray(data.transactions)) setTransactions(data.transactions);
         if (Array.isArray(data.rooms)) setActiveRooms(data.rooms);
-        fetchMarket();
         showToast(`💱 ตั้งเรทโต๊ะเป็น ${data.rate.toFixed(2)} THB แล้ว (คำนวณยอดต้องส่งใหม่ทันที)`);
         setPanelMode('tx');
       } else {
@@ -848,7 +768,6 @@ export default function App() {
         if (Array.isArray(data.transactions)) setTransactions(data.transactions);
         if (Array.isArray(data.rooms)) setActiveRooms(data.rooms);
         setRateInput(String(data.rate));
-        fetchMarket();
         showToast(`🤖 ตั้งเรทอัตโนมัติตาม Binance TH: ${data.rate.toFixed(2)} THB`);
         setPanelMode('tx');
       } else {
@@ -874,7 +793,6 @@ export default function App() {
         setSummary(data.summary);
         setTransactions(data.transactions);
         setCycleHistory(data.cycleHistory || []);
-        fetchSettings();
         showToast(`🔄 ปิดรอบ ${data.oldCycle} → เปิดรอบ ${data.newCycle} สำเร็จ`);
         setPanelMode('tx');
       } else {
@@ -907,84 +825,6 @@ export default function App() {
       } else {
         showToast(`❌ ${data.message || data.error || 'เริ่มใช้งานจริงไม่สำเร็จ'}`);
       }
-    } catch (e) {
-      showToast(`❌ เชื่อมต่อไม่สำเร็จ (Network error): ${String(e)}`);
-    } finally {
-      setLoadingAction(null);
-    }
-  }
-
-  async function handleBotAction(slug: string, action: 'start' | 'pause' | 'maintenance' | 'retry' | 'dispatch') {
-    setLoadingAction(`bot:${slug}:${action}`);
-    try {
-      const res = await fetch(`/api/bots/${encodeURIComponent(slug)}/action`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        showToast(`❌ ${data.message || 'สั่งการบอทไม่สำเร็จ'}`);
-        return;
-      }
-      if (Array.isArray(data.bots)) setBots(data.bots);
-      if (data.summary) setFleetSummary(data.summary);
-      if (Array.isArray(data.deliveryLog)) setDeliveryLog(data.deliveryLog);
-      if (action === 'dispatch') {
-        if (data.telegram?.ok) showToast(`🚀 ${data.bot.name} ส่งเข้า Telegram สำเร็จ (#${data.telegram.messageId})`);
-        else showToast(`⚠️ ส่งเข้า Telegram ไม่สำเร็จ: ${data.telegram?.description || 'กรุณาตั้งค่า Token & Chat ID'}`);
-      } else {
-        showToast(`🤖 ${data.bot.name} → ${data.bot.status.toUpperCase()}`);
-      }
-    } catch (e) {
-      showToast(`❌ เชื่อมต่อไม่สำเร็จ (Network error): ${String(e)}`);
-    } finally {
-      setLoadingAction(null);
-    }
-  }
-
-  async function handleSaveBotConfig(slug: string, clearCustomToken = false) {
-    setLoadingAction(`bot-cfg:${slug}`);
-    try {
-      const res = await fetch(`/api/bots/${encodeURIComponent(slug)}/config`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customToken: clearCustomToken ? '' : botCustomToken || undefined,
-          clearCustomToken,
-          customChatId: botCustomChatId,
-          handle: botHandleInput || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        if (Array.isArray(data.bots)) setBots(data.bots);
-        if (data.summary) setFleetSummary(data.summary);
-        setEditingBotSlug(null);
-        setBotCustomToken('');
-        showToast(`💾 บันทึกการตั้งค่า ${data.bot.name} แล้ว`);
-      } else {
-        showToast(`❌ ${data.message || data.error || 'บันทึกไม่สำเร็จ'}`);
-      }
-    } catch (e) {
-      showToast(`❌ เชื่อมต่อไม่สำเร็จ (Network error): ${String(e)}`);
-    } finally {
-      setLoadingAction(null);
-    }
-  }
-
-  async function handleBroadcastFleet() {
-    setLoadingAction('broadcast-fleet');
-    try {
-      const res = await fetch('/api/bots/broadcast-fleet', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      const data = await res.json();
-      if (Array.isArray(data.deliveryLog)) setDeliveryLog(data.deliveryLog);
-      if (res.ok && data.ok) showToast(`📡 ส่งสถานะบอททั้ง ${fleetSummary?.total || 14} ตัวเข้า Telegram สำเร็จ (#${data.messageId})`);
-      else showToast(`❌ ส่งไม่สำเร็จ: ${data.description || 'กรุณาตั้งค่า Telegram Bot'}`);
     } catch (e) {
       showToast(`❌ เชื่อมต่อไม่สำเร็จ (Network error): ${String(e)}`);
     } finally {
@@ -1122,7 +962,8 @@ export default function App() {
         if (data.telegram?.botInfo !== undefined) setBotInfo(data.telegram.botInfo);
         if (Array.isArray(data.adminWhitelist)) setAdminWhitelist(data.adminWhitelist);
         if (Array.isArray(data.roomWallets)) setRoomWallets(data.roomWallets);
-        await Promise.all([fetchMarket(), fetchVault(), fetchSettings(), fetchBots()]);
+        setAutoCfg({ rateSpread: Number(spreadInput) || 0.3 });
+        await fetchVault();
         setTgStatusBanner({
           ok: true,
           text: clearToken ? 'ล้าง Token บอทแล้ว' : 'บันทึกการตั้งค่าเรียบร้อยแล้ว (Settings Saved)',
@@ -1201,7 +1042,6 @@ export default function App() {
         }),
       });
       const data = await res.json();
-      if (Array.isArray(data.deliveryLog)) setDeliveryLog(data.deliveryLog);
       if (!res.ok || !data.ok) {
         setTgStatusBanner({ ok: false, text: data.description || 'ส่งไม่สำเร็จ' });
         showToast(`❌ ส่งไม่สำเร็จ: ${data.description || 'Error'}`);
@@ -1391,7 +1231,8 @@ export default function App() {
       const u = Number(String(calcUsdt).replace(/,/g, ''));
       setCalcThb(Number.isFinite(u) && u > 0 ? Math.round(u * activeDeskRate).toString() : '');
     }
-  }, [activeDeskRate, calcSource, calcThb, calcUsdt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDeskRate]);
 
   function handleCalcThbInput(val: string) {
     setCalcSource('thb');
@@ -1434,112 +1275,49 @@ export default function App() {
     void copyText(quote, 'คัดลอกเรทและยอดคำนวณสำหรับส่งลูกค้าแล้ว');
   }
 
-  const actionNeededCount = transactions.filter((t) =>
-    ['READY', 'SHORT', 'MISMATCH', 'REVIEW', 'OCR'].includes(t.status)
-  ).length;
+  const actionNeededCount = useMemo(
+    () => transactions.filter((t) => ['READY', 'SHORT', 'MISMATCH', 'REVIEW', 'OCR'].includes(t.status)).length,
+    [transactions]
+  );
 
   const searchLower = txSearch.trim().toLowerCase();
-  const filteredTransactions = transactions.filter((t) => {
-    if (queueFilter === 'ACTION' && !['READY', 'SHORT', 'MISMATCH', 'REVIEW', 'OCR'].includes(t.status)) return false;
-    if (queueFilter === 'PENDING' && t.status !== 'PENDING') return false;
-    if (queueFilter === 'SETTLED' && t.status !== 'SETTLED') return false;
-    if (!searchLower) return true;
-    const bankMeta = resolveBankAsset(t.bank);
-    const hay = `${t.id} ${t.sender || ''} ${t.bank} ${bankMeta.thai} ${t.account || ''} ${t.thb} ${t.usdtExpected}`.toLowerCase();
-    return hay.includes(searchLower);
-  });
+  const filteredTransactions = useMemo(() => {
+    return transactions.filter((t) => {
+      if (queueFilter === 'ACTION' && !['READY', 'SHORT', 'MISMATCH', 'REVIEW', 'OCR'].includes(t.status)) return false;
+      if (queueFilter === 'PENDING' && t.status !== 'PENDING') return false;
+      if (queueFilter === 'SETTLED' && t.status !== 'SETTLED') return false;
+      if (!searchLower) return true;
+      const bankMeta = resolveBankAsset(t.bank);
+      const hay = `${t.id} ${t.sender || ''} ${t.bank} ${bankMeta.thai} ${t.account || ''} ${t.thb} ${t.usdtExpected}`.toLowerCase();
+      return hay.includes(searchLower);
+    });
+  }, [transactions, queueFilter, searchLower]);
 
-  const defaultScanPayload = MSG_PAYLOAD.OCR_READY({
-    thb: fmtThb(Number(scanThb || 10000)),
-    usdt: fmtUsdt(Number(scanThb || 10000) / (summary?.rate || 34.23)),
-    bank: scanBank,
-    account: scanAccount,
-    name: scanSender,
-    rate: (summary?.rate || 34.23).toFixed(2),
-    confidence: Number(scanConfidence || 98.7),
-    slip_time: scanSlipDate,
-  });
+  const defaultScanPayload = useMemo(
+    () =>
+      MSG_PAYLOAD.OCR_READY({
+        thb: fmtThb(Number(scanThb || 10000)),
+        usdt: fmtUsdt(Number(scanThb || 10000) / (summary?.rate || 34.23)),
+        bank: scanBank,
+        account: scanAccount,
+        name: scanSender,
+        rate: (summary?.rate || 34.23).toFixed(2),
+        confidence: Number(scanConfidence || 98.7),
+        slip_time: scanSlipDate,
+      }),
+    [scanThb, summary?.rate, scanBank, scanAccount, scanSender, scanConfidence, scanSlipDate]
+  );
   const currentScanCard = scanResultMsg || defaultScanPayload.text;
-
-  const messageTemplatesList: Array<{ key: string; group: string; title: string; text: string; media?: VaultMediaKey }> = [
-    {
-      key: 'PIN-01',
-      group: 'PIN & Verify',
-      title: 'ปักหมุดบัญชีรับเงิน (Smart PIN Card)',
-      ...MSG_PAYLOAD.SMART_PIN_CARD({ bank: 'KBANK', account: '1230004444', name: 'ธิติ ทองมี', limit: '50,000' }),
-    },
-    {
-      key: 'SLIP-01',
-      group: 'PIN & Verify',
-      title: 'วันที่สลิปไม่ตรงกับปัจจุบัน (Date Mismatch)',
-      ...MSG_PAYLOAD.SLIP_DATE_MISMATCH({ thb: '5,000.00', rate: '44.00', bank: 'KTB', account: '••••1670', slip_time: '13/12/2569 19:39' }),
-    },
-    {
-      key: 'SLIP-02',
-      group: 'PIN & Verify',
-      title: 'สลิปปกติพร้อมโอน (OCR Ready)',
-      ...MSG_PAYLOAD.OCR_READY({ thb: '10,000.00', usdt: '292.14', bank: 'KBANK', account: '1230004444', name: 'นาย สมชาย ใจดี', rate: '34.23', confidence: 98.7 }),
-    },
-    {
-      key: 'SLIP-03',
-      group: 'PIN & Verify',
-      title: 'บัญชีในสลิปไม่ตรง PIN (Bank Mismatch)',
-      ...MSG_PAYLOAD.BANK_MISMATCH({
-        thb: '15,000.00',
-        rate: '34.23',
-        bank: 'KTB',
-        account: '••••7413',
-        pin_bank: summary?.pinnedBank.code || 'KBANK',
-        pin_account: summary?.pinnedBank.account || '1230004444',
-      }),
-    },
-    {
-      key: 'TX-01',
-      group: 'Settlement',
-      title: 'โอนเหรียญครบสมบูรณ์ (Settled)',
-      ...MSG_PAYLOAD.TX_SETTLED({ id: '#CE-2026-A041', thb: '10,000.00', usdt: '292.14', bank: 'KBANK', account: '1230004444', rate: '34.23' }),
-    },
-    {
-      key: 'TX-02',
-      group: 'Settlement',
-      title: 'ยอดโอนเหรียญขาด (Short)',
-      ...MSG_PAYLOAD.TX_SHORT({ id: '#CE-2026-A043', thb: '10,000.00', rate: '34.23', bank: 'KBANK', account: '1230004444', usdt_expected: '292.14', usdt_sent: '289.58', usdt_short: '2.56' }),
-    },
-    {
-      key: 'CYC-01',
-      group: 'Cycle & Alerts',
-      title: 'สรุปรอบงานปัจจุบัน (Cycle Summary)',
-      ...MSG_PAYLOAD.CYCLE_SUMMARY({
-        cycle_current: summary?.cycle || 'CE44',
-        limit: fmtInt(summary?.limitThb || 500000),
-        used: fmtInt(summary?.usedThb || 327450),
-        remaining: fmtInt(summary?.remainingThb || 172550),
-        thb: fmtInt(summary?.receivedThb || 327450),
-        usdt: fmtUsdt(summary?.sentUsdt || 7614.32),
-        usdt_expected: fmtUsdt(summary?.pendingUsdt || 184.32),
-        usdt_short: fmtUsdt(summary?.shortUsdt || 2.56),
-        profit: fmtThb(summary?.profitThb || 8742.5),
-        rate: String(summary?.rate || 34.23),
-      }),
-    },
-    {
-      key: 'ALT-01',
-      group: 'Cycle & Alerts',
-      title: 'แจ้งเตือนวงเงินแตะ 80% (Limit Alert)',
-      ...MSG_PAYLOAD.ALERT_LIMIT_80({ cycle_current: summary?.cycle || 'CE44', used: '405,000', limit: '500,000', remaining: '95,000', percent: 81 }),
-    },
-  ];
 
   const pinnedAsset = resolveBankAsset(summary?.pinnedBank.code);
 
   return (
     <div className="ce-app-shell" style={{ minHeight: '100vh', background: 'var(--b0)', color: 'var(--t1)', display: 'flex', flexDirection: 'column' }}>
-      {/* ── LUXURY TOP NAVIGATION BAR ── */}
+      {/* ── STREAMLINED ZERO-LAG TOP NAVIGATION BAR ── */}
       <header
         className="ce-lux-header"
         style={{
-          background: 'var(--hdr)',
-          backdropFilter: 'blur(14px)',
+          background: '#08111f',
           borderBottom: '1px solid var(--br)',
           position: 'sticky',
           top: 0,
@@ -1551,39 +1329,38 @@ export default function App() {
           style={{
             maxWidth: '1280px',
             margin: '0 auto',
-            padding: '12px 20px',
+            padding: '10px 18px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '14px',
+            gap: '12px',
             flexWrap: 'wrap',
           }}
         >
-          {/* Brand with 3D Royal Mascot Emblem */}
+          {/* Brand */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <img
               src="/ui/ico-bot.webp"
-              alt="CE VAULT Emblem"
+              alt="CE VAULT"
               style={{
-                width: '40px',
-                height: '40px',
+                width: '36px',
+                height: '36px',
                 borderRadius: '50%',
                 objectFit: 'cover',
-                border: '1.8px solid var(--g)',
-                boxShadow: '0 0 14px rgba(212, 175, 55, 0.38)',
+                border: '1.5px solid var(--g)',
                 flexShrink: 0,
               }}
             />
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <h1 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800, letterSpacing: '1px', color: 'var(--t1)', lineHeight: 1.2 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                <h1 style={{ margin: 0, fontSize: '15px', fontWeight: 800, letterSpacing: '0.8px', color: 'var(--t1)', lineHeight: 1.2 }}>
                   CE VAULT
                 </h1>
                 <span
                   style={{
                     fontSize: '10px',
                     fontWeight: 700,
-                    padding: '2px 8px',
+                    padding: '2px 7px',
                     borderRadius: '9999px',
                     background: 'var(--ga)',
                     color: 'var(--g)',
@@ -1593,21 +1370,21 @@ export default function App() {
                   {summary?.cycle || 'CE44'}
                 </span>
               </div>
-              <div style={{ fontSize: '10.5px', color: 'var(--t3)' }}>โต๊ะแลกเปลี่ยนอัตโนมัติ (Operator Desk)</div>
+              <div style={{ fontSize: '10.5px', color: 'var(--t3)' }}>Operator Desk</div>
             </div>
           </div>
 
-          {/* Primary Navigation Menu with 3D Illustrated Icons */}
+          {/* Essential Navigation Menu */}
           <nav
             className="ce-main-nav"
-            aria-label="เมนูหลัก (Main navigation)"
+            aria-label="เมนูหลัก"
             style={{
               display: 'flex',
               gap: '5px',
               background: 'var(--b1)',
-              padding: '5px',
-              borderRadius: '14px',
-              border: '1px solid var(--gb)',
+              padding: '4px',
+              borderRadius: '12px',
+              border: '1px solid var(--br)',
               flexWrap: 'wrap',
             }}
           >
@@ -1615,8 +1392,6 @@ export default function App() {
               [
                 { id: 'desk', label: 'หน้าหลัก', short: 'หน้าหลัก', img: '/ui/ico-home.webp' },
                 { id: 'scan', label: 'รับสลิป', short: 'รับสลิป', img: '/ui/ico-scan.webp' },
-                { id: 'register', label: 'สมัครล่วงหน้า', short: 'สมัคร VIP', img: '/ui/ico-register.webp' },
-                { id: 'bots', label: `บอท (${fleetSummary?.total || 14})`, short: 'บอทระบบ', img: '/ui/ico-bot.webp' },
                 { id: 'settings', label: 'ตั้งค่า', short: 'ตั้งค่า', img: '/ui/ico-settings.webp' },
               ] as { id: MainTab; label: string; short: string; img: string }[]
             ).map((t) => (
@@ -1631,14 +1406,14 @@ export default function App() {
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '7px',
-                  padding: '6px 13px 6px 8px',
-                  borderRadius: '10px',
+                  gap: '6px',
+                  padding: '6px 13px 6px 9px',
+                  borderRadius: '9px',
                   fontSize: '12.5px',
-                  fontWeight: 800,
+                  fontWeight: 700,
                   cursor: 'pointer',
-                  border: activeTab === t.id ? '1px solid rgba(255,244,196,0.55)' : '1px solid rgba(212,175,55,0.16)',
-                  background: activeTab === t.id ? 'var(--c)' : 'rgba(12, 20, 34, 0.65)',
+                  border: activeTab === t.id ? '1px solid rgba(63, 224, 255, 0.45)' : '1px solid transparent',
+                  background: activeTab === t.id ? 'var(--c)' : 'transparent',
                   color: activeTab === t.id ? 'var(--on-c)' : 'var(--t1)',
                 }}
               >
@@ -1651,20 +1426,20 @@ export default function App() {
               id="nav-links-hub"
               href="/links"
               className="ce-nav-img-btn"
-              title="เปิดหน้ารวมลิงก์อย่างเป็นทางการ (VIP & ทีมงาน)"
+              title="เปิดหน้ารวมลิงก์หลัก"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: '7px',
-                padding: '6px 13px 6px 10px',
-                borderRadius: '10px',
+                gap: '6px',
+                padding: '6px 12px',
+                borderRadius: '9px',
                 fontSize: '12.5px',
-                fontWeight: 800,
+                fontWeight: 700,
                 cursor: 'pointer',
                 textDecoration: 'none',
-                border: '1px solid rgba(212,175,55,0.34)',
-                background: 'rgba(20, 26, 40, 0.78)',
+                border: '1px solid rgba(212,175,55,0.28)',
+                background: 'rgba(212, 175, 55, 0.08)',
                 color: 'var(--g)',
               }}
             >
@@ -1674,56 +1449,37 @@ export default function App() {
             </a>
           </nav>
 
-          {/* Theme switcher + Live Binance TH + API Health */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <div className="ce-theme-switch" role="radiogroup" aria-label="ธีม (Theme)">
-              {THEMES.map((th) => (
-                <button
-                  key={th.id}
-                  id={`theme-${th.id}`}
-                  role="radio"
-                  aria-checked={theme === th.id}
-                  className={theme === th.id ? 'is-active' : ''}
-                  onClick={() => setTheme(th.id)}
-                  title={`ธีม ${th.label}`}
-                >
-                  <span className="ce-theme-swatch" style={{ background: th.swatch }} />
-                  <span className="ce-theme-label">{th.label}</span>
-                </button>
-              ))}
-            </div>
-            <button
-              id="btn-refresh-market"
-              onClick={handleRefreshMarketNow}
-              title={`คลิกเพื่ออัปเดตเรทตลาดสดจาก Binance TH${apiLatencyMs !== null ? ` · API ${apiLatencyMs}ms` : ''}`}
+          {/* Live Market Rate & Refresh */}
+          <button
+            id="btn-refresh-market"
+            onClick={handleRefreshMarketNow}
+            title={`คลิกเพื่ออัปเดตเรทตลาดสดจาก Binance TH${apiLatencyMs !== null ? ` · API ${apiLatencyMs}ms` : ''}`}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '6px 12px',
+              borderRadius: '10px',
+              background: 'var(--b2)',
+              border: '1px solid var(--br)',
+              color: 'var(--t1)',
+              fontSize: '12px',
+              cursor: 'pointer',
+            }}
+          >
+            <span
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '7px',
-                padding: '6px 12px',
-                borderRadius: '10px',
-                background: 'var(--b2)',
-                border: '1px solid var(--br)',
-                color: 'var(--t1)',
-                fontSize: '12px',
-                cursor: 'pointer',
+                width: '7px',
+                height: '7px',
+                borderRadius: '50%',
+                background: apiHealthy ? 'var(--s)' : 'var(--d)',
               }}
-            >
-              <span
-                className={apiHealthy ? 'ce-status-pulse' : ''}
-                style={{
-                  width: '7px',
-                  height: '7px',
-                  borderRadius: '50%',
-                  background: apiHealthy ? 'var(--s)' : 'var(--d)',
-                }}
-              />
-              <span style={{ color: 'var(--t3)', fontSize: '11px' }}>Binance TH</span>
-              <strong style={{ color: 'var(--c)', fontFamily: "'Space Mono', monospace" }}>
-                {market?.rate ? market.rate.toFixed(2) : '—'}
-              </strong>
-            </button>
-          </div>
+            />
+            <span style={{ color: 'var(--t3)', fontSize: '11px' }}>ตลาด</span>
+            <strong style={{ color: 'var(--c)', fontFamily: "'Space Mono', monospace" }}>
+              {market?.rate ? market.rate.toFixed(2) : summary?.marketRate ? summary.marketRate.toFixed(2) : '—'}
+            </strong>
+          </button>
         </div>
       </header>
 
@@ -1733,18 +1489,17 @@ export default function App() {
           className="ce-toast-floating"
           style={{
             position: 'fixed',
-            bottom: '22px',
-            right: '22px',
+            bottom: '20px',
+            right: '20px',
             zIndex: 100,
-            background: 'var(--b3)',
+            background: '#101a2c',
             border: '1px solid var(--cb)',
             color: 'var(--t1)',
-            padding: '12px 18px',
-            borderRadius: '12px',
-            boxShadow: '0 14px 36px rgba(0,0,0,0.55)',
+            padding: '10px 16px',
+            borderRadius: '10px',
             fontSize: '13px',
             fontWeight: 600,
-            maxWidth: '420px',
+            maxWidth: '400px',
           }}
         >
           {toast}
@@ -1752,98 +1507,12 @@ export default function App() {
       )}
 
       {/* ── MAIN CONTAINER ── */}
-      <main style={{ flex: 1, maxWidth: '1280px', width: '100%', margin: '0 auto', padding: '20px' }}>
+      <main style={{ flex: 1, maxWidth: '1280px', width: '100%', margin: '0 auto', padding: '16px 18px' }}>
         {/* ═══════════════════════════════════════════════════════ */}
-        {/* TAB 1: หน้าหลัก (LUXURY & FAST OPERATOR DESK) */}
+        {/* TAB 1: หน้าหลัก (ESSENTIAL FAST OPERATOR DESK) */}
         {/* ═══════════════════════════════════════════════════════ */}
         {activeTab === 'desk' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            {/* 4 ILLUSTRATED 3D CINEMA ACTION MENU CARDS */}
-            <section className="ce-action-gallery" aria-label="เมนูคำสั่งหลักแบบภาพ (Visual action menu)">
-              <button
-                type="button"
-                id="quick-scan-btn"
-                className="ce-action-banner ce-action-banner--scan"
-                onClick={() => setActiveTab('scan')}
-              >
-                <span className="ce-action-banner__tag" style={{ color: '#3fe0ff' }}>
-                  <CeIcon name="scan" size={11} color="#3fe0ff" />
-                  SLIP OCR
-                </span>
-                <div className="ce-action-banner__body">
-                  <div className="ce-action-banner__title">+ รับสลิปใหม่</div>
-                  <div className="ce-action-banner__sub">ตรวจสลิป & คำนวณ USDT ทันที</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                id="quick-smart-pin-btn"
-                className="ce-action-banner ce-action-banner--pin"
-                onClick={() => {
-                  focusPanel();
-                  setPanelMode('pin');
-                }}
-              >
-                <span className="ce-action-banner__tag">
-                  <CeIcon name="pin" size={11} color="#f0d77b" />
-                  SMART PIN
-                </span>
-                <div className="ce-action-banner__body">
-                  <div className="ce-action-banner__title">ปักหมุดบัญชีรับเงิน</div>
-                  <div className="ce-action-banner__sub">
-                    {summary?.pinnedBank.account ? `ใช้งาน: ${summary.pinnedBank.code}` : 'ตั้งบัญชีหลักเข้ากลุ่ม'}
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                id="quick-send-summary-btn"
-                className="ce-action-banner ce-action-banner--tg"
-                onClick={() => {
-                  const cyc = MSG_PAYLOAD.CYCLE_SUMMARY({
-                    cycle_current: summary?.cycle || 'CE44',
-                    limit: fmtInt(summary?.limitThb || 500000),
-                    used: fmtInt(summary?.usedThb || 0),
-                    remaining: fmtInt(summary?.remainingThb || 0),
-                    thb: fmtInt(summary?.receivedThb || 0),
-                    usdt: fmtUsdt(summary?.sentUsdt || 0),
-                    usdt_expected: fmtUsdt(summary?.pendingUsdt || 0),
-                    usdt_short: fmtUsdt(summary?.shortUsdt || 0),
-                    profit: fmtThb(summary?.profitThb || 0),
-                    rate: String(summary?.rate || 34.23),
-                  });
-                  void handleSendTelegramLive(cyc.text, 'quick-summary', cyc.media);
-                }}
-              >
-                <span className="ce-action-banner__tag" style={{ color: '#44d895' }}>
-                  <CeIcon name="send" size={11} color="#44d895" />
-                  TELEGRAM
-                </span>
-                <div className="ce-action-banner__body">
-                  <div className="ce-action-banner__title">ส่งสรุปเข้ากลุ่มแชท</div>
-                  <div className="ce-action-banner__sub">ยิงการ์ดสรุปยอดรอบ {summary?.cycle || 'CE44'}</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                id="quick-idcard-btn"
-                className="ce-action-banner ce-action-banner--id"
-                onClick={() => setActiveTab('register')}
-              >
-                <span className="ce-action-banner__tag">
-                  <CeIcon name="user" size={11} color="#f0d77b" />
-                  TEAM ID
-                </span>
-                <div className="ce-action-banner__body">
-                  <div className="ce-action-banner__title">ออกบัตรทีมงาน</div>
-                  <div className="ce-action-banner__sub">ลงทะเบียน & ดาวน์โหลด PNG</div>
-                </div>
-              </button>
-            </section>
-
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             {/* INTERACTIVE KPI STRIP: click any KPI to filter queue or adjust rate */}
             <section className="ce-kpi-strip" aria-label="สรุปยอดรอบนี้ (Cycle summary)">
               <button
@@ -3280,626 +2949,213 @@ export default function App() {
         )}
 
         {/* ═══════════════════════════════════════════════════════ */}
-        {/* TAB: ลงทะเบียนทีมงานล่วงหน้า & บัตรพนักงาน (PRE-REGISTRATION & ID CARD) */}
+        {/* TAB: ลงทะเบียนทีมงานล่วงหน้า & บัตรพนักงาน (LAZY LOADED) */}
         {/* ═══════════════════════════════════════════════════════ */}
         {activeTab === 'register' && (
-          <PreRegistrationView
-            defaultRoom={summary?.cycle || 'CE43'}
-            onToast={showToast}
-            onBanksUpdated={() => void fetchVault()}
-          />
-        )}
-
-        {/* ═══════════════════════════════════════════════════════ */}
-        {/* TAB 3: บอททั้งหมด (14 BOTS — CLEAN & SCANNABLE) */}
-        {/* ═══════════════════════════════════════════════════════ */}
-        {activeTab === 'bots' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            <div
-              style={{
-                background: 'var(--b2)',
-                border: '1px solid var(--br)',
-                borderRadius: '18px',
-                padding: '20px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '14px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <div>
-                <div style={{ fontSize: '18px', fontWeight: 800 }}>
-                  🤖 บอททั้งหมดของระบบ ({fleetSummary?.active || 14}/{fleetSummary?.total || 14} ออนไลน์)
-                </div>
-                <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '2px' }}>
-                  ทุกบอทเชื่อมเรท Binance TH ({market?.rate?.toFixed(2) || '—'} THB) และส่งแจ้งเตือนเข้ากลุ่ม Telegram ได้ทันที
-                </div>
+          <Suspense
+            fallback={
+              <div style={{ padding: '40px', textAlign: 'center', color: 'var(--t2)', fontSize: '13px' }}>
+                กำลังโหลดระบบออกบัตรพนักงาน...
               </div>
-              <CeButton
-                variant="primary"
-                size="sm"
-                loading={loadingAction === 'broadcast-fleet'}
-                onClick={handleBroadcastFleet}
-                icon={<CeIcon name="send" size={14} color="var(--on-c)" />}
-              >
-                📡 ส่งสถานะทุกบอทเข้า Telegram
-              </CeButton>
-            </div>
-
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              {['ALL', 'Core Ops', 'Monitoring & Reports', 'AI & Visual', 'QA & Security'].map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setBotCatFilter(cat)}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: '9999px',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: botCatFilter === cat ? '1px solid var(--cb)' : '1px solid var(--br)',
-                    background: botCatFilter === cat ? 'var(--ca)' : 'var(--b2)',
-                    color: botCatFilter === cat ? 'var(--c)' : 'var(--t2)',
-                  }}
-                >
-                  {cat === 'ALL' ? `ทั้งหมด (${bots.length})` : cat}
-                </button>
-              ))}
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '14px' }}>
-              {bots
-                .filter((b) => (botCatFilter === 'ALL' ? true : b.category === botCatFilter))
-                .map((bot) => {
-                  const active = bot.status === 'active';
-                  const isEditing = editingBotSlug === bot.slug;
-                  return (
-                    <div
-                      key={bot.slug}
-                      style={{
-                        background: 'var(--b2)',
-                        border: '1px solid var(--br)',
-                        borderRadius: '16px',
-                        padding: '16px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '12px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                        <div>
-                          <div style={{ fontSize: '15px', fontWeight: 800 }}>{bot.name}</div>
-                          <div style={{ fontSize: '11px', color: 'var(--c)', fontFamily: "'Space Mono', monospace" }}>
-                            {bot.handle} · {bot.category}
-                          </div>
-                        </div>
-                        <span
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: '9999px',
-                            fontSize: '10px',
-                            fontWeight: 800,
-                            color: active ? 'var(--s)' : 'var(--w)',
-                            background: active ? 'var(--sa)' : 'var(--wa)',
-                          }}
-                        >
-                          ● {active ? 'ONLINE' : bot.status.toUpperCase()}
-                        </span>
-                      </div>
-
-                      <div style={{ fontSize: '12px', color: 'var(--t2)', lineHeight: 1.5 }}>{bot.roleTh}</div>
-
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        <CeButton
-                          variant={active ? 'ghost' : 'success'}
-                          size="sm"
-                          loading={loadingAction === `bot:${bot.slug}:${active ? 'pause' : 'start'}`}
-                          onClick={() => handleBotAction(bot.slug, active ? 'pause' : 'start')}
-                        >
-                          {active ? '⏸ พัก' : '▶ เปิด'}
-                        </CeButton>
-                        <CeButton
-                          variant="outline"
-                          size="sm"
-                          loading={loadingAction === `bot:${bot.slug}:dispatch`}
-                          onClick={() => handleBotAction(bot.slug, 'dispatch')}
-                        >
-                          📨 ส่งเข้า TG
-                        </CeButton>
-                        <CeButton
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            if (isEditing) setEditingBotSlug(null);
-                            else {
-                              setEditingBotSlug(bot.slug);
-                              setBotCustomToken('');
-                              setBotCustomChatId(bot.telegramRoute?.chatId || '');
-                              setBotHandleInput(bot.handle);
-                            }
-                          }}
-                        >
-                          ⚙️ {isEditing ? 'ปิด' : 'ตั้งค่า'}
-                        </CeButton>
-                      </div>
-
-                      {isEditing && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '10px', borderTop: '1px solid var(--br)' }}>
-                          <input className="ce-input" value={botHandleInput} onChange={(e) => setBotHandleInput(e.target.value)} placeholder="@bot_handle" />
-                          <input
-                            className="ce-input"
-                            type="password"
-                            value={botCustomToken}
-                            onChange={(e) => setBotCustomToken(e.target.value)}
-                            placeholder="Token เฉพาะบอท (เว้นว่าง = ใช้บอทหลัก)"
-                          />
-                          <input
-                            className="ce-input"
-                            value={botCustomChatId}
-                            onChange={(e) => setBotCustomChatId(e.target.value)}
-                            placeholder="Chat ID เฉพาะบอท (เว้นว่าง = ใช้กลุ่มหลัก)"
-                          />
-                          <CeButton variant="success" size="sm" loading={loadingAction === `bot-cfg:${bot.slug}`} onClick={() => handleSaveBotConfig(bot.slug, false)}>
-                            บันทึกการตั้งค่าบอท
-                          </CeButton>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
+            }
+          >
+            <PreRegistrationView
+              defaultRoom={summary?.cycle || 'CE43'}
+              onToast={showToast}
+              onBanksUpdated={() => void fetchVault()}
+            />
+          </Suspense>
         )}
 
         {/* ═══════════════════════════════════════════════════════ */}
-        {/* TAB 4: ตั้งค่า (API & TELEGRAM + MESSAGES + BANK LOGOS) */}
+        {/* TAB: ตั้งค่า (ESSENTIAL OPERATIONAL CONTROLS ONLY) */}
         {/* ═══════════════════════════════════════════════════════ */}
         {activeTab === 'settings' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            {/* Sub-tabs */}
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              {(
-                [
-                  { id: 'api', label: '⚙️ API & Telegram Bot' },
-                  { id: 'messages', label: '💬 คลังข้อความบอท (Templates)' },
-                  { id: 'banks', label: '🏦 โลโก้ธนาคารทั้งหมด (21 Banks)' },
-                ] as { id: SettingsSubTab; label: string }[]
-              ).map((st) => (
-                <button
-                  key={st.id}
-                  onClick={() => setSettingsSubTab(st.id)}
-                  style={{
-                    padding: '8px 16px',
-                    borderRadius: '10px',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: settingsSubTab === st.id ? '1px solid var(--cb)' : '1px solid var(--br)',
-                    background: settingsSubTab === st.id ? 'var(--ca)' : 'var(--b2)',
-                    color: settingsSubTab === st.id ? 'var(--c)' : 'var(--t2)',
-                  }}
-                >
-                  {st.label}
-                </button>
-              ))}
-            </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {tgStatusBanner && (
+              <div
+                style={{
+                  padding: '11px 15px',
+                  borderRadius: '11px',
+                  background: tgStatusBanner.ok ? 'var(--sa)' : 'var(--ala)',
+                  border: `1px solid ${tgStatusBanner.ok ? 'var(--sb)' : 'var(--alb)'}`,
+                  color: tgStatusBanner.ok ? 'var(--s)' : 'var(--al)',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                }}
+              >
+                {tgStatusBanner.ok ? '✅ ' : '⚠️ '}
+                {tgStatusBanner.text}
+              </div>
+            )}
 
-            {settingsSubTab === 'api' && (
-              <>
-                {tgStatusBanner && (
-                  <div
-                    style={{
-                      padding: '12px 16px',
-                      borderRadius: '12px',
-                      background: tgStatusBanner.ok ? 'var(--sa)' : 'var(--ala)',
-                      border: `1px solid ${tgStatusBanner.ok ? 'var(--sb)' : 'var(--alb)'}`,
-                      color: tgStatusBanner.ok ? 'var(--s)' : 'var(--al)',
-                      fontSize: '13px',
-                      fontWeight: 700,
-                    }}
-                  >
-                    {tgStatusBanner.ok ? '✅ ' : '⚠️ '}
-                    {tgStatusBanner.text}
+            <div className="ce-workspace-grid">
+              {/* 1. Telegram Bot Setup */}
+              <div
+                style={{
+                  background: 'var(--b2)',
+                  border: '1px solid var(--br)',
+                  borderRadius: '16px',
+                  padding: '20px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '13px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ fontSize: '15.5px', fontWeight: 800 }}>🤖 ตั้งค่าบอท Telegram หลัก</div>
+                  <span style={{ fontSize: '11px', fontWeight: 700, color: tgConnected ? 'var(--s)' : 'var(--w)' }}>
+                    {tgConnected ? '🟢 พร้อมส่ง' : '🟡 รอตั้งค่า'}
+                  </span>
+                </div>
+
+                {botInfo && (
+                  <div style={{ padding: '10px 12px', borderRadius: '10px', background: 'var(--sa)', border: '1px solid var(--sb)', fontSize: '12px' }}>
+                    <div style={{ fontWeight: 800, color: 'var(--s)' }}>
+                      {botInfo.firstName} (@{botInfo.username})
+                    </div>
+                    {botInfo.webhookUrl && (
+                      <div style={{ fontSize: '11px', color: 'var(--t2)', marginTop: '2px', fontFamily: "'Space Mono', monospace" }}>
+                        Webhook: {botInfo.webhookUrl}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                <div className="ce-workspace-grid">
-                  {/* Telegram Bot Setup */}
-                  <div
-                    style={{
-                      background: 'var(--b2)',
-                      border: '1px solid var(--br)',
-                      borderRadius: '18px',
-                      padding: '22px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '14px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div style={{ fontSize: '16px', fontWeight: 800 }}>🤖 ตั้งค่าบอท Telegram หลัก</div>
-                      <span style={{ fontSize: '11px', fontWeight: 700, color: tgConnected ? 'var(--s)' : 'var(--w)' }}>
-                        {tgConnected ? '🟢 พร้อมส่ง' : '🟡 รอตั้งค่า'}
-                      </span>
-                    </div>
-
-                    {botInfo && (
-                      <div style={{ padding: '12px', borderRadius: '12px', background: 'var(--sa)', border: '1px solid var(--sb)', fontSize: '12px' }}>
-                        <div style={{ fontWeight: 800, color: 'var(--s)' }}>
-                          {botInfo.firstName} (@{botInfo.username})
-                        </div>
-                        {botInfo.webhookUrl && (
-                          <div style={{ fontSize: '11px', color: 'var(--t2)', marginTop: '3px', fontFamily: "'Space Mono', monospace" }}>
-                            Webhook: {botInfo.webhookUrl}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    <div>
-                      <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>
-                        Bot Token (จาก @BotFather) {hasSavedToken && <span style={{ color: 'var(--s)' }}>· บันทึกแล้ว ({maskedToken})</span>}
-                      </label>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <input
-                          className="ce-input"
-                          type={showBotToken ? 'text' : 'password'}
-                          placeholder={hasSavedToken ? `ใช้ค่าเดิม (${maskedToken}) หรือวางใหม่` : '1234567890:AAH...'}
-                          value={botTokenInput}
-                          onChange={(e) => setBotTokenInput(e.target.value)}
-                          style={{ fontFamily: "'Space Mono', monospace" }}
-                        />
-                        <CeButton variant="ghost" size="sm" onClick={() => setShowBotToken((v) => !v)}>
-                          {showBotToken ? 'ซ่อน' : 'ดู'}
-                        </CeButton>
-                        <CeButton variant="outline" size="sm" onClick={handleVerifyBot} loading={loadingAction === 'tg-verify'}>
-                          ตรวจบอท
-                        </CeButton>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
-                        <label style={{ fontSize: '12px', color: 'var(--t2)' }}>Chat ID กลุ่มหรือแชทเป้าหมาย</label>
-                        <button onClick={handleDetectChats} style={{ background: 'none', border: 'none', color: 'var(--c)', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
-                          📡 ดึงแชทอัตโนมัติ
-                        </button>
-                      </div>
-                      <input
-                        className="ce-input"
-                        placeholder="-5532107732"
-                        value={chatIdInput}
-                        onChange={(e) => setChatIdInput(e.target.value)}
-                        style={{ fontFamily: "'Space Mono', monospace", fontWeight: 700, color: 'var(--g)' }}
-                      />
-                      {detectedChats.length > 0 && (
-                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
-                          {detectedChats.map((c) => (
-                            <button
-                              key={c.id}
-                              onClick={() => setChatIdInput(c.id)}
-                              style={{
-                                padding: '5px 10px',
-                                borderRadius: '8px',
-                                background: 'var(--b1)',
-                                border: '1px solid var(--cb)',
-                                color: 'var(--c)',
-                                fontSize: '11px',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              {c.title} ({c.id})
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <textarea
+                <div>
+                  <label style={{ fontSize: '12px', color: 'var(--t2)', display: 'block', marginBottom: '5px' }}>
+                    Bot Token {hasSavedToken && <span style={{ color: 'var(--s)' }}>· บันทึกแล้ว ({maskedToken})</span>}
+                  </label>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input
                       className="ce-input"
-                      rows={2}
-                      placeholder="ข้อความทดสอบกำหนดเอง (เว้นว่างเพื่อส่งการ์ดมาตรฐาน)"
-                      value={customTestMsg}
-                      onChange={(e) => setCustomTestMsg(e.target.value)}
+                      type={showBotToken ? 'text' : 'password'}
+                      placeholder={hasSavedToken ? `ใช้ค่าเดิม (${maskedToken}) หรือวางใหม่` : '1234567890:AAH...'}
+                      value={botTokenInput}
+                      onChange={(e) => setBotTokenInput(e.target.value)}
+                      style={{ fontFamily: "'Space Mono', monospace" }}
                     />
-
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                      <CeButton variant="success" onClick={() => handleSaveSettings(false)} loading={loadingAction === 'save-settings'}>
-                        💾 บันทึกการตั้งค่า
-                      </CeButton>
-                      <CeButton variant="primary" onClick={() => handleSendTelegramLive(undefined, 'live-test')} loading={loadingAction === 'tg-send:live-test'}>
-                        🚀 ทดสอบยิงเข้า Telegram จริง
-                      </CeButton>
-                      {hasSavedToken && (
-                        <CeButton variant="danger" size="sm" onClick={() => handleSaveSettings(true)}>
-                          ล้าง Token
-                        </CeButton>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* API + Market + Delivery Log */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                    <div
-                      style={{
-                        background: 'var(--b2)',
-                        border: '1px solid var(--br)',
-                        borderRadius: '18px',
-                        padding: '22px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '12px',
-                      }}
-                    >
-                      <div style={{ fontSize: '16px', fontWeight: 800 }}>🌐 API & เรทตลาด Binance TH</div>
-                      <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
-                        โหมดทำงาน: <strong>{engineMode === 'browser-standalone' ? 'เว็บสาธารณะ (Browser Engine)' : 'Backend API Server'}</strong> · สถานะ:{' '}
-                        <strong style={{ color: apiHealthy ? 'var(--s)' : 'var(--d)' }}>
-                          {apiHealthy ? `200 OK (${apiLatencyMs ?? '—'}ms)` : 'OFFLINE'}
-                        </strong>
-                      </div>
-                      <input
-                        className="ce-input"
-                        placeholder="URL Backend ภายนอก (เว้นว่าง = ใช้อัตโนมัติ)"
-                        value={customApiUrlInput}
-                        onChange={(e) => setCustomApiUrlInput(e.target.value)}
-                        style={{ fontFamily: "'Space Mono', monospace" }}
-                      />
-                      <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                        <label style={{ fontSize: '12px', color: 'var(--t2)', whiteSpace: 'nowrap' }}>บวกเพิ่มจาก Binance TH:</label>
-                        <input
-                          className="ce-input"
-                          type="number"
-                          step="0.05"
-                          value={spreadInput}
-                          onChange={(e) => setSpreadInput(e.target.value)}
-                          style={{ maxWidth: '120px', fontFamily: "'Space Mono', monospace", fontWeight: 700, color: 'var(--g)' }}
-                        />
-                        <span style={{ fontSize: '12px', color: 'var(--t3)' }}>THB</span>
-                      </div>
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        <CeButton variant="gold" size="sm" onClick={() => handleSaveSettings(false)} loading={loadingAction === 'save-settings'}>
-                          บันทึกค่า API
-                        </CeButton>
-                        <CeButton variant="outline" size="sm" onClick={handlePingApi} loading={loadingAction === 'ping-api'}>
-                          🩺 ทดสอบ API
-                        </CeButton>
-                        <CeButton variant="ghost" size="sm" onClick={handleRefreshMarketNow} loading={loadingAction === 'refresh-mkt'}>
-                          🔄 รีเฟรช Binance TH
-                        </CeButton>
-                      </div>
-                    </div>
-
-                    <div
-                      style={{
-                        background: 'var(--b2)',
-                        border: '1px solid var(--br)',
-                        borderRadius: '18px',
-                        padding: '20px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '10px',
-                      }}
-                    >
-                      <div style={{ fontSize: '14px', fontWeight: 800 }}>📨 ประวัติการส่งเข้า Telegram ล่าสุด</div>
-                      {deliveryLog.length === 0 ? (
-                        <div style={{ fontSize: '12px', color: 'var(--t3)' }}>ยังไม่มีประวัติการส่ง</div>
-                      ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '240px', overflowY: 'auto' }}>
-                          {deliveryLog.map((item) => (
-                            <div
-                              key={item.id}
-                              style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                padding: '9px 12px',
-                                borderRadius: '10px',
-                                background: 'var(--b1)',
-                                fontSize: '11px',
-                              }}
-                            >
-                              <div>
-                                <strong style={{ color: item.ok ? 'var(--s)' : 'var(--al)' }}>
-                                  {item.ok ? '✅ สำเร็จ' : '❌ ล้มเหลว'} · {item.event}
-                                </strong>
-                                <div style={{ color: 'var(--t3)', fontFamily: "'Space Mono', monospace" }}>{item.detail}</div>
-                              </div>
-                              <div style={{ textAlign: 'right', color: 'var(--t3)', fontFamily: "'Space Mono', monospace" }}>
-                                {item.latencyMs}ms
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    <CeButton variant="ghost" size="sm" onClick={() => setShowBotToken((v) => !v)}>
+                      {showBotToken ? 'ซ่อน' : 'ดู'}
+                    </CeButton>
+                    <CeButton variant="outline" size="sm" onClick={handleVerifyBot} loading={loadingAction === 'tg-verify'}>
+                      ตรวจบอท
+                    </CeButton>
                   </div>
                 </div>
 
-                {/* Admin Guard + Room Customer Wallet Management */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
+                    <label style={{ fontSize: '12px', color: 'var(--t2)' }}>Chat ID ห้องหลัก</label>
+                    <button onClick={handleDetectChats} style={{ background: 'none', border: 'none', color: 'var(--c)', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
+                      📡 ดึงแชทอัตโนมัติ
+                    </button>
+                  </div>
+                  <input
+                    className="ce-input"
+                    placeholder="-5532107732"
+                    value={chatIdInput}
+                    onChange={(e) => setChatIdInput(e.target.value)}
+                    style={{ fontFamily: "'Space Mono', monospace", fontWeight: 700, color: 'var(--g)' }}
+                  />
+                  {detectedChats.length > 0 && (
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
+                      {detectedChats.map((c) => (
+                        <button
+                          key={c.id}
+                          onClick={() => setChatIdInput(c.id)}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '8px',
+                            background: 'var(--b1)',
+                            border: '1px solid var(--cb)',
+                            color: 'var(--c)',
+                            fontSize: '11px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {c.title} ({c.id})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <textarea
+                  className="ce-input"
+                  rows={2}
+                  placeholder="ข้อความทดสอบกำหนดเอง (เว้นว่างเพื่อส่งการ์ดมาตรฐาน)"
+                  value={customTestMsg}
+                  onChange={(e) => setCustomTestMsg(e.target.value)}
+                />
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <CeButton variant="success" onClick={() => handleSaveSettings(false)} loading={loadingAction === 'save-settings'}>
+                    💾 บันทึกการตั้งค่า
+                  </CeButton>
+                  <CeButton variant="primary" onClick={() => handleSendTelegramLive(undefined, 'live-test')} loading={loadingAction === 'tg-send:live-test'}>
+                    🚀 ทดสอบส่งเข้า Telegram
+                  </CeButton>
+                  {hasSavedToken && (
+                    <CeButton variant="danger" size="sm" onClick={() => handleSaveSettings(true)}>
+                      ล้าง Token
+                    </CeButton>
+                  )}
+                </div>
+              </div>
+
+              {/* 2. Market Spread + Custom Bot Notice */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 <div
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-                    gap: '16px',
-                    marginTop: '16px',
+                    background: 'var(--b2)',
+                    border: '1px solid var(--br)',
+                    borderRadius: '16px',
+                    padding: '20px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px',
                   }}
                 >
-                  <div
-                    style={{
-                      background: 'var(--b2)',
-                      border: '1px solid var(--gb)',
-                      borderRadius: '18px',
-                      padding: '20px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '12px',
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--g)' }}>
-                        🛡️ ระบบจำกัดสิทธิ์แอดมิน (Admin Role Guard)
-                      </div>
-                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '2px' }}>
-                        แอดมินกลุ่ม Telegram กดปุ่มจัดการบิลได้อัตโนมัติ · เพิ่มรายชื่อพนักงานเสริม (<code>@username</code> หรือ User ID) ได้ที่นี่หรือพิมพ์ <code>/admin add</code>
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      <input
-                        className="ce-input"
-                        placeholder="@username หรือ Telegram User ID"
-                        value={newAdminInput}
-                        onChange={(e) => setNewAdminInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleAddAdminEntry();
-                        }}
-                        style={{ flex: 1, fontFamily: "'Space Mono', monospace" }}
-                      />
-                      <CeButton variant="gold" size="sm" onClick={handleAddAdminEntry} loading={loadingAction === 'save-settings'}>
-                        + เพิ่มแอดมิน
-                      </CeButton>
-                    </div>
-                    {adminWhitelist.length === 0 ? (
-                      <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
-                        ใช้สิทธิ์แอดมินของกลุ่ม Telegram อัตโนมัติ (ยังไม่มีรายชื่อพนักงานเสริม)
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                        {adminWhitelist.map((adm) => (
-                          <span
-                            key={adm}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              padding: '5px 10px',
-                              borderRadius: '999px',
-                              background: 'var(--b1)',
-                              border: '1px solid var(--gb)',
-                              fontSize: '12px',
-                              fontFamily: "'Space Mono', monospace",
-                            }}
-                          >
-                            🛡️ {/^\d+$/.test(adm) ? adm : `@${adm}`}
-                            <button
-                              onClick={() => void handleRemoveAdminEntry(adm)}
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                color: 'var(--al)',
-                                cursor: 'pointer',
-                                fontWeight: 800,
-                                padding: '0 2px',
-                              }}
-                              title="ลบรายชื่อแอดมิน"
-                            >
-                              ✕
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                  <div style={{ fontSize: '15.5px', fontWeight: 800 }}>🌐 เรทตลาด Binance TH & API</div>
+                  <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
+                    โหมด: <strong>{engineMode === 'browser-standalone' ? 'Browser Engine' : 'Backend API'}</strong> · สถานะ:{' '}
+                    <strong style={{ color: apiHealthy ? 'var(--s)' : 'var(--d)' }}>
+                      {apiHealthy ? `ออนไลน์ (${apiLatencyMs ?? '—'}ms)` : 'OFFLINE'}
+                    </strong>
                   </div>
-
-                  <div
-                    style={{
-                      background: 'var(--b2)',
-                      border: '1px solid var(--cb)',
-                      borderRadius: '18px',
-                      padding: '20px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '12px',
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--c)' }}>
-                        💎 กระเป๋ารับเหรียญลูกค้าประจำห้อง (<code>/setwallet</code>)
-                      </div>
-                      <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '2px' }}>
-                        แสดง Address แตะคัดลอก 1 คลิกบนการ์ดสลิปทุกใบ และจับคู่ยอดโอนออกเข้าห้องลูกค้าอัตโนมัติ
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                      <input
-                        className="ce-input"
-                        placeholder="Chat ID ห้อง (ว่าง = ห้องหลัก)"
-                        value={cwRoomInput}
-                        onChange={(e) => setCwRoomInput(e.target.value)}
-                        style={{ flex: '1 1 130px', fontFamily: "'Space Mono', monospace" }}
-                      />
-                      <input
-                        className="ce-input"
-                        placeholder="T... / 0x... / binance 12345678"
-                        value={cwAddressInput}
-                        onChange={(e) => setCwAddressInput(e.target.value)}
-                        style={{ flex: '2 1 200px', fontFamily: "'Space Mono', monospace" }}
-                      />
-                      <CeButton
-                        variant="primary"
-                        size="sm"
-                        onClick={() => void handleBindCustomerWallet('set')}
-                        loading={loadingAction === 'bind-cwallet'}
-                      >
-                        💾 ผูกกระเป๋า
-                      </CeButton>
-                    </div>
-                    {roomWallets.filter((r) => r.customerWallet?.address).length === 0 ? (
-                      <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
-                        ยังไม่มีกระเป๋าลูกค้าที่ผูกไว้ · ลูกค้าพิมพ์ <code>/setwallet &lt;Address&gt;</code> ในกลุ่มให้แอดมินกดยืนยันได้เลย
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '150px', overflowY: 'auto' }}>
-                        {roomWallets
-                          .filter((r) => r.customerWallet?.address)
-                          .map((r) => (
-                            <div
-                              key={r.chatId}
-                              style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                gap: '8px',
-                                padding: '8px 10px',
-                                borderRadius: '10px',
-                                background: 'var(--b1)',
-                                fontSize: '11.5px',
-                              }}
-                            >
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <strong>{r.title}</strong> · <span style={{ color: 'var(--c)' }}>{r.customerWallet?.network}</span>
-                                <div
-                                  onClick={() => copyText(r.customerWallet?.address || '')}
-                                  style={{
-                                    fontFamily: "'Space Mono', monospace",
-                                    color: 'var(--g)',
-                                    cursor: 'pointer',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                  }}
-                                  title="แตะคัดลอก Address"
-                                >
-                                  📋 {r.customerWallet?.address}
-                                </div>
-                              </div>
-                              <CeButton
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => void handleBindCustomerWallet('clear', r.chatId)}
-                              >
-                                ลบ
-                              </CeButton>
-                            </div>
-                          ))}
-                      </div>
-                    )}
+                  <input
+                    className="ce-input"
+                    placeholder="URL Backend ภายนอก (เว้นว่าง = อัตโนมัติ)"
+                    value={customApiUrlInput}
+                    onChange={(e) => setCustomApiUrlInput(e.target.value)}
+                    style={{ fontFamily: "'Space Mono', monospace" }}
+                  />
+                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                    <label style={{ fontSize: '12px', color: 'var(--t2)', whiteSpace: 'nowrap' }}>ส่วนต่างบวกจากตลาด:</label>
+                    <input
+                      className="ce-input"
+                      type="number"
+                      step="0.05"
+                      value={spreadInput}
+                      onChange={(e) => setSpreadInput(e.target.value)}
+                      style={{ maxWidth: '110px', fontFamily: "'Space Mono', monospace", fontWeight: 700, color: 'var(--g)' }}
+                    />
+                    <span style={{ fontSize: '12px', color: 'var(--t3)' }}>THB</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <CeButton variant="gold" size="sm" onClick={() => handleSaveSettings(false)} loading={loadingAction === 'save-settings'}>
+                      บันทึกค่าเรท
+                    </CeButton>
+                    <CeButton variant="outline" size="sm" onClick={handlePingApi} loading={loadingAction === 'ping-api'}>
+                      ทดสอบ API
+                    </CeButton>
+                    <CeButton variant="ghost" size="sm" onClick={handleRefreshMarketNow} loading={loadingAction === 'refresh-mkt'}>
+                      รีเฟรชเรทตลาด
+                    </CeButton>
                   </div>
                 </div>
-              </>
-            )}
 
-            {settingsSubTab === 'messages' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 <div
                   style={{
                     background: 'var(--b2)',
@@ -3911,23 +3167,19 @@ export default function App() {
                     gap: '10px',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <div>
-                      <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--g)' }}>
-                        📢 ข้อความประกาศพิเศษท้ายการ์ดบอท & แถบวิ่งหน้าสมัคร VIP
-                      </div>
-                      <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
-                        ข้อความนี้จะแสดงอัตโนมัติท้ายการ์ด <code>/pin</code>, <code>/rate</code>, <code>/welcome</code> ใน Telegram และแถบไฟวิ่งบนหน้า <code>/register.html</code>
-                      </div>
-                    </div>
+                  <div style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--g)' }}>
+                    📢 ข้อความประกาศท้ายการ์ดบอท
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
+                    แสดงท้ายการ์ด <code>/pin</code>, <code>/rate</code>, <code>/welcome</code> ใน Telegram อัตโนมัติ
                   </div>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <input
                       className="ce-input"
-                      placeholder="เช่น 🔥 โปรพิเศษวันนี้ ยอดโอน 100,000+ รับเรท VIP พิเศษ ทักแอดมินได้ตลอด 24 ชม."
+                      placeholder="ข้อความประกาศสั้นๆ (เว้นว่างหากไม่ต้องการแสดง)"
                       value={customBotNoticeInput}
                       onChange={(e) => setCustomBotNoticeInput(e.target.value)}
-                      style={{ flex: '1 1 320px' }}
+                      style={{ flex: '1 1 220px' }}
                     />
                     <CeButton
                       variant="gold"
@@ -3935,146 +3187,194 @@ export default function App() {
                       onClick={() => handleSaveSettings(false)}
                       loading={loadingAction === 'save-settings'}
                     >
-                      💾 บันทึกประกาศขึ้นบอท
+                      บันทึกประกาศ
                     </CeButton>
-                    {customBotNoticeInput && (
-                      <CeButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setCustomBotNoticeInput('');
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 3 & 4. Admin Guard + Room Customer Wallet Management */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+                gap: '16px',
+              }}
+            >
+              <div
+                style={{
+                  background: 'var(--b2)',
+                  border: '1px solid var(--gb)',
+                  borderRadius: '16px',
+                  padding: '20px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--g)' }}>
+                    🛡️ สิทธิ์แอดมินเสริม (Admin Guard)
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '2px' }}>
+                    แอดมินกลุ่มกดปุ่มจัดการบิลได้อัตโนมัติ · เพิ่มรายชื่อเสริม (<code>@username</code> หรือ ID) ได้ที่นี่
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    className="ce-input"
+                    placeholder="@username หรือ Telegram User ID"
+                    value={newAdminInput}
+                    onChange={(e) => setNewAdminInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleAddAdminEntry();
+                    }}
+                    style={{ flex: 1, fontFamily: "'Space Mono', monospace" }}
+                  />
+                  <CeButton variant="gold" size="sm" onClick={handleAddAdminEntry} loading={loadingAction === 'save-settings'}>
+                    + เพิ่ม
+                  </CeButton>
+                </div>
+                {adminWhitelist.length === 0 ? (
+                  <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
+                    ใช้สิทธิ์แอดมินของกลุ่ม Telegram อัตโนมัติ
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    {adminWhitelist.map((adm) => (
+                      <span
+                        key={adm}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '5px 10px',
+                          borderRadius: '999px',
+                          background: 'var(--b1)',
+                          border: '1px solid var(--gb)',
+                          fontSize: '12px',
+                          fontFamily: "'Space Mono', monospace",
                         }}
                       >
-                        ล้างข้อความ
-                      </CeButton>
-                    )}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  {['ALL', 'PIN & Verify', 'Settlement', 'Cycle & Alerts'].map((g) => (
-                    <button
-                      key={g}
-                      onClick={() => setMsgGroup(g)}
-                      style={{
-                        padding: '6px 13px',
-                        borderRadius: '9999px',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        border: msgGroup === g ? '1px solid var(--cb)' : '1px solid var(--br)',
-                        background: msgGroup === g ? 'var(--ca)' : 'var(--b2)',
-                        color: msgGroup === g ? 'var(--c)' : 'var(--t2)',
-                      }}
-                    >
-                      {g === 'ALL' ? 'ทั้งหมด' : g}
-                    </button>
-                  ))}
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '14px' }}>
-                  {messageTemplatesList
-                    .filter((m) => (msgGroup === 'ALL' ? true : m.group === msgGroup))
-                    .map((m) => (
-                      <div key={m.key} style={{ background: 'var(--b2)', border: '1px solid var(--br)', borderRadius: '14px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                          <strong style={{ fontSize: '13px' }}>{m.title}</strong>
-                          <div style={{ display: 'flex', gap: '6px' }}>
-                            <CeButton variant="outline" size="sm" onClick={() => handleSendTelegramLive(m.text, m.key, m.media)}>📨 TG</CeButton>
-                            <CeButton variant="ghost" size="sm" onClick={() => copyText(m.text)}>Copy</CeButton>
-                          </div>
-                        </div>
-                        <pre style={{ margin: 0, padding: '12px', borderRadius: '10px', background: 'var(--b0)', fontSize: '11.5px', fontFamily: "'Space Mono', monospace", whiteSpace: 'pre-wrap', lineHeight: 1.55 }}>
-                          {m.text}
-                        </pre>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            )}
-
-            {settingsSubTab === 'banks' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-                <div style={{ background: 'var(--b2)', border: '1px solid var(--br)', borderRadius: '18px', padding: '20px' }}>
-                  <div style={{ fontSize: '15px', fontWeight: 800, marginBottom: '14px' }}>
-                    🏦 โลโก้ธนาคารไทยและวอลเล็ทจริง ({ALL_BANK_CODES.length} สถาบันการเงิน)
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(125px, 1fr))', gap: '12px' }}>
-                    {ALL_BANK_CODES.map((code) => {
-                      const asset = resolveBankAsset(code);
-                      return (
-                        <div
-                          key={code}
+                        🛡️ {/^\d+$/.test(adm) ? adm : `@${adm}`}
+                        <button
+                          onClick={() => void handleRemoveAdminEntry(adm)}
                           style={{
-                            background: 'var(--b1)',
-                            border: '1px solid var(--br)',
-                            borderRadius: '14px',
-                            padding: '14px 10px',
+                            background: 'none',
+                            border: 'none',
+                            color: 'var(--al)',
+                            cursor: 'pointer',
+                            fontWeight: 800,
+                            padding: '0 2px',
+                          }}
+                          title="ลบรายชื่อแอดมิน"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  background: 'var(--b2)',
+                  border: '1px solid var(--cb)',
+                  borderRadius: '16px',
+                  padding: '20px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--c)' }}>
+                    💎 กระเป๋าลูกค้าประจำห้อง (<code>/setwallet</code>)
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '2px' }}>
+                    แสดง Address คัดลอก 1 คลิกบนการ์ดสลิป และจับคู่ยอดโอนออกเข้าห้องอัตโนมัติ
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <input
+                    className="ce-input"
+                    placeholder="Chat ID ห้อง (ว่าง = ห้องหลัก)"
+                    value={cwRoomInput}
+                    onChange={(e) => setCwRoomInput(e.target.value)}
+                    style={{ flex: '1 1 130px', fontFamily: "'Space Mono', monospace" }}
+                  />
+                  <input
+                    className="ce-input"
+                    placeholder="T... / 0x... / binance UID"
+                    value={cwAddressInput}
+                    onChange={(e) => setCwAddressInput(e.target.value)}
+                    style={{ flex: '2 1 200px', fontFamily: "'Space Mono', monospace" }}
+                  />
+                  <CeButton
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void handleBindCustomerWallet('set')}
+                    loading={loadingAction === 'bind-cwallet'}
+                  >
+                    💾 ผูกกระเป๋า
+                  </CeButton>
+                </div>
+                {roomWallets.filter((r) => r.customerWallet?.address).length === 0 ? (
+                  <div style={{ fontSize: '12px', color: 'var(--t3)' }}>
+                    ยังไม่มีกระเป๋าที่ผูกไว้ · ลูกค้าพิมพ์ <code>/setwallet &lt;Address&gt;</code> ในกลุ่มได้ทันที
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '150px', overflowY: 'auto' }}>
+                    {roomWallets
+                      .filter((r) => r.customerWallet?.address)
+                      .map((r) => (
+                        <div
+                          key={r.chatId}
+                          style={{
                             display: 'flex',
-                            flexDirection: 'column',
+                            justifyContent: 'space-between',
                             alignItems: 'center',
                             gap: '8px',
-                            textAlign: 'center',
+                            padding: '8px 10px',
+                            borderRadius: '10px',
+                            background: 'var(--b1)',
+                            fontSize: '11.5px',
                           }}
                         >
-                          <BankLogo code={code} size={46} />
-                          <div style={{ fontSize: '12px', fontWeight: 700 }}>{asset.thai}</div>
-                          <div style={{ fontSize: '10px', color: 'var(--t3)', fontFamily: "'Space Mono', monospace" }}>{asset.code}</div>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <strong>{r.title}</strong> · <span style={{ color: 'var(--c)' }}>{r.customerWallet?.network}</span>
+                            <div
+                              onClick={() => copyText(r.customerWallet?.address || '')}
+                              style={{
+                                fontFamily: "'Space Mono', monospace",
+                                color: 'var(--g)',
+                                cursor: 'pointer',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                              title="แตะคัดลอก Address"
+                            >
+                              📋 {r.customerWallet?.address}
+                            </div>
+                          </div>
+                          <CeButton
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void handleBindCustomerWallet('clear', r.chatId)}
+                          >
+                            ลบ
+                          </CeButton>
                         </div>
-                      );
-                    })}
+                      ))}
                   </div>
-                </div>
-
-                <div style={{ background: 'var(--b2)', border: '1px solid var(--br)', borderRadius: '18px', padding: '20px' }}>
-                  <div style={{ fontSize: '14px', fontWeight: 800, marginBottom: '12px' }}>สถานะธุรกรรม & ไอคอนระบบ ({ALL_ICONS.length} Icons)</div>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '14px' }}>
-                    {ALL_STATUSES.map((st) => (
-                      <StatusBadge key={st} status={st} />
-                    ))}
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(90px, 1fr))', gap: '8px' }}>
-                    {ALL_ICONS.map((name) => (
-                      <div key={name} style={{ background: 'var(--b1)', borderRadius: '10px', padding: '10px 6px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
-                        <CeIcon name={name} size={20} color="var(--c)" />
-                        <span style={{ fontSize: '9px', color: 'var(--t3)', fontFamily: "'Space Mono', monospace" }}>{name}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
         )}
       </main>
-      {fxAnim && (
-        <div
-          className="ce-fx-floating"
-          style={{
-            position: 'fixed',
-            bottom: '84px',
-            right: '22px',
-            zIndex: 9998,
-            width: '256px',
-            height: '144px',
-            borderRadius: '16px',
-            overflow: 'hidden',
-            border: '1px solid var(--c)',
-            boxShadow: '0 12px 32px rgba(0,0,0,0.65)',
-            background: '#090e16',
-            pointerEvents: 'none',
-          }}
-        >
-          <video
-            key={fxAnim}
-            src={`./animations/${fxAnim}.webm`}
-            autoPlay
-            loop
-            muted
-            playsInline
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-          />
-        </div>
-      )}
     </div>
   );
 }

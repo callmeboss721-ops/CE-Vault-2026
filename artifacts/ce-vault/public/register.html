@@ -7,7 +7,6 @@
   <title>CE EMPIRE · สมัครสมาชิก & ลงทะเบียนบัญชี</title>
   <meta name="description" content="แบบฟอร์มสมัครสมาชิกและลงทะเบียนข้อมูลบัญชี CE EMPIRE อัตโนมัติ 2 ขั้นตอน" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --gold-1: #f6e08d;
@@ -24,14 +23,9 @@
       margin: 0;
       padding: 0;
       min-height: 100vh;
-      font-family: 'Noto Sans Thai', 'Space Grotesk', system-ui, sans-serif;
-      background-color: #090806;
-      background-image:
-        radial-gradient(circle at 50% 15%, rgba(216, 175, 67, 0.16) 0%, rgba(10, 12, 20, 0.88) 58%, rgba(6, 7, 12, 0.98) 100%),
-        url('/ui/vault-bg.webp');
-      background-size: cover;
-      background-position: center top;
-      background-attachment: fixed;
+      font-family: system-ui, -apple-system, 'Noto Sans Thai', sans-serif;
+      background-color: #080a0f;
+      background-image: radial-gradient(ellipse 80% 42% at 50% 0%, rgba(216, 175, 67, 0.12) 0%, rgba(8, 10, 15, 0) 70%);
       color: #f8f5ec;
       overflow-x: hidden;
     }
@@ -41,17 +35,13 @@
       position: sticky;
       top: 0;
       z-index: 40;
-      height: 64px;
+      height: 60px;
       padding: 0 16px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      background-image:
-        linear-gradient(90deg, rgba(12, 10, 7, 0.95) 0%, rgba(22, 18, 11, 0.9) 60%, rgba(12, 14, 22, 0.95) 100%),
-        url('/ui/header-bar.webp');
-      background-size: cover;
-      border-bottom: 1.5px solid rgba(228, 190, 87, 0.45);
-      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.65);
+      background: #0b0e16;
+      border-bottom: 1px solid rgba(228, 190, 87, 0.35);
     }
 
     .vip-brand {
@@ -646,23 +636,16 @@
       font-variant-numeric: tabular-nums;
       text-shadow: 0 2px 12px rgba(246, 224, 141, 0.42);
     }
-    .vip-marquee-bar {
-      background: linear-gradient(90deg, #0b0904 0%, #1c1507 50%, #0b0904 100%);
-      border-bottom: 1px solid rgba(228, 190, 87, 0.38);
-      overflow: hidden;
-      white-space: nowrap;
-      padding: 6px 0;
-      font-size: 12px;
-      font-weight: 700;
-      color: #f6e08d;
+    .vip-marquee-bar,
+    .vip-side-rail,
+    .vip-float-support,
+    .vip-bottom-dock {
+      display: none !important;
     }
-    .vip-marquee-track {
-      display: inline-block;
-      animation: vipMarquee 26s linear infinite;
-    }
-    .vip-marquee-track span {
-      display: inline-block;
-      padding-right: 56px;
+    .vip-stage {
+      max-width: 560px !important;
+      grid-template-columns: 1fr !important;
+      padding: 18px 14px calc(36px + env(safe-area-inset-bottom)) !important;
     }
   </style>
 </head>

@@ -879,28 +879,29 @@ main,
 
   .ce-main-nav {
     position: fixed;
-    left: 8px;
-    right: 8px;
-    bottom: calc(8px + env(safe-area-inset-bottom));
+    left: 0;
+    right: 0;
+    bottom: 0;
     z-index: 60;
     justify-content: space-between;
     flex-wrap: nowrap !important;
-    gap: 3px !important;
-    padding: 5px !important;
-    border-radius: 16px !important;
-    background: var(--hdr) !important;
-    backdrop-filter: blur(16px);
-    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+    gap: 4px !important;
+    padding: 6px 8px calc(8px + env(safe-area-inset-bottom)) !important;
+    border-radius: 16px 16px 0 0 !important;
+    background: #0a111d !important;
+    border-top: 1px solid rgba(212, 175, 55, 0.35) !important;
+    box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.55);
   }
 
-  .ce-main-nav button {
+  .ce-main-nav button,
+  .ce-main-nav a {
     flex: 1 1 0;
     min-width: 0;
     flex-direction: column !important;
     gap: 3px !important;
-    padding: 7px 3px !important;
-    border-radius: 11px !important;
-    font-size: 10.5px !important;
+    padding: 7px 4px !important;
+    border-radius: 10px !important;
+    font-size: 11px !important;
     line-height: 1.15;
   }
 
@@ -916,28 +917,17 @@ main,
     max-width: 100%;
   }
 
-  .ce-theme-label {
-    display: none;
-  }
-
   .ce-toast-floating {
     left: 12px !important;
     right: 12px !important;
-    bottom: calc(80px + env(safe-area-inset-bottom)) !important;
+    bottom: calc(74px + env(safe-area-inset-bottom)) !important;
     max-width: none !important;
-  }
-
-  .ce-fx-floating {
-    right: 12px !important;
-    bottom: calc(136px + env(safe-area-inset-bottom)) !important;
-    width: 192px !important;
-    height: 108px !important;
   }
 }
 
 /* Action panel: keep clear of the sticky header when scrolled into view */
 #action-panel {
-  scroll-margin-top: 84px;
+  scroll-margin-top: 76px;
 }
 
 @media (max-width: 960px) {
@@ -946,368 +936,37 @@ main,
   }
 }
 
-/* ══════════════════════════════════════════════════════════════
-   BESPOKE IMAGE-BASED UI SYSTEM (VAULT BG, METAL BUTTONS, 3D ACTION MENU)
-   ══════════════════════════════════════════════════════════════ */
+/* ── Zero-Lag Lightweight Surface & Queue Optimization ── */
 html:not([data-theme="light"]) .ce-app-shell {
   background-color: var(--b0);
-  background-image:
-    radial-gradient(circle at 50% 0%, rgba(6, 16, 32, 0.56) 0%, rgba(6, 16, 32, 0.86) 62%, rgba(4, 9, 18, 0.96) 100%),
-    url("/ui/vault-bg.webp") !important;
-  background-size: cover;
-  background-position: center top;
-  background-attachment: fixed;
-}
-
-html[data-theme="gold"] .ce-app-shell {
-  background-image:
-    radial-gradient(circle at 50% 0%, rgba(16, 12, 7, 0.62) 0%, rgba(12, 10, 7, 0.9) 65%, rgba(8, 6, 4, 0.97) 100%),
-    url("/ui/vault-bg.webp") !important;
+  background-image: radial-gradient(ellipse 80% 40% at 50% 0%, rgba(20, 36, 62, 0.38) 0%, rgba(6, 12, 22, 0) 70%);
 }
 
 html:not([data-theme="light"]) .ce-lux-header {
-  background-image:
-    linear-gradient(90deg, rgba(5, 13, 25, 0.84) 0%, rgba(8, 18, 34, 0.76) 68%, rgba(8, 22, 38, 0.84) 100%),
-    url("/ui/header-bar.webp") !important;
-  background-size: cover;
-  background-position: center;
-  border-bottom: 1px solid rgba(212, 175, 55, 0.28) !important;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.42);
+  background-color: #08111f !important;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.22) !important;
 }
 
-/* Active menu tab & primary/gold buttons with real brushed metal textures */
-.ce-main-nav button[aria-current="page"] {
-  background-image:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 55%),
-    url("/ui/btn-cyan.webp") !important;
-  background-size: cover !important;
-  background-position: center !important;
-  color: #04101e !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 4px 14px rgba(63, 224, 255, 0.24);
-}
-
-html[data-theme="gold"] .ce-main-nav button[aria-current="page"] {
-  background-image:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 55%),
-    url("/ui/btn-gold.webp") !important;
-  color: #160f04 !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 4px 14px rgba(212, 175, 55, 0.28);
-}
-
-.ce-btn--primary {
-  background-image:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(0, 0, 0, 0.08) 100%),
-    url("/ui/btn-cyan.webp") !important;
-  background-size: 115% 115% !important;
-  background-position: center !important;
-  color: #04101e !important;
-  border: 1px solid rgba(255, 255, 255, 0.28) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 18px rgba(31, 200, 235, 0.22);
-}
-
-html[data-theme="gold"] .ce-btn--primary,
-.ce-btn--gold {
-  background-image:
-    linear-gradient(180deg, rgba(255, 248, 220, 0.24) 0%, rgba(0, 0, 0, 0.12) 100%),
-    url("/ui/btn-gold.webp") !important;
-  background-size: 115% 115% !important;
-  background-position: center !important;
-  color: #160f04 !important;
-  border: 1px solid rgba(255, 236, 179, 0.42) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 6px 18px rgba(212, 175, 55, 0.25);
-}
-
-html:not([data-theme="light"]) .ce-btn--outline,
-html:not([data-theme="light"]) .ce-btn--ghost {
-  background-image:
-    linear-gradient(180deg, rgba(14, 28, 48, 0.76) 0%, rgba(7, 16, 30, 0.86) 100%),
-    url("/ui/card-obsidian.webp") !important;
-  background-size: cover !important;
-  background-position: center !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.ce-btn:not(:disabled):hover {
-  background-position: right center !important;
-}
-
-/* Illustrated 3D Cinema Action Menu Grid */
-.ce-action-gallery {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.ce-action-banner {
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-start;
-  min-height: 92px;
-  padding: 14px 16px;
-  border-radius: 16px;
-  border: 1px solid rgba(212, 175, 55, 0.28);
-  background-color: #071222;
-  background-size: cover;
-  background-position: right center;
-  background-repeat: no-repeat;
-  color: #f4f7fa;
-  text-align: left;
-  cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 12px 28px rgba(0, 0, 0, 0.36);
-  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-}
-
-.ce-action-banner::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, rgba(5, 13, 25, 0.94) 0%, rgba(6, 15, 28, 0.84) 50%, rgba(6, 15, 28, 0.12) 100%);
-  pointer-events: none;
-  transition: opacity 0.2s ease;
-}
-
-.ce-action-banner:hover {
-  transform: translateY(-3px);
-  border-color: rgba(63, 224, 255, 0.58);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 16px 34px rgba(0, 0, 0, 0.48);
-}
-
-.ce-action-banner:active {
-  transform: translateY(-1px) scale(0.99);
-}
-
-.ce-action-banner--scan {
-  background-image: url("/ui/action-scan.webp");
-  border-color: rgba(63, 224, 255, 0.36);
-}
-
-.ce-action-banner--pin {
-  background-image: url("/ui/action-pin.webp");
-  border-color: rgba(212, 175, 55, 0.42);
-}
-
-.ce-action-banner--tg {
-  background-image: url("/ui/action-tg.webp");
-  border-color: rgba(68, 216, 149, 0.34);
-}
-
-.ce-action-banner--id {
-  background-image: url("/ui/action-id.webp");
-  border-color: rgba(240, 215, 123, 0.42);
-}
-
-.ce-action-banner__tag {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(6, 16, 32, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font-family: "Space Mono", var(--app-font-mono), ui-monospace, monospace;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #f0d77b;
-}
-
-.ce-action-banner__body {
-  position: relative;
-  z-index: 1;
-  margin-top: 10px;
-  max-width: 68%;
-}
-
-.ce-action-banner__title {
-  font-size: 14px;
-  font-weight: 800;
-  color: #f4f7fa;
-  line-height: 1.25;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
-}
-
-.ce-action-banner__sub {
-  font-size: 11px;
-  color: rgba(244, 247, 250, 0.72);
-  margin-top: 2px;
-  line-height: 1.3;
-}
-
-/* Brushed Titanium & 3D Gold USDT Hero Card Surfaces */
-html:not([data-theme="light"]) .ce-kpi--interactive {
-  background-image:
-    linear-gradient(145deg, rgba(10, 22, 40, 0.84) 0%, rgba(7, 16, 30, 0.9) 100%),
-    url("/ui/card-obsidian.webp");
-  background-size: cover;
-  background-position: center;
-}
-
-html:not([data-theme="light"]) .ce-card--pin {
-  background-image:
-    linear-gradient(135deg, rgba(8, 19, 36, 0.86) 0%, rgba(10, 22, 40, 0.78) 100%),
-    url("/ui/card-obsidian.webp") !important;
-  background-size: cover !important;
-  background-position: center !important;
-  border-color: rgba(212, 175, 55, 0.28) !important;
-}
-
-html:not([data-theme="light"]) .ce-card--rate {
-  background-image:
-    linear-gradient(90deg, rgba(7, 17, 32, 0.95) 0%, rgba(8, 20, 38, 0.88) 58%, rgba(8, 20, 38, 0.42) 100%),
-    url("/ui/card-rate.webp") !important;
-  background-size: cover !important;
-  background-position: right center !important;
-  border-color: rgba(212, 175, 55, 0.34) !important;
-}
-
-@media (max-width: 960px) {
-  .ce-action-gallery {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 720px) {
-  html:not([data-theme="light"]) .ce-app-shell {
-    background-attachment: scroll;
-  }
-
-  html:not([data-theme="light"]) .ce-main-nav {
-    background-image:
-      linear-gradient(180deg, rgba(6, 15, 28, 0.92), rgba(5, 12, 22, 0.95)),
-      url("/ui/header-bar.webp") !important;
-    background-size: cover !important;
-    border-color: rgba(212, 175, 55, 0.3) !important;
-  }
-
-  .ce-action-gallery {
-    gap: 9px;
-  }
-
-  .ce-action-banner {
-    min-height: 82px;
-    padding: 11px 12px;
-    border-radius: 14px;
-  }
-
-  .ce-action-banner__body {
-    max-width: 74%;
-    margin-top: 7px;
-  }
-
-  .ce-action-banner__title {
-    font-size: 12.5px;
-  }
-
-  .ce-action-banner__sub {
-    font-size: 10.5px;
-  }
-}
-
-/* 3D Thai-Royal Gold Illustrated Navigation Menu Icons */
 .ce-nav-img-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   object-fit: cover;
   flex-shrink: 0;
-  border: 1px solid rgba(246, 224, 141, 0.48);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
-.ce-main-nav button[aria-current="page"] .ce-nav-img-icon {
-  border-color: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
-}
-
-@media (max-width: 720px) {
-  html:not([data-theme="light"]) .ce-main-nav {
-    left: 0 !important;
-    right: 0 !important;
-    bottom: 0 !important;
-    border-radius: 20px 20px 0 0 !important;
-    padding: 6px 8px calc(8px + env(safe-area-inset-bottom)) !important;
-    background: linear-gradient(180deg, #32240b 0%, #191205 52%, #0e0a03 100%) !important;
-    border-top: 1.8px solid rgba(246, 224, 141, 0.6) !important;
-    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.72) !important;
-  }
-
-  .ce-nav-img-icon {
-    width: 32px;
-    height: 32px;
-    border-radius: 9px;
-  }
-
-  /* Raised Center Hero Tab (`สมัคร VIP`) on Mobile Dock */
-  #nav-register .ce-nav-img-icon {
-    width: 40px;
-    height: 40px;
-    margin-top: -12px;
-    border-radius: 50%;
-    border: 2px solid #f6e08d;
-    box-shadow: 0 4px 14px rgba(216, 175, 67, 0.55);
-  }
-}
-
-/* ── Luxury Smooth Card Motion & Specular Sheen (v6.0) ── */
-@keyframes ceCardRiseIn {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.992);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-.ce-smooth-card,
-.ce-kpi {
-  will-change: transform, box-shadow;
-  animation: ceCardRiseIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.ce-smooth-card::after,
-.ce-kpi--interactive::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -130%;
-  width: 68%;
-  pointer-events: none;
-  background: linear-gradient(
-    105deg,
-    transparent 0%,
-    rgba(255, 248, 214, 0.05) 45%,
-    rgba(63, 224, 255, 0.07) 55%,
-    transparent 100%
-  );
-  transform: skewX(-18deg);
-  transition: left 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+.ce-tx-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 70px;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
 .ce-tx-row:hover {
-  transform: translate3d(0, -2px, 0);
   border-color: var(--cb) !important;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
-}
-
-.ce-tx-row:hover::after,
-.ce-kpi--interactive:hover::after {
-  left: 145%;
 }
 
 .ce-kpi__value {
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.38);
 }
-
-
-
 
