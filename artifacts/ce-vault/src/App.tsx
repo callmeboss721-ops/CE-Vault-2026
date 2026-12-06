@@ -203,6 +203,13 @@ export default function App() {
   const [spreadInput, setSpreadInput] = useState<string>('0.30');
   const [customApiUrlInput, setCustomApiUrlInput] = useState<string>('');
   const [customBotNoticeInput, setCustomBotNoticeInput] = useState<string>('');
+  const [customHubLinks, setCustomHubLinks] = useState<
+    Array<{ id: string; title: string; desc?: string; badge?: string; url: string }>
+  >([]);
+  const [newLinkTitle, setNewLinkTitle] = useState<string>('');
+  const [newLinkUrl, setNewLinkUrl] = useState<string>('');
+  const [newLinkDesc, setNewLinkDesc] = useState<string>('');
+  const [newLinkBadge, setNewLinkBadge] = useState<string>('');
   const [adminWhitelist, setAdminWhitelist] = useState<string[]>([]);
   const [newAdminInput, setNewAdminInput] = useState<string>('');
   const [roomWallets, setRoomWallets] = useState<
@@ -263,6 +270,7 @@ export default function App() {
       setEngineMode(data.engineMode || 'backend-api-server');
       if (data.customApiBaseUrl !== undefined) setCustomApiUrlInput(data.customApiBaseUrl || '');
       if (data.customBotNotice !== undefined) setCustomBotNoticeInput(data.customBotNotice || '');
+      if (Array.isArray(data.customHubLinks)) setCustomHubLinks(data.customHubLinks);
       if (Array.isArray(data.adminWhitelist)) setAdminWhitelist(data.adminWhitelist);
       if (Array.isArray(data.roomWallets)) setRoomWallets(data.roomWallets);
       if (data.rateSpread !== undefined) {
@@ -936,7 +944,11 @@ export default function App() {
     showToast(`📥 ส่งออกรายการบิล ${transactions.length} รายการเป็นไฟล์ CSV สำเร็จ!`);
   }
 
-  async function handleSaveSettings(clearToken = false, nextAdmins?: string[]) {
+  async function handleSaveSettings(
+    clearToken = false,
+    nextAdmins?: string[],
+    nextCustomLinks?: Array<{ id: string; title: string; desc?: string; badge?: string; url: string }>
+  ) {
     setLoadingAction('save-settings');
     try {
       const res = await fetch('/api/settings', {
@@ -950,6 +962,7 @@ export default function App() {
           rateSpread: Number(spreadInput),
           customApiBaseUrl: customApiUrlInput,
           customBotNotice: customBotNoticeInput,
+          customHubLinks: nextCustomLinks ?? customHubLinks,
           adminWhitelist: nextAdmins ?? adminWhitelist,
         }),
       });
@@ -960,6 +973,7 @@ export default function App() {
         setHasSavedToken(Boolean(data.telegram?.hasToken));
         setMaskedToken(data.telegram?.maskedToken || '');
         if (data.telegram?.botInfo !== undefined) setBotInfo(data.telegram.botInfo);
+        if (Array.isArray(data.customHubLinks)) setCustomHubLinks(data.customHubLinks);
         if (Array.isArray(data.adminWhitelist)) setAdminWhitelist(data.adminWhitelist);
         if (Array.isArray(data.roomWallets)) setRoomWallets(data.roomWallets);
         setAutoCfg({ rateSpread: Number(spreadInput) || 0.3 });
@@ -993,6 +1007,40 @@ export default function App() {
     const next = adminWhitelist.filter((x) => x !== target);
     setAdminWhitelist(next);
     await handleSaveSettings(false, next);
+  }
+
+  async function handleAddCustomHubLink() {
+    const title = newLinkTitle.trim();
+    let url = newLinkUrl.trim();
+    if (!title || !url) {
+      showToast('⚠️ กรุณากรอกชื่อปุ่มและ URL ลิงก์');
+      return;
+    }
+    if (!/^(https?:\/\/|tg:\/\/|\/)/i.test(url)) {
+      url = `https://${url}`;
+    }
+    const next = [
+      ...customHubLinks,
+      {
+        id: `lnk-${Date.now().toString(36)}`,
+        title,
+        desc: newLinkDesc.trim(),
+        badge: newLinkBadge.trim(),
+        url,
+      },
+    ].slice(0, 12);
+    setCustomHubLinks(next);
+    setNewLinkTitle('');
+    setNewLinkUrl('');
+    setNewLinkDesc('');
+    setNewLinkBadge('');
+    await handleSaveSettings(false, undefined, next);
+  }
+
+  async function handleRemoveCustomHubLink(id: string) {
+    const next = customHubLinks.filter((x) => x.id !== id);
+    setCustomHubLinks(next);
+    await handleSaveSettings(false, undefined, next);
   }
 
   async function handleBindCustomerWallet(action: 'set' | 'clear', targetChatId?: string) {
@@ -3371,6 +3419,139 @@ export default function App() {
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* 5. Official Link Hub (/links) & Extra Social Channels Manager */}
+            <div
+              style={{
+                background: 'var(--b2)',
+                border: '1px solid var(--gb)',
+                borderRadius: '16px',
+                padding: '20px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--g)' }}>
+                    🔗 จัดการหน้ารวมลิงก์ (<code>/links</code>) & ช่องทางติดต่อเสริม
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--t2)', marginTop: '2px' }}>
+                    เพิ่มปุ่มช่องทางเสริม (เช่น LINE OA, กลุ่มสำรอง Telegram, ช่องประกาศ) ให้แสดงบนหน้า <code>/links</code> และคำสั่ง <code>/links</code> ในบอทอัตโนมัติ
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <CeButton
+                    variant="outline"
+                    size="sm"
+                    onClick={() => copyText(`${window.location.origin}/links?lock=vip`)}
+                  >
+                    📋 คัดลอกลิงก์ส่งลูกค้า
+                  </CeButton>
+                  <a
+                    href="/links"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      padding: '6px 12px',
+                      borderRadius: '9px',
+                      border: '1px solid var(--gb)',
+                      background: 'var(--ga)',
+                      color: 'var(--g)',
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    ↗ เปิดหน้า /links
+                  </a>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <input
+                  className="ce-input"
+                  placeholder="ชื่อปุ่ม (เช่น LINE Official 24 ชม.)"
+                  value={newLinkTitle}
+                  onChange={(e) => setNewLinkTitle(e.target.value)}
+                  style={{ flex: '1 1 170px' }}
+                />
+                <input
+                  className="ce-input"
+                  placeholder="URL (เช่น https://lin.ee/... หรือ https://t.me/...)"
+                  value={newLinkUrl}
+                  onChange={(e) => setNewLinkUrl(e.target.value)}
+                  style={{ flex: '2 1 220px', fontFamily: "'Space Mono', monospace" }}
+                />
+                <input
+                  className="ce-input"
+                  placeholder="คำอธิบายสั้น (ไม่บังคับ)"
+                  value={newLinkDesc}
+                  onChange={(e) => setNewLinkDesc(e.target.value)}
+                  style={{ flex: '1 1 160px' }}
+                />
+                <input
+                  className="ce-input"
+                  placeholder="ป้าย (เช่น VIP)"
+                  value={newLinkBadge}
+                  onChange={(e) => setNewLinkBadge(e.target.value)}
+                  style={{ flex: '0 1 105px' }}
+                />
+                <CeButton
+                  variant="gold"
+                  size="sm"
+                  onClick={() => void handleAddCustomHubLink()}
+                  loading={loadingAction === 'save-settings'}
+                >
+                  + เพิ่มลิงก์
+                </CeButton>
+              </div>
+
+              {customHubLinks.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {customHubLinks.map((lnk) => (
+                    <div
+                      key={lnk.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '8px 12px',
+                        borderRadius: '10px',
+                        background: 'var(--b1)',
+                        fontSize: '12px',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <strong>{lnk.title}</strong>
+                        {lnk.badge && (
+                          <span style={{ marginLeft: '6px', color: 'var(--g)', fontWeight: 700 }}>[{lnk.badge}]</span>
+                        )}
+                        {lnk.desc && <span style={{ color: 'var(--t2)' }}> · {lnk.desc}</span>}
+                        <div
+                          style={{
+                            fontFamily: "'Space Mono', monospace",
+                            fontSize: '11px',
+                            color: 'var(--c)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {lnk.url}
+                        </div>
+                      </div>
+                      <CeButton variant="ghost" size="sm" onClick={() => void handleRemoveCustomHubLink(lnk.id)}>
+                        ลบ
+                      </CeButton>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 import { CE_TEMPLATES, formatPinCard, formatTxCard } from '../artifacts/api-server/src/ce-vault-messages.mjs';
 import { parsePinnedCardForRestore } from '../artifacts/api-server/src/smartPin.mjs';
-import { safeHtmlCaption, keyboardForStatus, rateAndSummaryKeyboard } from '../artifacts/api-server/src/telegram-sender.mjs';
+import { sanitizeCustomHubLinks } from '../artifacts/api-server/src/autoconfig.mjs';
+import { safeHtmlCaption, keyboardForStatus, rateAndSummaryKeyboard, welcomeKeyboard } from '../artifacts/api-server/src/telegram-sender.mjs';
 import {
   crc16CcittFalse,
   parseThaiSlipQrPayload,
@@ -379,5 +380,27 @@ assert.equal(restoredRaw.rate, 34.55);
 
 assert.equal(parsePinnedCardForRestore('📢 ประกาศวันหยุดร้านแลกเปลี่ยน'), null);
 
-console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 40+ HTML templates, 64-byte keyboards, THB vs USDT separation, Short/Over/Exact math, Mini-QR CRC-16, Auto-PIN Restore, /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);
+// Official Link Hub (/links), welcomeKeyboard button, and sanitizeCustomHubLinks
+const linksHtmlPath = path.join(ROOT, 'artifacts/ce-vault/public/links.html');
+assert.ok(fs.existsSync(linksHtmlPath), 'links.html must exist');
+const linksHtmlContent = fs.readFileSync(linksHtmlPath, 'utf8');
+assert.ok(linksHtmlContent.includes('/api/links-config'));
+assert.ok(linksHtmlContent.includes('link-vip-register'));
+assert.ok(linksHtmlContent.includes('Razen_7xbot'));
+
+const wk = welcomeKeyboard('https://ce-vault-2026.vercel.app', 'CE45');
+const flatWk = wk.inline_keyboard.flat();
+assert.ok(flatWk.some((b) => b.url && b.url.includes('/links?lock=vip&room=CE45')));
+
+const cleanedLinks = sanitizeCustomHubLinks([
+  { title: 'LINE Official', url: 'https://lin.ee/example', badge: 'VIP', desc: 'แชทไลน์ 24 ชม.' },
+  { title: 'Unsafe Script', url: 'javascript:alert(1)' },
+  { title: '', url: 'https://example.com' },
+]);
+assert.equal(cleanedLinks.length, 1);
+assert.equal(cleanedLinks[0].title, 'LINE Official');
+assert.equal(cleanedLinks[0].badge, 'VIP');
+
+console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 40+ HTML templates, 64-byte keyboards, THB vs USDT separation, Short/Over/Exact math, Mini-QR CRC-16, Auto-PIN Restore, Official Link Hub (/links), /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);
+
 

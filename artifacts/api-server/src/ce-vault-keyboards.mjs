@@ -24,6 +24,16 @@ function registerButton(deskUrl = DEFAULT_DESK_URL, room) {
         url,
     };
 }
+function linksHubButton(deskUrl = DEFAULT_DESK_URL, room) {
+    const cleanBase = deskUrl.replace(/\/$/, "");
+    const url = room
+        ? `${cleanBase}/links?lock=vip&room=${encodeURIComponent(room)}`
+        : `${cleanBase}/links?lock=vip`;
+    return {
+        text: "🔗 รวมลิงก์ VIP",
+        url,
+    };
+}
 /** คุมขนาด callback_data ไม่ให้เกิน 64 bytes ตามข้อกำหนด Telegram Bot API */
 export function safeCallback(prefix, id) {
     const raw = id ? `${prefix}:${id}` : prefix;
@@ -46,7 +56,10 @@ export function welcomeKeyboard(deskUrl = DEFAULT_DESK_URL, room) {
                 { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
                 registerButton(deskUrl, room),
             ],
-            [deskButton("↗ เปิด CE Vault Desk", deskUrl)],
+            [
+                linksHubButton(deskUrl, room),
+                deskButton("↗ เปิด Desk", deskUrl),
+            ],
         ],
     };
 }

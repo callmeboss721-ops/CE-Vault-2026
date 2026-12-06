@@ -108,6 +108,8 @@ export function loadAutoConfig(dataDir) {
     : [];
   const adminWhitelist = [...new Set([...envAdmins, ...savedAdmins])];
 
+  const customHubLinks = sanitizeCustomHubLinks(runtime.customHubLinks);
+
   return {
     dataDir,
     runtimeFile,
@@ -116,6 +118,7 @@ export function loadAutoConfig(dataDir) {
     rateRefreshMs: Number(process.env.CE_RATE_REFRESH_MS || 60000),
     botInfo: runtime.botInfo || null,
     customBotNotice: String(runtime.customBotNotice ?? '').trim().slice(0, 220),
+    customHubLinks,
     adminWhitelist,
     notifyEvents,
     deliveryLog: Array.isArray(runtime.deliveryLog) ? runtime.deliveryLog.slice(0, 15) : [],
@@ -126,6 +129,24 @@ export function loadAutoConfig(dataDir) {
       supabase: { enabled: Boolean(supabaseUrl && supabaseKey), url: supabaseUrl },
     },
   };
+}
+
+export function sanitizeCustomHubLinks(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const title = String(item.title || '').trim().slice(0, 80);
+    const desc = String(item.desc || '').trim().slice(0, 140);
+    const badge = String(item.badge || '').trim().slice(0, 24);
+    const url = String(item.url || '').trim().slice(0, 320);
+    if (!title || !url) continue;
+    if (!/^(https?:\/\/|tg:\/\/|\/)/i.test(url)) continue;
+    const id = String(item.id || `lnk-${out.length + 1}`).trim().slice(0, 40);
+    out.push({ id, title, desc, badge, url });
+    if (out.length >= 12) break;
+  }
+  return out;
 }
 
 export function saveRuntimeSettings(cfg, updates = {}) {
@@ -154,6 +175,11 @@ export function saveRuntimeSettings(cfg, updates = {}) {
     const cleanNotice = String(updates.customBotNotice || '').trim().slice(0, 220);
     existing.customBotNotice = cleanNotice;
     cfg.customBotNotice = cleanNotice;
+  }
+  if (Array.isArray(updates.customHubLinks)) {
+    const cleanedLinks = sanitizeCustomHubLinks(updates.customHubLinks);
+    existing.customHubLinks = cleanedLinks;
+    cfg.customHubLinks = cleanedLinks;
   }
   if (Array.isArray(updates.adminWhitelist)) {
     const cleanedAdmins = [

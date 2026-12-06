@@ -58,6 +58,14 @@ interface LocalRoomWalletEntry {
   } | null;
 }
 
+export interface CustomHubLink {
+  id: string;
+  title: string;
+  desc?: string;
+  badge?: string;
+  url: string;
+}
+
 interface LocalSettings {
   botToken: string;
   chatId: string;
@@ -65,6 +73,7 @@ interface LocalSettings {
   rateSpread: number;
   customApiBaseUrl: string;
   customBotNotice: string;
+  customHubLinks: CustomHubLink[];
   adminWhitelist: string[];
   roomWallets: LocalRoomWalletEntry[];
   notifyEvents: {
@@ -83,6 +92,7 @@ const DEFAULT_SETTINGS: LocalSettings = {
   rateSpread: 0.3,
   customApiBaseUrl: '',
   customBotNotice: '',
+  customHubLinks: [],
   adminWhitelist: [],
   roomWallets: [],
   notifyEvents: {
@@ -1050,12 +1060,26 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     });
   }
 
+  if (method === 'GET' && pathname === '/api/links-config') {
+    return jsonRes(200, {
+      ok: true,
+      cycle: state.cycle,
+      rate: state.rate,
+      pinnedBank: state.pinnedBank?.code || '',
+      pinnedBankName: state.pinnedBank?.name || state.pinnedBank?.code || '',
+      notice: settings.customBotNotice || '',
+      customLinks: settings.customHubLinks || [],
+      rooms: [],
+    });
+  }
+
   if (method === 'GET' && pathname === '/api/settings') {
     return jsonRes(200, {
       ok: true,
       engineMode: 'browser-standalone',
       customApiBaseUrl: settings.customApiBaseUrl,
       customBotNotice: settings.customBotNotice || '',
+      customHubLinks: settings.customHubLinks || [],
       adminWhitelist: settings.adminWhitelist || [],
       roomWallets: settings.roomWallets || [],
       rateSpread: settings.rateSpread,
@@ -1095,6 +1119,18 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     if (typeof body.customBotNotice === 'string') {
       settings.customBotNotice = body.customBotNotice.trim().slice(0, 220);
     }
+    if (Array.isArray(body.customHubLinks)) {
+      settings.customHubLinks = (body.customHubLinks as CustomHubLink[])
+        .filter((x) => x && typeof x.title === 'string' && typeof x.url === 'string' && /^(https?:\/\/|tg:\/\/|\/)/i.test(x.url.trim()))
+        .slice(0, 12)
+        .map((x, idx) => ({
+          id: String(x.id || `lnk-${idx + 1}`).trim().slice(0, 40),
+          title: x.title.trim().slice(0, 80),
+          desc: String(x.desc || '').trim().slice(0, 140),
+          badge: String(x.badge || '').trim().slice(0, 24),
+          url: x.url.trim().slice(0, 320),
+        }));
+    }
     if (Array.isArray(body.adminWhitelist)) {
       const normalizedAdmins: string[] = (body.adminWhitelist as unknown[])
         .map((x) => String(x || '').trim().replace(/^@/, '').toLowerCase())
@@ -1124,6 +1160,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       ok: true,
       customApiBaseUrl: settings.customApiBaseUrl,
       customBotNotice: settings.customBotNotice || '',
+      customHubLinks: settings.customHubLinks || [],
       adminWhitelist: settings.adminWhitelist || [],
       roomWallets: settings.roomWallets || [],
       rateSpread: settings.rateSpread,

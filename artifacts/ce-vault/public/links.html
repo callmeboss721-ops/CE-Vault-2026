@@ -510,11 +510,13 @@
       </div>
     </header>
 
+    <div id="hubNoticeBox" style="display:none; margin-bottom:14px; padding:9px 13px; border-radius:11px; background:rgba(212,175,55,0.1); border:1px solid var(--border-gold); color:var(--gold-soft); font-size:12.5px; font-weight:600;"></div>
+
     <!-- LIVE RATE + INSTANT CALCULATOR -->
     <section class="rate-box" aria-label="เรทสดและคำนวณยอด">
       <div class="rate-head">
         <div class="rate-main">
-          <span class="rate-label">เรทสด</span>
+          <span id="liveRateLabel" class="rate-label">เรทสด</span>
           <span id="liveRateValue" class="rate-num">34.26</span>
           <span class="rate-unit">THB / USDT</span>
         </div>
@@ -537,7 +539,7 @@
     <!-- ESSENTIAL VIP CUSTOMER LINKS -->
     <section class="sec" aria-labelledby="headingVip">
       <h2 id="headingVip" class="sec-title">สำหรับลูกค้า VIP</h2>
-      <div class="list">
+      <div class="list" id="vipLinksList">
         <div class="item item--primary">
           <a id="link-vip-register" href="/register.html" class="item-link">
             <img src="/ui/ico-register.webp" alt="" class="item-ico" loading="lazy" />
@@ -586,6 +588,8 @@
           <button type="button" class="copy-btn" data-copy-href="/register.html?view=card" aria-label="คัดลอกลิงก์บัตรสมาชิก">📋</button>
         </div>
       </div>
+
+      <div id="customLinksWrap" class="list" style="margin-top:9px; display:none;"></div>
     </section>
 
     <!-- ESSENTIAL STAFF LINKS (HIDDEN WHEN ?lock=vip) -->
@@ -653,6 +657,7 @@
     </div>
   </div>
 
+  <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <script>
     (function () {
       const $ = (id) => document.getElementById(id);
@@ -677,8 +682,15 @@
 
       const params = new URLSearchParams(window.location.search);
       const lockVip = params.get('lock') === 'vip' || params.get('view') === 'vip';
+      const roomParam = (params.get('room') || '').trim();
       if (lockVip && $('sectionStaff')) {
         $('sectionStaff').style.display = 'none';
+      }
+      if (roomParam) {
+        const regHref = '/register.html?room=' + encodeURIComponent(roomParam);
+        const regAnchor = $('link-vip-register');
+        if (regAnchor) regAnchor.setAttribute('href', regHref);
+        $('liveRateLabel').textContent = 'เรทห้อง ' + roomParam;
       }
 
       function updateCalc() {
@@ -694,21 +706,122 @@
         copyText(u, 'คัดลอก ' + u + ' USDT แล้ว');
       });
 
+      function renderCustomLinks(list) {
+        const wrap = $('customLinksWrap');
+        if (!wrap) return;
+        if (!Array.isArray(list) || list.length === 0) {
+          wrap.style.display = 'none';
+          wrap.innerHTML = '';
+          return;
+        }
+        wrap.innerHTML = '';
+        list.forEach((entry) => {
+          if (!entry || !entry.title || !entry.url) return;
+          const isExt = /^https?:\/\//i.test(entry.url) || /^tg:\/\//i.test(entry.url);
+          const row = document.createElement('div');
+          row.className = 'item';
+
+          const a = document.createElement('a');
+          a.className = 'item-link';
+          a.href = entry.url;
+          if (isExt) {
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+          }
+
+          const ico = document.createElement('img');
+          ico.src = '/ui/ico-support.webp';
+          ico.alt = '';
+          ico.className = 'item-ico';
+          ico.loading = 'lazy';
+
+          const body = document.createElement('div');
+          body.className = 'item-body';
+
+          const titleDiv = document.createElement('div');
+          titleDiv.className = 'item-title';
+          titleDiv.textContent = entry.title + ' ';
+          if (entry.badge) {
+            const b = document.createElement('span');
+            b.className = 'badge';
+            b.textContent = entry.badge;
+            titleDiv.appendChild(b);
+          }
+
+          const descDiv = document.createElement('div');
+          descDiv.className = 'item-desc';
+          descDiv.textContent = entry.desc || entry.url;
+
+          body.appendChild(titleDiv);
+          body.appendChild(descDiv);
+
+          const arrow = document.createElement('span');
+          arrow.className = 'item-arrow';
+          arrow.textContent = isExt ? '↗' : '›';
+
+          a.appendChild(ico);
+          a.appendChild(body);
+          a.appendChild(arrow);
+
+          const cp = document.createElement('button');
+          cp.type = 'button';
+          cp.className = 'copy-btn';
+          cp.textContent = '📋';
+          cp.setAttribute('aria-label', 'คัดลอกลิงก์ ' + entry.title);
+          cp.addEventListener('click', () => {
+            copyText(new URL(entry.url, window.location.origin).toString(), 'คัดลอกลิงก์แล้ว');
+          });
+
+          row.appendChild(a);
+          row.appendChild(cp);
+          wrap.appendChild(row);
+        });
+        wrap.style.display = wrap.children.length > 0 ? 'flex' : 'none';
+      }
+
       async function refreshRate() {
         if (document.hidden) return;
         try {
-          const r = await fetch('/api/healthz', { cache: 'no-store' });
-          if (!r.ok) return;
+          const r = await fetch('/api/links-config', { cache: 'no-store' });
+          if (!r.ok) throw new Error('fallback');
           const d = await r.json();
-          if (Number(d.rate) > 0) {
-            currentRate = Number(d.rate);
+          let nextRate = Number(d.rate) || 0;
+          if (roomParam && Array.isArray(d.rooms)) {
+            const needle = roomParam.toLowerCase();
+            const found = d.rooms.find(
+              (rm) => String(rm.chatId) === roomParam || String(rm.title || '').toLowerCase().includes(needle)
+            );
+            if (found && Number(found.rate) > 0) nextRate = Number(found.rate);
+          }
+          if (nextRate > 0) {
+            currentRate = nextRate;
             $('liveRateValue').textContent = currentRate.toFixed(2);
             updateCalc();
           }
           if (d.pinnedBank) {
             $('livePinnedBadge').textContent = 'เปิดรับ: ' + d.pinnedBank;
           }
-        } catch {}
+          const nb = $('hubNoticeBox');
+          if (nb) {
+            if (d.notice) {
+              nb.textContent = '📢 ' + d.notice;
+              nb.style.display = 'block';
+            } else {
+              nb.style.display = 'none';
+            }
+          }
+          renderCustomLinks(d.customLinks);
+        } catch {
+          try {
+            const h = await fetch('/api/healthz', { cache: 'no-store' }).then((x) => x.json());
+            if (Number(h.rate) > 0) {
+              currentRate = Number(h.rate);
+              $('liveRateValue').textContent = currentRate.toFixed(2);
+              updateCalc();
+            }
+            if (h.pinnedBank) $('livePinnedBadge').textContent = 'เปิดรับ: ' + h.pinnedBank;
+          } catch {}
+        }
       }
 
       refreshRate();
@@ -723,7 +836,11 @@
 
       function hubUrl(forCustomer) {
         const base = window.location.origin + '/links';
-        return forCustomer ? base + '?lock=vip' : base;
+        const q = new URLSearchParams();
+        if (forCustomer) q.set('lock', 'vip');
+        if (roomParam) q.set('room', roomParam);
+        const qs = q.toString();
+        return qs ? base + '?' + qs : base;
       }
 
       $('btnCopyHubUrl').addEventListener('click', () => {
@@ -756,6 +873,18 @@
       });
 
       $('btnModalCopy').addEventListener('click', () => copyText(hubUrl(shareMode === 'customer'), 'คัดลอกลิงก์แชร์แล้ว'));
+
+      window.addEventListener('load', () => {
+        try {
+          const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+          if (tg) {
+            tg.ready();
+            tg.expand();
+            if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor('#080b12');
+            if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor('#080b12');
+          }
+        } catch {}
+      });
     })();
   </script>
 </body>

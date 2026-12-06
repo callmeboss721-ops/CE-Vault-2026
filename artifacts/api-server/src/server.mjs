@@ -2640,6 +2640,25 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // Lightweight single-call payload for /links Official Link Hub
+    if (req.method === 'GET' && pathname === '/api/links-config') {
+      const rooms = Object.entries(state.rooms || {}).map(([chatId, r]) => ({
+        chatId,
+        title: r?.title || '',
+        rate: getEffectiveRoomRate(r),
+      }));
+      return sendJson(res, 200, {
+        ok: true,
+        cycle: state.cycle,
+        rate: state.rate,
+        pinnedBank: state.pinnedBank?.code || '',
+        pinnedBankName: state.pinnedBank?.name || state.pinnedBank?.code || '',
+        notice: CFG.customBotNotice || '',
+        customLinks: CFG.customHubLinks || [],
+        rooms,
+      });
+    }
+
     // Auto-configuration status (never exposes secret values)
     if (req.method === 'GET' && pathname === '/api/config') {
       return sendJson(res, 200, { ok: true, ...publicConfig(CFG), rateMode: state.rateMode || 'manual' });
@@ -2653,6 +2672,7 @@ const server = http.createServer(async (req, res) => {
         rateSpread: CFG.rateSpread,
         rateMode: state.rateMode || 'manual',
         customBotNotice: CFG.customBotNotice || '',
+        customHubLinks: CFG.customHubLinks || [],
         adminWhitelist: CFG.adminWhitelist || [],
         roomWallets: listRoomCustomerWallets(),
         telegram: {
@@ -2687,6 +2707,9 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.customBotNotice === 'string') {
         updates.customBotNotice = body.customBotNotice.trim().slice(0, 220);
       }
+      if (Array.isArray(body.customHubLinks)) {
+        updates.customHubLinks = body.customHubLinks;
+      }
       if (Array.isArray(body.adminWhitelist)) {
         updates.adminWhitelist = body.adminWhitelist.map(normalizeAdminEntry).filter(Boolean);
         clearAdminCacheForChat();
@@ -2715,6 +2738,7 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         rateSpread: CFG.rateSpread,
         customBotNotice: CFG.customBotNotice || '',
+        customHubLinks: CFG.customHubLinks || [],
         adminWhitelist: CFG.adminWhitelist || [],
         roomWallets: listRoomCustomerWallets(),
         telegram: {
@@ -6138,6 +6162,49 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, handled: 'register', sent });
       }
 
+      if (cmd === 'links' || cmd === 'link' || cmd === 'hub') {
+        const portalBase = (process.env.CE_WEB_URL || 'https://ce-vault-2026.vercel.app').replace(/\/+$/, '');
+        const roomLabel = liveRoomLabelFor(chatId);
+        const roomObj = getRoom(chatId, msg?.chat?.title);
+        const effRate = getEffectiveRoomRate(roomObj);
+        const vipHubUrl = `${portalBase}/links?lock=vip&room=${encodeURIComponent(roomLabel)}`;
+        const regUrl = `${portalBase}/register.html?room=${encodeURIComponent(roomLabel)}`;
+        const isPrivate = msg?.chat?.type === 'private';
+        const extraLines = Array.isArray(CFG.customHubLinks) && CFG.customHubLinks.length > 0
+          ? CFG.customHubLinks
+              .slice(0, 5)
+              .map((l) => `• <a href="${escapeHtml(l.url.startsWith('/') ? portalBase + l.url : l.url)}">${escapeHtml(l.title)}</a>`)
+              .join('\n')
+          : '';
+        const text = [
+          `◈ <b>CE EMPIRE · ศูนย์รวมลิงก์อย่างเป็นทางการ</b> · <code>${escapeHtml(liveRoomTag(roomLabel))}</code>`,
+          `<blockquote>💱 เรทห้องปัจจุบัน: <b>${effRate.toFixed(2)} THB/USDT</b>\n🏦 บัญชีรับยอด: <b>${escapeHtml(roomObj.pinnedBank?.name || roomObj.pinnedBank?.code || 'พร้อมรับยอด')}</b>\n👑 สมัครสมาชิก VIP · แจ้งสลิป · เช็กเรทสด · บัตรดิจิทัล</blockquote>`,
+          ...(extraLines ? [`<blockquote>${extraLines}</blockquote>`] : []),
+          ...(CFG.customBotNotice ? [`<blockquote>📢 <b>${escapeHtml(CFG.customBotNotice)}</b></blockquote>`] : []),
+        ].join('\n');
+        const rows = isPrivate
+          ? [
+              [{ text: '🔗 เปิดหน้ารวมลิงก์ VIP (ในแชท)', web_app: { url: vipHubUrl } }],
+              [
+                { text: '👑 สมัครสมาชิก VIP', url: regUrl },
+                { text: '↗ เปิด Desk', url: `${portalBase}/` },
+              ],
+            ]
+          : [
+              [
+                { text: '🔗 หน้ารวมลิงก์ VIP', url: vipHubUrl },
+                { text: '👑 สมัครสมาชิก VIP', url: regUrl },
+              ],
+              [{ text: '↗ เปิด CE Vault Desk', url: `${portalBase}/` }],
+            ];
+        const sent = await sendTelegramDetailed(CFG, text, {
+          event: 'webhook-links',
+          overrideChatId: chatId,
+          replyMarkup: { inline_keyboard: rows },
+        });
+        return sendJson(res, 200, { ok: true, handled: 'links', sent });
+      }
+
       if (cmd === 'bots') {
         const fsSummary = summarizeFleet(botFleet);
         const text = [
@@ -6163,7 +6230,7 @@ const server = http.createServer(async (req, res) => {
             text: [
               `◈ <b>CE VAULT · โต๊ะแลกเปลี่ยนอัตโนมัติ</b> · <code>${escapeHtml(roomTag)}</code>`,
               `บริการแลกเปลี่ยน <b>THB ⇄ USDT</b> ตลอด 24 ชม. สะดวก รวดเร็ว ตรวจสอบแม่นยำ`,
-              `<blockquote>📌 <code>/pin</code> — บัญชีรับเงินปัจจุบัน\n💱 <code>/rate</code> — เช็กเรทสดประจำห้อง\n🧮 <code>/calc 50000</code> — คำนวณยอด & ออกใบเสนอราคา\n💎 <code>/setwallet</code> — ผูกกระเป๋ารับเหรียญลูกค้าประจำห้อง\n🧾 <code>/bill</code> — เช็กสถานะบิลล่าสุด\n📊 <code>/status</code> — สรุปยอดสะสมวันนี้\n👑 <code>/register</code> — สมัครสมาชิก VIP & ออกบัตร</blockquote>`,
+              `<blockquote>📌 <code>/pin</code> — บัญชีรับเงินปัจจุบัน\n💱 <code>/rate</code> — เช็กเรทสดประจำห้อง\n🧮 <code>/calc 50000</code> — คำนวณยอด & ออกใบเสนอราคา\n💎 <code>/setwallet</code> — ผูกกระเป๋ารับเหรียญลูกค้าประจำห้อง\n🧾 <code>/bill</code> — เช็กสถานะบิลล่าสุด\n📊 <code>/status</code> — สรุปยอดสะสมวันนี้\n👑 <code>/register</code> — สมัครสมาชิก VIP & ออกบัตร\n🔗 <code>/links</code> — หน้ารวมลิงก์หลักอย่างเป็นทางการ</blockquote>`,
               `<i>👆 โอนเงินแล้วส่งรูปสลิปในแชทนี้ บอทสแกนยอดและแสดงเลขกระเป๋ารับเหรียญให้อัตโนมัติทันที</i>`,
               ...(CFG.customBotNotice ? [`<blockquote>📢 <b>${escapeHtml(CFG.customBotNotice)}</b></blockquote>`] : []),
             ].join('\n'),
@@ -6801,6 +6868,7 @@ async function bootstrapTelegramBotOnStart() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         commands: [
+          { command: 'links', description: '🔗 หน้ารวมลิงก์หลัก & ช่องทางติดต่อ VIP' },
           { command: 'register', description: '👑 สมัครสมาชิก VIP & ออกบัตรประจำตัว' },
           { command: 'pin', description: '📌 ขอบัญชีโอนเงิน / ปักหมุดบัญชีใหม่' },
           { command: 'rate', description: '💱 เช็กเรทสด Binance TH / ตั้งเรทห้อง' },
