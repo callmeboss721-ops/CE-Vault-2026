@@ -302,6 +302,7 @@ export async function verifyTelegramBot(token) {
         firstName: j.result.first_name,
         username: j.result.username,
         canJoinGroups: Boolean(j.result.can_join_groups),
+        canReadAllGroupMessages: Boolean(j.result.can_read_all_group_messages),
         webhookUrl: whJson?.ok ? whJson.result?.url || '' : '',
         pendingUpdates: whJson?.ok ? Number(whJson.result?.pending_update_count || 0) : 0,
         lastErrorMessage: whJson?.ok ? whJson.result?.last_error_message || '' : '',

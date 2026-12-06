@@ -30,7 +30,7 @@ export function isUserInWhitelist(whitelist = [], user) {
  * ตรวจสิทธิ์แอดมินของคนกดปุ่มหรือพิมพ์คำสั่ง
  */
 export async function checkTelegramAdminAccess(params) {
-    const { token, chatId, chatType = "", mainOpsChatId = "", whitelist = [], fromUser } = params;
+    const { token, chatId, chatType = "", mainOpsChatId = "", whitelist = [], fromUser, senderChat } = params;
     const cleanChatId = String(chatId || "").trim();
     const userId = fromUser?.id !== undefined && fromUser?.id !== null ? String(fromUser.id).trim() : "";
     // 1. Whitelist ผ่านทันทีทุกห้องและแชทส่วนตัว
@@ -45,8 +45,16 @@ export async function checkTelegramAdminAccess(params) {
     if (cleanChatId && String(mainOpsChatId || "").trim() === cleanChatId && !cleanChatId.startsWith("-")) {
         return { allowed: true, reason: "main-ops-owner" };
     }
-    // 4. หากเป็นกลุ่ม / ซูเปอร์กรุ๊ป เช็กสถานะ creator / administrator จาก Telegram API
+    // 3b. แอดมินนิรนามของกลุ่มนั้นเอง (GroupAnonymousBot 1087968824 / sender_chat.id === chatId) หรือโพสต์ใน Channel
     const isGroup = chatType === "group" || chatType === "supergroup" || cleanChatId.startsWith("-");
+    if (
+        chatType === "channel" ||
+        (isGroup && senderChat?.id !== undefined && String(senderChat.id).trim() === cleanChatId) ||
+        (isGroup && (userId === "1087968824" || String(fromUser?.username || "").toLowerCase() === "groupanonymousbot"))
+    ) {
+        return { allowed: true, reason: "anonymous-group-admin" };
+    }
+    // 4. หากเป็นกลุ่ม / ซูเปอร์กรุ๊ป เช็กสถานะ creator / administrator จาก Telegram API
     if (isGroup && userId && /^\d+$/.test(userId)) {
         const cacheKey = `${cleanChatId}:${userId}`;
         const cached = ADMIN_MEMBER_CACHE.get(cacheKey);

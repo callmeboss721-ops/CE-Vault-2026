@@ -2,21 +2,21 @@
 import { formatPinCard, formatTxCard } from './ce-vault-messages.mjs';
 
 export const THAI_BANKS = [
-  { code: 'KBANK', lower: 'kbank', thai: 'กสิกร', fullThai: 'กสิกรไทย', aliases: ['กสิกรไทย', 'กสิกร', 'กสก', 'kbank', 'k-bank', 'kasikorn'] },
-  { code: 'BBL', lower: 'bbl', thai: 'กรุงเทพ', fullThai: 'ธนาคารกรุงเทพ', aliases: ['ธนาคารกรุงเทพ', 'แบงก์กรุงเทพ', 'กรุงเทพ', 'bbl', 'bangkokbank', 'bangkok'] },
-  { code: 'SCB', lower: 'scb', thai: 'ไทยพาณิชย์', fullThai: 'ไทยพาณิชย์', aliases: ['ไทยพาณิชย์', 'scb', 'siamcommercial'] },
-  { code: 'KTB', lower: 'ktb', thai: 'กรุงไทย', fullThai: 'กรุงไทย', aliases: ['กรุงไทย', 'ktb', 'krungthai'] },
-  { code: 'TTB', lower: 'ttb', thai: 'ทหารไทยธนชาต', fullThai: 'ทหารไทยธนชาต', aliases: ['ทหารไทยธนชาต', 'ทหารไทย', 'ธนชาต', 'ttb', 'tmb'] },
-  { code: 'BAY', lower: 'bay', thai: 'กรุงศรี', fullThai: 'กรุงศรีอยุธยา', aliases: ['กรุงศรีอยุธยา', 'กรุงศรี', 'bay', 'krungsri'] },
-  { code: 'GSB', lower: 'gsb', thai: 'ออมสิน', fullThai: 'ออมสิน', aliases: ['ออมสิน', 'gsb'] },
-  { code: 'KKP', lower: 'kkp', thai: 'เกียรตินาคิน', fullThai: 'เกียรตินาคินภัทร', aliases: ['เกียรตินาคินภัทร', 'เกียรตินาคิน', 'kkp'] },
-  { code: 'CIMB', lower: 'cimb', thai: 'ซีไอเอ็มบี', fullThai: 'ซีไอเอ็มบี ไทย', aliases: ['ซีไอเอ็มบี', 'cimb'] },
-  { code: 'UOB', lower: 'uob', thai: 'ยูโอบี', fullThai: 'ยูโอบี', aliases: ['ยูโอบี', 'uob'] },
+  { code: 'KBANK', lower: 'kbank', thai: 'กสิกร', fullThai: 'กสิกรไทย', aliases: ['กสิกรไทย', 'กสิกรไท', 'กสิกร', 'กสก', 'kbank', 'k-bank', 'kasikorn', 'kplus', 'k-plus'] },
+  { code: 'BBL', lower: 'bbl', thai: 'กรุงเทพ', fullThai: 'ธนาคารกรุงเทพ', aliases: ['ธนาคารกรุงเทพ', 'แบงก์กรุงเทพ', 'บัวหลวง', 'กรุงเทพ', 'bbl', 'bangkokbank', 'bangkok', 'bualuang'] },
+  { code: 'SCB', lower: 'scb', thai: 'ไทยพาณิชย์', fullThai: 'ไทยพาณิชย์', aliases: ['ไทยพาณิชย์', 'ไทยพาณิช', 'ไทยพานิชย์', 'ไทยพานิช', 'scbeasy', 'scb', 'siamcommercial'] },
+  { code: 'KTB', lower: 'ktb', thai: 'กรุงไทย', fullThai: 'กรุงไทย', aliases: ['กรุงไทย', 'ktb', 'krungthainext', 'krungthai'] },
+  { code: 'TTB', lower: 'ttb', thai: 'ทหารไทยธนชาต', fullThai: 'ทหารไทยธนชาต', aliases: ['ทหารไทยธนชาต', 'ทหารไทยธนชาติ', 'ทหารไทย', 'ธนชาต', 'ธนชาติ', 'ทีทีบี', 'ttb', 'tmb'] },
+  { code: 'BAY', lower: 'bay', thai: 'กรุงศรี', fullThai: 'กรุงศรีอยุธยา', aliases: ['กรุงศรีอยุธยา', 'กรุงศรีฯ', 'กรุงศรี', 'bay', 'krungsri', 'kma'] },
+  { code: 'GSB', lower: 'gsb', thai: 'ออมสิน', fullThai: 'ออมสิน', aliases: ['ออมสิน', 'gsb', 'mymo'] },
+  { code: 'KKP', lower: 'kkp', thai: 'เกียรตินาคิน', fullThai: 'เกียรตินาคินภัทร', aliases: ['เกียรตินาคินภัทร', 'เกียรตินาคิน', 'ภัทร', 'kkp'] },
+  { code: 'CIMB', lower: 'cimb', thai: 'ซีไอเอ็มบี', fullThai: 'ซีไอเอ็มบี ไทย', aliases: ['ซีไอเอ็มบี', 'ซีไอ็มบี', 'cimb'] },
+  { code: 'UOB', lower: 'uob', thai: 'ยูโอบี', fullThai: 'ยูโอบี', aliases: ['ยูโอบี', 'uob', 'tmrw'] },
   { code: 'TISCO', lower: 'tisco', thai: 'ทิสโก้', fullThai: 'ทิสโก้', aliases: ['ทิสโก้', 'tisco'] },
-  { code: 'LH', lower: 'lh', thai: 'แลนด์แอนด์เฮ้าส์', fullThai: 'แลนด์แอนด์เฮ้าส์', aliases: ['แลนด์แอนด์เฮ้าส์', 'lhb', 'lhbank', 'lh'] },
+  { code: 'LH', lower: 'lh', thai: 'แลนด์แอนด์เฮ้าส์', fullThai: 'แลนด์แอนด์เฮ้าส์', aliases: ['แลนด์แอนด์เฮ้าส์', 'แลนด์ แอนด์ เฮ้าส์', 'แอลเอช', 'lhb', 'lhbank', 'lh'] },
   { code: 'BAAC', lower: 'baac', thai: 'ธ.ก.ส.', fullThai: 'ธ.ก.ส.', aliases: ['ธ.ก.ส.', 'ธกส', 'baac'] },
-  { code: 'PROMPTPAY', lower: 'promptpay', thai: 'พร้อมเพย์', fullThai: 'พร้อมเพย์', aliases: ['พร้อมเพย์', 'promptpay', 'pp'] },
-  { code: 'TRUEMONEY', lower: 'truemoney', thai: 'ทรูมันนี่', fullThai: 'ทรูมันนี่ วอลเล็ท', aliases: ['ทรูมันนี่', 'truemoney', 'tmn'] },
+  { code: 'PROMPTPAY', lower: 'promptpay', thai: 'พร้อมเพย์', fullThai: 'พร้อมเพย์', aliases: ['พร้อมเพย์', 'พร้อมเพ', 'promptpay', 'pp'] },
+  { code: 'TRUEMONEY', lower: 'truemoney', thai: 'ทรูมันนี่', fullThai: 'ทรูมันนี่ วอลเล็ท', aliases: ['ทรูมันนี่ วอลเล็ท', 'ทรูมันนี่', 'ทรูวอลเล็ท', 'ทรูวอลเลท', 'truemoney', 'truewallet', 'tmn'] },
 ];
 
 export function findBankMeta(codeOrText) {
@@ -44,6 +44,17 @@ function parseShorthandNumber(raw) {
   return val;
 }
 
+export function buildPlainPinPreview({ thaiBank, code, account, holder, limitThb }) {
+  const bankLabel = thaiBank ? `${thaiBank} (${code})` : code;
+  const limText = Number(limitThb || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+  return [
+    `👤 ชื่อบัญชี: ${holder}`,
+    `🏦 ธนาคาร: ${bankLabel}`,
+    `💳 เลขบัญชี: ${account}`,
+    `💰 วงเงินรับ: ${limText} THB`,
+  ].join('\n');
+}
+
 export function parseSmartPinText(rawInput, fallbackLimit = 500000) {
   const original = String(rawInput || '').trim();
   if (!original) return null;
@@ -51,12 +62,12 @@ export function parseSmartPinText(rawInput, fallbackLimit = 500000) {
   let working = original
     .replace(/\r/g, '\n')
     .replace(/ธนาคาร\s*[:：]/gi, ' ')
-    .replace(/เลขบัญชี\s*[:：]|บัญชี\s*[:：]|เลขที่\s*[:：]/gi, ' ')
-    .replace(/ชื่อ-สกุล\s*[:：]|ชื่อบัญชี\s*[:：]|ชื่อ\s*[:：]/gi, ' ');
+    .replace(/เลขที่บัญชี\s*[:：]|เลขบัญชี\s*[:：]|บัญชี\s*[:：]|เลขที่\s*[:：]/gi, ' ')
+    .replace(/ชื่อ-นามสกุล\s*[:：]|ชื่อ-สกุล\s*[:：]|ชื่อบัญชี\s*[:：]|ชื่อผู้รับ\s*[:：]|ชื่อ\s*[:：]/gi, ' ');
 
   // 1. Extract explicit limit (e.g. "วงเงิน 50000", "วงเงิน: 50,000฿", "limit 300k")
   let limitThb = null;
-  const limitKeywordRe = /(?:วงเงิน|ลิมิต|limit|max|รับได้)\s*[:：]?\s*(\d[\d,.]*(?:\s*(?:k|m|ล้าน|แสน|หมื่น))?)\s*(?:฿|บาท|thb)?/i;
+  const limitKeywordRe = /(?:วงเงินรับ|วงเงิน|ลิมิต|limit|max|รับได้)\s*[:：]?\s*(\d[\d,.]*(?:\s*(?:k|m|ล้าน|แสน|หมื่น))?)\s*(?:฿|บาท|thb)?/i;
   const limMatch = working.match(limitKeywordRe);
   if (limMatch) {
     const parsed = parseShorthandNumber(limMatch[1].replace(/\.(?=\d{3}(?:\D|$))/g, ''));
@@ -68,7 +79,7 @@ export function parseSmartPinText(rawInput, fallbackLimit = 500000) {
 
   // Also support currency-suffixed limit like "50000฿" or "50,000 บาท" or "300k"
   if (limitThb === null) {
-    const currencyRe = /\b(\d[\d,.]*\s*(?:k|m|ล้าน|แสน|หมื่น)|\d[\d,.]*\s*(?:฿|บาท|thb))\b/i;
+    const currencyRe = /(?<![\d-])(\d[\d,.]*\s*(?:k|m|ล้าน|แสน|หมื่น)|\d[\d,.]*\s*(?:฿|บาท|thb))(?![\w])/i;
     const curMatch = working.match(currencyRe);
     if (curMatch) {
       const numPart = curMatch[1].replace(/฿|บาท|thb/gi, '').replace(/\.(?=\d{3}(?:\D|$))/g, '').trim();
@@ -80,9 +91,9 @@ export function parseSmartPinText(rawInput, fallbackLimit = 500000) {
     }
   }
 
-  // 2. Extract Bank Account Number (9-15 digits, allowing dashes/spaces inside)
+  // 2a. Extract contiguous or hyphenated Bank Account Number (9-15 digits)
   let account = '';
-  const acctCandidates = [...working.matchAll(/(?<![\d,])(\d[\d-]{7,16}\d)(?![\d,])/g)];
+  const acctCandidates = [...working.matchAll(/(?<![\d,])(\d[\d-]{7,18}\d)(?![\d,])/g)];
   for (const m of acctCandidates) {
     const digits = m[1].replace(/\D/g, '');
     if (digits.length >= 9 && digits.length <= 15) {
@@ -92,9 +103,26 @@ export function parseSmartPinText(rawInput, fallbackLimit = 500000) {
     }
   }
 
+  // 2b. Support space/dot-grouped Thai account numbers (e.g. "066 1 42488 5" or "089 123 4567")
+  if (!account) {
+    const spacedCandidates = [...working.matchAll(/(?<![\d,])(\d{1,4}(?:[ .]\d{1,6}){2,4})(?![\d,])/g)];
+    for (const m of spacedCandidates) {
+      const groups = m[1].trim().split(/[ .]+/);
+      const digits = groups.join('');
+      if (groups.every((g) => g.length <= 6) && digits.length >= 9 && digits.length <= 15) {
+        account = groups.join('-');
+        working = working.replace(m[0], ' ');
+        break;
+      }
+    }
+  }
+
+  // Require a real 9-15 digit account number so bank-only text never creates a broken PIN!
+  if (!account) return null;
+
   // 3. If limit still not found, look for a remaining standalone number (e.g. 50000 or 500,000)
   if (limitThb === null) {
-    const numMatch = working.match(/\b(\d{1,3}(?:,\d{3})+|\d{4,8})\b/);
+    const numMatch = working.match(/(?<![\d-])(\d{1,3}(?:,\d{3})+|\d{4,8})(?![\d-])/);
     if (numMatch) {
       const parsed = Number(numMatch[1].replace(/,/g, ''));
       if (Number.isFinite(parsed) && parsed >= 1000) {
@@ -130,29 +158,36 @@ export function parseSmartPinText(rawInput, fallbackLimit = 500000) {
   // 5. Remaining cleaned text is the account holder name
   const holder = working
     .replace(/\p{Extended_Pictographic}|\uFE0F/gu, ' ')
-    .replace(/(?:ชื่อบัญชี|ชื่อผู้รับ|ชื่อ|เลขที่บัญชี|เลขบัญชี|ธนาคาร|วงเงินรับ|วงเงิน)\s*[:：]?/gi, ' ')
-    .replace(/[()\[\]•·฿:：]/g, ' ')
+    .replace(/(?:ชื่อ-นามสกุล|ชื่อ-สกุล|ชื่อบัญชี|ชื่อผู้รับ|ชื่อ|เลขที่บัญชี|เลขบัญชี|บัญชี|ธนาคาร|วงเงินรับ|วงเงิน|สาขา)\s*[:：]?/gi, ' ')
+    .replace(/[()\[\]•·฿:：|/\\]+/g, ' ')
+    .replace(/(?:^|\s)[-–—]+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (!detectedBank && !account) return null;
-
   const bank = detectedBank || { code: 'BANK', lower: 'bank', thai: 'ธนาคาร', fullThai: 'ธนาคาร' };
   const finalLimit = limitThb ?? fallbackLimit;
+  const resolvedHolder = holder || 'ไม่ระบุชื่อบัญชี';
 
   return {
     code: bank.code,
     lowerCode: bank.lower,
     thaiBank: bank.thai,
     name: `${bank.thai} (${bank.code})`,
-    account: account || 'ไม่ระบุเลขบัญชี',
-    holder: holder || 'ไม่ระบุชื่อบัญชี',
+    account,
+    holder: resolvedHolder,
     limitThb: finalLimit,
+    plainPreview: buildPlainPinPreview({
+      thaiBank: bank.thai,
+      code: bank.code,
+      account,
+      holder: resolvedHolder,
+      limitThb: finalLimit,
+    }),
     formattedMessage: formatSmartPinCard({
       thaiBank: bank.thai,
       lowerCode: bank.lower,
-      account: account || 'ไม่ระบุเลขบัญชี',
-      holder: holder || 'ไม่ระบุชื่อบัญชี',
+      account,
+      holder: resolvedHolder,
       limitThb: finalLimit,
     }),
   };

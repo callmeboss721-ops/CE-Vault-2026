@@ -234,6 +234,7 @@ export default function App() {
   const [pinCodeInput, setPinCodeInput] = useState<string>('KBANK');
   const [limitInput, setLimitInput] = useState<string>('500000');
   const [smartPinInput, setSmartPinInput] = useState<string>('');
+  const [smartPinRoomId, setSmartPinRoomId] = useState<string>('');
   const [txSearch, setTxSearch] = useState<string>('');
   const [calcThb, setCalcThb] = useState<string>('10000');
   const [calcUsdt, setCalcUsdt] = useState<string>('292.14');
@@ -676,7 +677,12 @@ export default function App() {
       const res = await fetch('/api/dashboard/smart-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rawText: smartPinInput, sendToTelegram, pinInTelegram }),
+        body: JSON.stringify({
+          rawText: smartPinInput,
+          sendToTelegram,
+          pinInTelegram,
+          chatId: smartPinRoomId || undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -685,17 +691,26 @@ export default function App() {
       }
       setSummary(data.summary);
       if (Array.isArray(data.banks)) setBanks(data.banks);
+      if (Array.isArray(data.rooms)) setActiveRooms(data.rooms);
       setPinCodeInput(data.pinnedBank.code);
       setLimitInput(String(data.summary.limitThb));
 
-      if (sendToTelegram && data.telegram?.ok) {
-        showToast(
-          data.pinned
-            ? `📌 ปักหมุดบัญชีเข้า Telegram สำเร็จ! (Message #${data.telegram.messageId})`
-            : `📨 ส่งการ์ดบัญชีเข้า Telegram แล้ว (Message #${data.telegram.messageId})`
-        );
+      if (sendToTelegram) {
+        if (data.telegram?.ok) {
+          showToast(
+            data.pinned
+              ? `📌 ปักหมุดบัญชีเข้า Telegram สำเร็จ! (Message #${data.telegram.messageId})`
+              : pinInTelegram
+              ? `📨 ส่งการ์ดเข้า Telegram แล้ว (ปักหมุดอัตโนมัติไม่สำเร็จ — ตั้งบอทเป็นแอดมินพร้อมสิทธิ์ Pin Messages)`
+              : `📨 ส่งการ์ดบัญชีเข้า Telegram แล้ว (Message #${data.telegram.messageId})`
+          );
+        } else {
+          showToast(
+            `⚠️ บันทึก PIN ในเว็บแล้ว แต่ส่งเข้า Telegram ไม่สำเร็จ: ${data.telegram?.description || 'ตรวจสอบการเชื่อมต่อบอท'}`
+          );
+        }
       } else {
-        showToast(`📌 เปลี่ยนบัญชีหลักเป็น ${data.pinnedBank.code} · ${data.pinnedBank.account} แล้ว`);
+        showToast(`📌 เปลี่ยนบัญชีรับเงินเป็น ${data.pinnedBank.code} · ${data.pinnedBank.account} แล้ว`);
       }
       setPanelMode('tx');
     } catch (e) {
@@ -2566,6 +2581,28 @@ export default function App() {
                       <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
                         พิมพ์ข้อมูลดิบแบบอิสระ เช่น <code>ธิติ ทองมี 1230004444 กสิกร วงเงิน 50000</code>
                       </div>
+                      {activeRooms.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--t3)' }}>
+                            ห้อง Telegram เป้าหมาย (Target Room):
+                          </label>
+                          <select
+                            className="ce-input"
+                            value={smartPinRoomId}
+                            onChange={(e) => setSmartPinRoomId(e.target.value)}
+                            style={{ fontSize: '12px', padding: '8px 10px' }}
+                          >
+                            <option value="">📌 ห้องหลักของระบบ (Main Ops Room)</option>
+                            {activeRooms
+                              .filter((r) => r.chatId && r.chatId !== '12345')
+                              .map((r) => (
+                                <option key={r.chatId} value={r.chatId}>
+                                  💬 {r.title || r.chatId} ({r.chatId}) · เรท {Number(r.rate || summary.rate).toFixed(2)}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      )}
                       <textarea
                         className="ce-input"
                         rows={2}
@@ -2573,6 +2610,12 @@ export default function App() {
                         onChange={(e) => setSmartPinInput(e.target.value)}
                         placeholder="ชื่อ-สกุล เลขบัญชี ธนาคาร วงเงิน..."
                       />
+
+                      {smartPinInput.trim() && !smartPinPreview && (
+                        <div style={{ fontSize: '11.5px', color: 'var(--w)', padding: '6px 10px', borderRadius: '10px', background: 'rgba(245, 205, 94, 0.08)', border: '1px solid rgba(245, 205, 94, 0.25)' }}>
+                          ⚠️ กรุณาระบุเลขบัญชี 9–15 หลักพร้อมชื่อธนาคาร เช่น <code>กสิกร 0661424885 เจตนา จินดา 500000</code>
+                        </div>
+                      )}
 
                       {smartPinPreview && (
                         <div
@@ -2587,18 +2630,23 @@ export default function App() {
                           }}
                         >
                           <BankLogo code={smartPinPreview.code} size={46} />
-                          <pre
-                            style={{
-                              margin: 0,
-                              color: 'var(--t1)',
-                              fontFamily: "'Space Mono', monospace",
-                              fontSize: '12px',
-                              lineHeight: 1.6,
-                              whiteSpace: 'pre-wrap',
-                            }}
-                          >
-                            {smartPinPreview.formattedMessage}
-                          </pre>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: '12px', fontWeight: 800, color: 'var(--c)', marginBottom: '4px' }}>
+                              ◈ CE VAULT · ตัวอย่างการ์ดปักหมุดบัญชีรับเงิน
+                            </div>
+                            <pre
+                              style={{
+                                margin: 0,
+                                color: 'var(--t1)',
+                                fontFamily: "'Space Mono', monospace",
+                                fontSize: '12px',
+                                lineHeight: 1.65,
+                                whiteSpace: 'pre-wrap',
+                              }}
+                            >
+                              {smartPinPreview.plainPreview}
+                            </pre>
+                          </div>
                         </div>
                       )}
 

@@ -16,25 +16,26 @@ export interface ParsedSmartPin {
   account: string;
   holder: string;
   limitThb: number;
+  plainPreview: string;
   formattedMessage: string;
 }
 
 export const THAI_BANKS: ThaiBankMeta[] = [
-  { code: 'KBANK', lower: 'kbank', thai: 'กสิกร', fullThai: 'กสิกรไทย', aliases: ['กสิกรไทย', 'กสิกร', 'กสก', 'kbank', 'k-bank', 'kasikorn'] },
-  { code: 'BBL', lower: 'bbl', thai: 'กรุงเทพ', fullThai: 'ธนาคารกรุงเทพ', aliases: ['ธนาคารกรุงเทพ', 'แบงก์กรุงเทพ', 'กรุงเทพ', 'bbl', 'bangkokbank', 'bangkok'] },
-  { code: 'SCB', lower: 'scb', thai: 'ไทยพาณิชย์', fullThai: 'ไทยพาณิชย์', aliases: ['ไทยพาณิชย์', 'scb', 'siamcommercial'] },
-  { code: 'KTB', lower: 'ktb', thai: 'กรุงไทย', fullThai: 'กรุงไทย', aliases: ['กรุงไทย', 'ktb', 'krungthai'] },
-  { code: 'TTB', lower: 'ttb', thai: 'ทหารไทยธนชาต', fullThai: 'ทหารไทยธนชาต', aliases: ['ทหารไทยธนชาต', 'ทหารไทย', 'ธนชาต', 'ttb', 'tmb'] },
-  { code: 'BAY', lower: 'bay', thai: 'กรุงศรี', fullThai: 'กรุงศรีอยุธยา', aliases: ['กรุงศรีอยุธยา', 'กรุงศรี', 'bay', 'krungsri'] },
-  { code: 'GSB', lower: 'gsb', thai: 'ออมสิน', fullThai: 'ออมสิน', aliases: ['ออมสิน', 'gsb'] },
-  { code: 'KKP', lower: 'kkp', thai: 'เกียรตินาคิน', fullThai: 'เกียรตินาคินภัทร', aliases: ['เกียรตินาคินภัทร', 'เกียรตินาคิน', 'kkp'] },
-  { code: 'CIMB', lower: 'cimb', thai: 'ซีไอเอ็มบี', fullThai: 'ซีไอเอ็มบี ไทย', aliases: ['ซีไอเอ็มบี', 'cimb'] },
-  { code: 'UOB', lower: 'uob', thai: 'ยูโอบี', fullThai: 'ยูโอบี', aliases: ['ยูโอบี', 'uob'] },
+  { code: 'KBANK', lower: 'kbank', thai: 'กสิกร', fullThai: 'กสิกรไทย', aliases: ['กสิกรไทย', 'กสิกรไท', 'กสิกร', 'กสก', 'kbank', 'k-bank', 'kasikorn', 'kplus', 'k-plus'] },
+  { code: 'BBL', lower: 'bbl', thai: 'กรุงเทพ', fullThai: 'ธนาคารกรุงเทพ', aliases: ['ธนาคารกรุงเทพ', 'แบงก์กรุงเทพ', 'บัวหลวง', 'กรุงเทพ', 'bbl', 'bangkokbank', 'bangkok', 'bualuang'] },
+  { code: 'SCB', lower: 'scb', thai: 'ไทยพาณิชย์', fullThai: 'ไทยพาณิชย์', aliases: ['ไทยพาณิชย์', 'ไทยพาณิช', 'ไทยพานิชย์', 'ไทยพานิช', 'scbeasy', 'scb', 'siamcommercial'] },
+  { code: 'KTB', lower: 'ktb', thai: 'กรุงไทย', fullThai: 'กรุงไทย', aliases: ['กรุงไทย', 'ktb', 'krungthainext', 'krungthai'] },
+  { code: 'TTB', lower: 'ttb', thai: 'ทหารไทยธนชาต', fullThai: 'ทหารไทยธนชาต', aliases: ['ทหารไทยธนชาต', 'ทหารไทยธนชาติ', 'ทหารไทย', 'ธนชาต', 'ธนชาติ', 'ทีทีบี', 'ttb', 'tmb'] },
+  { code: 'BAY', lower: 'bay', thai: 'กรุงศรี', fullThai: 'กรุงศรีอยุธยา', aliases: ['กรุงศรีอยุธยา', 'กรุงศรีฯ', 'กรุงศรี', 'bay', 'krungsri', 'kma'] },
+  { code: 'GSB', lower: 'gsb', thai: 'ออมสิน', fullThai: 'ออมสิน', aliases: ['ออมสิน', 'gsb', 'mymo'] },
+  { code: 'KKP', lower: 'kkp', thai: 'เกียรตินาคิน', fullThai: 'เกียรตินาคินภัทร', aliases: ['เกียรตินาคินภัทร', 'เกียรตินาคิน', 'ภัทร', 'kkp'] },
+  { code: 'CIMB', lower: 'cimb', thai: 'ซีไอเอ็มบี', fullThai: 'ซีไอเอ็มบี ไทย', aliases: ['ซีไอเอ็มบี', 'ซีไอ็มบี', 'cimb'] },
+  { code: 'UOB', lower: 'uob', thai: 'ยูโอบี', fullThai: 'ยูโอบี', aliases: ['ยูโอบี', 'uob', 'tmrw'] },
   { code: 'TISCO', lower: 'tisco', thai: 'ทิสโก้', fullThai: 'ทิสโก้', aliases: ['ทิสโก้', 'tisco'] },
-  { code: 'LH', lower: 'lh', thai: 'แลนด์แอนด์เฮ้าส์', fullThai: 'แลนด์แอนด์เฮ้าส์', aliases: ['แลนด์แอนด์เฮ้าส์', 'lhb', 'lhbank', 'lh'] },
+  { code: 'LH', lower: 'lh', thai: 'แลนด์แอนด์เฮ้าส์', fullThai: 'แลนด์แอนด์เฮ้าส์', aliases: ['แลนด์แอนด์เฮ้าส์', 'แลนด์ แอนด์ เฮ้าส์', 'แอลเอช', 'lhb', 'lhbank', 'lh'] },
   { code: 'BAAC', lower: 'baac', thai: 'ธ.ก.ส.', fullThai: 'ธ.ก.ส.', aliases: ['ธ.ก.ส.', 'ธกส', 'baac'] },
-  { code: 'PROMPTPAY', lower: 'promptpay', thai: 'พร้อมเพย์', fullThai: 'พร้อมเพย์', aliases: ['พร้อมเพย์', 'promptpay', 'pp'] },
-  { code: 'TRUEMONEY', lower: 'truemoney', thai: 'ทรูมันนี่', fullThai: 'ทรูมันนี่ วอลเล็ท', aliases: ['ทรูมันนี่', 'truemoney', 'tmn'] },
+  { code: 'PROMPTPAY', lower: 'promptpay', thai: 'พร้อมเพย์', fullThai: 'พร้อมเพย์', aliases: ['พร้อมเพย์', 'พร้อมเพ', 'promptpay', 'pp'] },
+  { code: 'TRUEMONEY', lower: 'truemoney', thai: 'ทรูมันนี่', fullThai: 'ทรูมันนี่ วอลเล็ท', aliases: ['ทรูมันนี่ วอลเล็ท', 'ทรูมันนี่', 'ทรูวอลเล็ท', 'ทรูวอลเลท', 'truemoney', 'truewallet', 'tmn'] },
 ];
 
 export function findBankMeta(codeOrText?: string): ThaiBankMeta | null {
@@ -63,6 +64,23 @@ function parseShorthandNumber(raw: string): number {
 }
 
 import { formatPinCard, formatTxCard, type VaultMediaKey } from '../ce-vault-messages';
+
+export function buildPlainPinPreview(input: {
+  thaiBank?: string;
+  code: string;
+  account: string;
+  holder: string;
+  limitThb: number;
+}): string {
+  const bankLabel = input.thaiBank ? `${input.thaiBank} (${input.code})` : input.code;
+  const limText = Number(input.limitThb || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+  return [
+    `👤 ชื่อบัญชี: ${input.holder}`,
+    `🏦 ธนาคาร: ${bankLabel}`,
+    `💳 เลขบัญชี: ${input.account}`,
+    `💰 วงเงินรับ: ${limText} THB`,
+  ].join('\n');
+}
 
 export function formatSmartPinCard(input: {
   thaiBank?: string;
@@ -93,11 +111,11 @@ export function parseSmartPinText(rawInput: string, fallbackLimit = 500000): Par
   let working = original
     .replace(/\r/g, '\n')
     .replace(/ธนาคาร\s*[:：]/gi, ' ')
-    .replace(/เลขบัญชี\s*[:：]|บัญชี\s*[:：]|เลขที่\s*[:：]/gi, ' ')
-    .replace(/ชื่อ-สกุล\s*[:：]|ชื่อบัญชี\s*[:：]|ชื่อ\s*[:：]/gi, ' ');
+    .replace(/เลขที่บัญชี\s*[:：]|เลขบัญชี\s*[:：]|บัญชี\s*[:：]|เลขที่\s*[:：]/gi, ' ')
+    .replace(/ชื่อ-นามสกุล\s*[:：]|ชื่อ-สกุล\s*[:：]|ชื่อบัญชี\s*[:：]|ชื่อผู้รับ\s*[:：]|ชื่อ\s*[:：]/gi, ' ');
 
   let limitThb: number | null = null;
-  const limitKeywordRe = /(?:วงเงิน|ลิมิต|limit|max|รับได้)\s*[:：]?\s*(\d[\d,.]*(?:\s*(?:k|m|ล้าน|แสน|หมื่น))?)\s*(?:฿|บาท|thb)?/i;
+  const limitKeywordRe = /(?:วงเงินรับ|วงเงิน|ลิมิต|limit|max|รับได้)\s*[:：]?\s*(\d[\d,.]*(?:\s*(?:k|m|ล้าน|แสน|หมื่น))?)\s*(?:฿|บาท|thb)?/i;
   const limMatch = working.match(limitKeywordRe);
   if (limMatch) {
     const parsed = parseShorthandNumber(limMatch[1].replace(/\.(?=\d{3}(?:\D|$))/g, ''));
@@ -108,7 +126,7 @@ export function parseSmartPinText(rawInput: string, fallbackLimit = 500000): Par
   }
 
   if (limitThb === null) {
-    const currencyRe = /\b(\d[\d,.]*\s*(?:k|m|ล้าน|แสน|หมื่น)|\d[\d,.]*\s*(?:฿|บาท|thb))\b/i;
+    const currencyRe = /(?<![\d-])(\d[\d,.]*\s*(?:k|m|ล้าน|แสน|หมื่น)|\d[\d,.]*\s*(?:฿|บาท|thb))(?![\w])/i;
     const curMatch = working.match(currencyRe);
     if (curMatch) {
       const numPart = curMatch[1].replace(/฿|บาท|thb/gi, '').replace(/\.(?=\d{3}(?:\D|$))/g, '').trim();
@@ -121,7 +139,7 @@ export function parseSmartPinText(rawInput: string, fallbackLimit = 500000): Par
   }
 
   let account = '';
-  const acctCandidates = [...working.matchAll(/(?<![\d,])(\d[\d-]{7,16}\d)(?![\d,])/g)];
+  const acctCandidates = [...working.matchAll(/(?<![\d,])(\d[\d-]{7,18}\d)(?![\d,])/g)];
   for (const m of acctCandidates) {
     const digits = m[1].replace(/\D/g, '');
     if (digits.length >= 9 && digits.length <= 15) {
@@ -131,8 +149,23 @@ export function parseSmartPinText(rawInput: string, fallbackLimit = 500000): Par
     }
   }
 
+  if (!account) {
+    const spacedCandidates = [...working.matchAll(/(?<![\d,])(\d{1,4}(?:[ .]\d{1,6}){2,4})(?![\d,])/g)];
+    for (const m of spacedCandidates) {
+      const groups = m[1].trim().split(/[ .]+/);
+      const digits = groups.join('');
+      if (groups.every((g) => g.length <= 6) && digits.length >= 9 && digits.length <= 15) {
+        account = groups.join('-');
+        working = working.replace(m[0], ' ');
+        break;
+      }
+    }
+  }
+
+  if (!account) return null;
+
   if (limitThb === null) {
-    const numMatch = working.match(/\b(\d{1,3}(?:,\d{3})+|\d{4,8})\b/);
+    const numMatch = working.match(/(?<![\d-])(\d{1,3}(?:,\d{3})+|\d{4,8})(?![\d-])/);
     if (numMatch) {
       const parsed = Number(numMatch[1].replace(/,/g, ''));
       if (Number.isFinite(parsed) && parsed >= 1000) {
@@ -165,28 +198,36 @@ export function parseSmartPinText(rawInput: string, fallbackLimit = 500000): Par
 
   const holder = working
     .replace(/\p{Extended_Pictographic}|\uFE0F/gu, ' ')
-    .replace(/[()[\]•·฿]/g, ' ')
+    .replace(/(?:ชื่อ-นามสกุล|ชื่อ-สกุล|ชื่อบัญชี|ชื่อผู้รับ|ชื่อ|เลขที่บัญชี|เลขบัญชี|บัญชี|ธนาคาร|วงเงินรับ|วงเงิน|สาขา)\s*[:：]?/gi, ' ')
+    .replace(/[()[\]•·฿:：|/\\]+/g, ' ')
+    .replace(/(?:^|\s)[-–—]+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (!detectedBank && !account) return null;
-
   const bank = detectedBank || { code: 'BANK', lower: 'bank', thai: 'ธนาคาร', fullThai: 'ธนาคาร', aliases: [] };
   const finalLimit = limitThb ?? fallbackLimit;
+  const resolvedHolder = holder || 'ไม่ระบุชื่อบัญชี';
 
   return {
     code: bank.code,
     lowerCode: bank.lower,
     thaiBank: bank.thai,
     name: `${bank.thai} (${bank.code})`,
-    account: account || 'ไม่ระบุเลขบัญชี',
-    holder: holder || 'ไม่ระบุชื่อบัญชี',
+    account,
+    holder: resolvedHolder,
     limitThb: finalLimit,
+    plainPreview: buildPlainPinPreview({
+      thaiBank: bank.thai,
+      code: bank.code,
+      account,
+      holder: resolvedHolder,
+      limitThb: finalLimit,
+    }),
     formattedMessage: formatSmartPinCard({
       thaiBank: bank.thai,
       lowerCode: bank.lower,
-      account: account || 'ไม่ระบุเลขบัญชี',
-      holder: holder || 'ไม่ระบุชื่อบัญชี',
+      account,
+      holder: resolvedHolder,
       limitThb: finalLimit,
     }),
   };

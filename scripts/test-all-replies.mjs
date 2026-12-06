@@ -1318,6 +1318,71 @@ try {
       drainTgCalls();
       pass('System APIs: Settings + Customer Wallet + Verify + Smart-Pin + Bot Fleet Control + Pre-Register CRUD + Cycle/Live Guards');
     }
+
+    // 32. Smart PIN Deep Audit: Spaced Accounts, Thai Aliases, Bank-Only Reject, Anonymous Admin, Re-Pin Existing Card & Per-Room Desk Smart-Pin
+    {
+      // 32a. Bank-only text (no 9-15 digit account) MUST be rejected by /api/dashboard/smart-pin AND ignored if pinned in Telegram!
+      const bankOnlyDesk = await api('POST', '/api/dashboard/smart-pin', { rawText: 'ประกาศ วันนี้ธนาคารกสิกรปิดปรับปรุงระบบ 23:00' });
+      assert.equal(bankOnlyDesk.status, 400, 'Bank-only text without account number is rejected');
+
+      // 32b. Spaced account + Thai alias ("ไทยพาณิช" without ย์, "ทีทีบี", "บัวหลวง") + clean plainPreview (zero raw HTML tags!)
+      const spSpaced = await api('POST', '/api/dashboard/smart-pin', {
+        rawText: 'ไทยพาณิช 307 4 08788 4 นาย ศักดิ์ดา อุบลภาพ วงเงิน 650,000',
+        sendToTelegram: false,
+      });
+      assert.equal(spSpaced.status, 200);
+      assert.equal(spSpaced.json.parsed.code, 'SCB');
+      assert.equal(spSpaced.json.parsed.account, '307-4-08788-4');
+      assert.equal(spSpaced.json.parsed.limitThb, 650000);
+      assert.ok(!/<[a-z/]/i.test(spSpaced.json.parsed.plainPreview), 'plainPreview has ZERO raw HTML tags');
+
+      const spTtb = await api('POST', '/api/dashboard/smart-pin', {
+        rawText: 'ทีทีบี 1234567890 คุณธนชาต ทดสอบ 4แสน',
+        chatId: VIP_CHAT_ID,
+      });
+      assert.equal(spTtb.status, 200);
+      assert.equal(spTtb.json.parsed.code, 'TTB');
+      assert.equal(spTtb.json.parsed.limitThb, 400000);
+      // Main room PIN remains SCB while VIP_CHAT_ID became TTB!
+      const vaultCheck = await api('GET', '/api/dashboard/vault');
+      assert.equal(vaultCheck.json.summary.pinnedBank.code, 'SCB', 'Per-room Desk Smart PIN did not overwrite Main Ops SCB PIN');
+
+      // 32c. Anonymous Group Admin (GroupAnonymousBot 1087968824 + sender_chat) runs /pin with "บัวหลวง"
+      const anonAdminUser = { id: 1087968824, is_bot: true, first_name: 'Group', username: 'GroupAnonymousBot' };
+      const anonPin = await sendMsg('/pin บัวหลวง 0889997776 บริษัท ซีอี จำกัด 1ล้าน', {
+        chatId: VIP_CHAT_ID,
+        title: '💎 VIP1',
+        from: anonAdminUser,
+        extra: { sender_chat: { id: Number(VIP_CHAT_ID), type: 'supergroup' } },
+      });
+      assert.equal(anonPin.res.json.handled, 'smart-pin', 'Anonymous Group Admin /pin allowed and handled');
+      assert.equal(anonPin.res.json.parsed.code, 'BBL');
+      assert.equal(anonPin.res.json.parsed.limitThb, 1000000);
+
+      // 32d. Human Admin scrolls up and re-pins an older CE Vault PIN card in Telegram -> syncs room.pinnedBank without duplicate send!
+      drainTgCalls();
+      const rePinExisting = await sendMsg('', {
+        chatId: VIP_CHAT_ID,
+        title: '💎 VIP1',
+        from: ADMIN_USER,
+        extra: {
+          pinned_message: {
+            message_id: 40999,
+            caption: '◈ CE VAULT · บัญชีรับเงินวันนี้\n👤 ชื่อบัญชี: เจตนา จินดา\n🏦 ธนาคาร: กสิกร (KBANK)\n💳 เลขบัญชี: 0661424885\n💰 วงเงินรับ: 500,000 THB',
+          },
+        },
+      });
+      assert.equal(rePinExisting.res.json.handled, 'smart-pin-repinned-sync');
+      assert.equal(rePinExisting.res.json.restored.code, 'KBANK');
+      assert.equal(rePinExisting.res.json.restored.account, '0661424885');
+      assert.equal(drainTgCalls().length, 0, 'Re-pinning existing CE Vault card syncs state without spamming a duplicate card');
+
+      // Verify /pin in VIP_CHAT_ID now reflects the re-pinned KBANK 0661424885!
+      const vipPinShow = await sendMsg('/pin', { chatId: VIP_CHAT_ID, title: '💎 VIP1', from: GUEST_USER });
+      const vipPinCaption = findContentCalls(vipPinShow.calls).map((c) => c.payload.caption || c.payload.text || '').join('\n');
+      assert.ok(vipPinCaption.includes('0661424885') && vipPinCaption.includes('KBANK'), `Expected re-pinned KBANK 0661424885, got: ${vipPinCaption}`);
+      pass('Smart PIN Deep Audit: Spaced Accounts + Thai Aliases + Bank-Only Reject + Anonymous Admin + Re-Pinned Card Sync + Per-Room Isolation');
+    }
   }
 
   console.log(`\n✅ ALL ${passedCount} EXHAUSTIVE REPLY GROUPS PASSED WITH 100% STRICT TELEGRAM HTML, KEYBOARD, MEDIA & MATH VALIDATION!`);

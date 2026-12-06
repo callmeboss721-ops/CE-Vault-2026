@@ -3804,9 +3804,13 @@ const server = http.createServer(async (req, res) => {
         holder: parsed.holder,
         updatedAt: `${nowHHMM()} น.`,
       };
-      state.pinnedBank = newPinned;
-      state.limitThb = parsed.limitThb;
-      const smartPinRoomKey = String(body.chatId || CFG.integrations.telegram.chatId || '').trim();
+      const mainOpsKey = String(CFG.integrations.telegram.chatId || '').trim();
+      const smartPinRoomKey = String(body.chatId || mainOpsKey || '').trim();
+      const isMainSmartPin = !body.chatId || smartPinRoomKey === mainOpsKey;
+      if (isMainSmartPin || !state.pinnedBank?.account) {
+        state.pinnedBank = newPinned;
+        state.limitThb = parsed.limitThb;
+      }
       if (smartPinRoomKey && smartPinRoomKey !== '1') {
         const pr = getRoom(state, smartPinRoomKey);
         pr.pinnedBank = { ...newPinned };
@@ -3834,7 +3838,7 @@ const server = http.createServer(async (req, res) => {
           account: parsed.account,
           holder: parsed.holder,
           limitThb: parsed.limitThb,
-          rate: state.rate,
+          rate: getEffectiveRoomRate(state, smartPinRoomKey),
           chatId: body.chatId || undefined,
           shouldPin: body.pinInTelegram !== false,
           event: 'smart-pin',
@@ -3846,8 +3850,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         parsed,
-        pinnedBank: state.pinnedBank,
+        pinnedBank: isMainSmartPin ? state.pinnedBank : newPinned,
         banks: state.banks,
+        rooms: listActiveRooms(),
         summary: computeSummary(state),
         telegram,
         pinned: Boolean(pinResult?.ok),
@@ -5313,20 +5318,51 @@ const server = http.createServer(async (req, res) => {
           mainOpsChatId: CFG.integrations.telegram.chatId,
           whitelist: CFG.adminWhitelist || [],
           fromUser: msg?.from,
+          senderChat: msg?.sender_chat,
         });
         cachedMsgAdmin = Boolean(r.allowed);
         return cachedMsgAdmin;
       };
 
-      // 1. Auto-format & re-pin when an admin pins a raw bank message in Telegram
+      // 1. Auto-format & re-pin when an admin pins a raw bank message OR sync when an admin re-pins an existing CE Vault PIN card
       const pinnedRaw = msg?.pinned_message?.text || msg?.pinned_message?.caption || '';
-      if (
-        pinnedRaw &&
-        !pinnedRaw.includes('บัญชีรับเงินวันนี้') &&
-        !pinnedRaw.includes('RECEIVING ACCOUNT') &&
-        !pinnedRaw.includes('ข้อมูลบัญชีรับเงิน') &&
-        (await isMsgAdmin())
-      ) {
+      const isStandardPinCard =
+        pinnedRaw.includes('บัญชีรับเงินวันนี้') ||
+        pinnedRaw.includes('RECEIVING ACCOUNT') ||
+        pinnedRaw.includes('ข้อมูลบัญชีรับเงิน');
+      const isBotSelfPin = Boolean(msg?.from?.is_bot && Number(msg?.from?.id) !== 1087968824);
+
+      if (pinnedRaw && isStandardPinCard && !isBotSelfPin && (await isMsgAdmin())) {
+        const restored = parsePinnedCardForRestore(pinnedRaw, room.limitThb || state.limitThb);
+        if (restored && restored.account) {
+          const syncedPin = {
+            code: restored.code,
+            name: restored.name,
+            account: restored.account,
+            holder: restored.holder,
+            updatedAt: `${nowHHMM()} น.`,
+          };
+          room.pinnedBank = syncedPin;
+          room.hasExplicitPin = true;
+          room.limitThb = restored.limitThb;
+          if (msg.pinned_message.message_id) {
+            room.pinnedCardMessageId = msg.pinned_message.message_id;
+          }
+          if (isMainOpsChat || !state.pinnedBank?.account) {
+            state.pinnedBank = { ...syncedPin };
+            state.limitThb = restored.limitThb;
+          }
+          const idx = state.banks.findIndex(
+            (b) => String(b.code).toUpperCase() === restored.code.toUpperCase() && b.account === restored.account
+          );
+          if (idx >= 0) state.banks[idx] = { code: restored.code, name: restored.name, account: restored.account, holder: restored.holder };
+          else state.banks.unshift({ code: restored.code, name: restored.name, account: restored.account, holder: restored.holder });
+          saveState(state);
+          return sendJson(res, 200, { ok: true, handled: 'smart-pin-repinned-sync', restored });
+        }
+      }
+
+      if (pinnedRaw && !isStandardPinCard && (await isMsgAdmin())) {
         const parsed = parseSmartPinText(pinnedRaw, room.limitThb || state.limitThb);
         if (parsed) {
           const newPin = {
@@ -5354,7 +5390,7 @@ const server = http.createServer(async (req, res) => {
             account: parsed.account,
             holder: parsed.holder,
             limitThb: parsed.limitThb,
-            rate: room.rate,
+            rate: getEffectiveRoomRate(state, chatId),
             chatId,
             shouldPin: true,
             replyMarkup: QUICK_KB,

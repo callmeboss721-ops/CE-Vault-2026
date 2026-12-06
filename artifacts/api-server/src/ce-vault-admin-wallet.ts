@@ -62,8 +62,9 @@ export async function checkTelegramAdminAccess(params: {
   mainOpsChatId?: string | number;
   whitelist?: string[];
   fromUser?: TelegramActor;
+  senderChat?: { id?: string | number; type?: string } | null;
 }): Promise<{ allowed: boolean; reason: string }> {
-  const { token, chatId, chatType = "", mainOpsChatId = "", whitelist = [], fromUser } = params;
+  const { token, chatId, chatType = "", mainOpsChatId = "", whitelist = [], fromUser, senderChat } = params;
   const cleanChatId = String(chatId || "").trim();
   const userId = fromUser?.id !== undefined && fromUser?.id !== null ? String(fromUser.id).trim() : "";
 
@@ -82,8 +83,17 @@ export async function checkTelegramAdminAccess(params: {
     return { allowed: true, reason: "main-ops-owner" };
   }
 
-  // 4. หากเป็นกลุ่ม / ซูเปอร์กรุ๊ป เช็กสถานะ creator / administrator จาก Telegram API
+  // 3b. แอดมินนิรนามของกลุ่มนั้นเอง (GroupAnonymousBot 1087968824 / sender_chat.id === chatId) หรือโพสต์ใน Channel
   const isGroup = chatType === "group" || chatType === "supergroup" || cleanChatId.startsWith("-");
+  if (
+    chatType === "channel" ||
+    (isGroup && senderChat?.id !== undefined && String(senderChat.id).trim() === cleanChatId) ||
+    (isGroup && (userId === "1087968824" || String(fromUser?.username || "").toLowerCase() === "groupanonymousbot"))
+  ) {
+    return { allowed: true, reason: "anonymous-group-admin" };
+  }
+
+  // 4. หากเป็นกลุ่ม / ซูเปอร์กรุ๊ป เช็กสถานะ creator / administrator จาก Telegram API
   if (isGroup && userId && /^\d+$/.test(userId)) {
     const cacheKey = `${cleanChatId}:${userId}`;
     const cached = ADMIN_MEMBER_CACHE.get(cacheKey);
