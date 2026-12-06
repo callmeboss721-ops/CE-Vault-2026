@@ -111,6 +111,17 @@ export function hasCryptoSlipIndicators(ocrText: string, isThaiSlipQr = false): 
   );
 }
 
+function normalizeOcrCryptoAmounts(str: string): string {
+  return str
+    .replace(/([0-9Oo][0-9Oo,]*(?:\.[0-9Oo]{1,6})?)(?=\s*(?:USDT|USDC)\b)/gi, (numToken) =>
+      /\d/.test(numToken) ? numToken.replace(/[Oo]/g, "0") : numToken
+    )
+    .replace(
+      /((?:Amount|จำนวน|ยอดโอน)[:\s]+[−–+-]?\s*)([0-9Oo][0-9Oo,]*(?:\.[0-9Oo]{1,6})?)/gi,
+      (_, p1, numToken) => (/\d/.test(numToken) ? p1 + numToken.replace(/[Oo]/g, "0") : p1 + numToken)
+    );
+}
+
 export function parseUsdtCryptoSlip(
   ocrText: string,
   opts: ParseUsdtSlipOptions = {}
@@ -132,7 +143,7 @@ export function parseUsdtCryptoSlip(
     return empty;
   }
 
-  const normalizedTokens = raw.replace(/\b(?:U5DT|US0T|USD7)\b/gi, "USDT");
+  const normalizedTokens = normalizeOcrCryptoAmounts(raw.replace(/\b(?:U5DT|US0T|USD7)\b/gi, "USDT"));
   const hasCryptoToken = CRYPTO_TOKEN_RE.test(normalizedTokens);
   const hasCryptoNetworkLine = CRYPTO_NET_RE.test(normalizedTokens);
   const hasCryptoScreen = CRYPTO_SCREEN_RE.test(normalizedTokens);

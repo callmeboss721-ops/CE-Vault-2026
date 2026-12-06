@@ -6165,7 +6165,7 @@ const server = http.createServer(async (req, res) => {
       if (cmd === 'links' || cmd === 'link' || cmd === 'hub') {
         const portalBase = (process.env.CE_WEB_URL || 'https://ce-vault-2026.vercel.app').replace(/\/+$/, '');
         const roomLabel = liveRoomLabelFor(chatId);
-        const roomObj = getRoom(chatId, msg?.chat?.title);
+        const roomObj = getRoom(state, chatId);
         const effRate = getEffectiveRoomRate(roomObj);
         const vipHubUrl = `${portalBase}/links?lock=vip&room=${encodeURIComponent(roomLabel)}`;
         const regUrl = `${portalBase}/register.html?room=${encodeURIComponent(roomLabel)}`;

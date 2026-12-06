@@ -401,6 +401,18 @@ assert.equal(cleanedLinks.length, 1);
 assert.equal(cleanedLinks[0].title, 'LINE Official');
 assert.equal(cleanedLinks[0].badge, 'VIP');
 
+// OCR O/0 confusion in crypto USDT slips (+150.O0 USDT & -1,O00.O5 USDT without corrupting Address)
+const ocrConfusedIn = parseUsdtCryptoSlip('Deposit Successful\n+150.O0 USDT\nNetwork: TRC20\nAddress: TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE');
+assert.equal(ocrConfusedIn.isUsdtSlip, true);
+assert.equal(ocrConfusedIn.direction, 'IN');
+assert.equal(ocrConfusedIn.usdtAmount, 150);
+assert.equal(ocrConfusedIn.toAddress, 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE');
+
+const ocrConfusedOut = parseUsdtCryptoSlip('Withdrawal Completed\n-1,O00.O5 U5DT\nNetwork: BEP20');
+assert.equal(ocrConfusedOut.isUsdtSlip, true);
+assert.equal(ocrConfusedOut.direction, 'OUT');
+assert.equal(ocrConfusedOut.usdtAmount, 1000.05);
+
 console.log(`✅ [unit-tests] All ${requiredFiles.length} files, 40+ HTML templates, 64-byte keyboards, THB vs USDT separation, Short/Over/Exact math, Mini-QR CRC-16, Auto-PIN Restore, Official Link Hub (/links), /pending, /closecycle & /setwallet contracts verified with ZERO bugs!`);
 
 
