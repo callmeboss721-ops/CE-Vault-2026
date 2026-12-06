@@ -261,7 +261,22 @@ const mockTgServer = http.createServer((req, res) => {
     if (method === 'getWebhookInfo') {
       return jsonReply({ url: 'https://ce-vault-operator-desk.onrender.com/api/telegram/webhook', pending_update_count: 0 });
     }
+    if (method === 'getUpdates') {
+      res.writeHead(409, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: false, error_code: 409, description: "Conflict: can't use getUpdates method while webhook is active" }));
+    }
     if (method === 'getChat') {
+      if (String(payload.chat_id) === '-1005559999') {
+        return jsonReply({
+          id: -1005559999,
+          type: 'supergroup',
+          title: '👑 VIP ROOM 2',
+          pinned_message: {
+            message_id: 88001,
+            caption: 'ธนาคารกรุงเทพ 111-2-33344-5 นาย วีไอพี ห้องสอง วงเงิน 800,000 เรทห้อง 35.20',
+          },
+        });
+      }
       return jsonReply({ id: Number(payload.chat_id || MAIN_CHAT_ID), type: 'supergroup', title: 'CE OPS' });
     }
     if (method === 'getChatMember') {
@@ -1026,6 +1041,72 @@ try {
     assert.equal(preReg.json.ok, true);
     assert.ok(drainTgCalls().some((c) => c.method === 'sendPhoto'), 'Pre-registration dispatches VIP card photo to Telegram');
     pass('Web & API Replies: All 15 GET pages/APIs + /api/telegram/test + /api/dashboard/pre-register VIP Card Dispatch');
+
+    // 28. Debug-All Regressions: Duplicate update_id Guard, edited_message, Multi-Room Auto-PIN Restore, bind-webhook & detect-chats 409 fallback
+    const fixedUpdId = ++updateSeq;
+    const firstDelivery = await api('POST', '/api/telegram/webhook', {
+      update_id: fixedUpdId,
+      message: {
+        message_id: ++msgSeq,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: Number(MAIN_CHAT_ID), type: 'supergroup', title: 'CE OPS' },
+        from: GUEST_USER,
+        text: '/rate',
+      },
+    });
+    assert.equal(firstDelivery.json.handled, 'rate-show');
+    drainTgCalls();
+    const retryDelivery = await api('POST', '/api/telegram/webhook', {
+      update_id: fixedUpdId,
+      message: {
+        message_id: msgSeq,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: Number(MAIN_CHAT_ID), type: 'supergroup', title: 'CE OPS' },
+        from: GUEST_USER,
+        text: '/rate',
+      },
+    });
+    assert.equal(retryDelivery.json.handled, 'duplicate-update-id');
+    assert.equal(drainTgCalls().length, 0, 'Duplicate update_id retry sends ZERO duplicate Telegram calls');
+
+    // edited_message slash command
+    const editedUpd = await api('POST', '/api/telegram/webhook', {
+      update_id: ++updateSeq,
+      edited_message: {
+        message_id: ++msgSeq,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: Number(MAIN_CHAT_ID), type: 'supergroup', title: 'CE OPS' },
+        from: GUEST_USER,
+        text: '/calc 3450',
+      },
+    });
+    assert.equal(editedUpd.json.handled, 'calc');
+    drainTgCalls();
+
+    // Multi-Room VIP Auto-PIN Restore even when MAIN_CHAT_ID already has KBANK!
+    const vip2Links = await sendMsg('/links', { chatId: '-1005559999', title: '👑 VIP ROOM 2', from: GUEST_USER });
+    const vip2Text = findContentCalls(vip2Links.calls).map((c) => c.payload.text || '').join('\n');
+    assert.ok(vip2Text.includes('35.20') && vip2Text.includes('BBL'), `VIP ROOM 2 auto-restored BBL & 35.20 rate, got: ${vip2Text}`);
+
+    // bind-webhook & detect-chats 409 fallback
+    drainTgCalls();
+    const bindWh = await api('POST', '/api/telegram/bind-webhook', { publicUrl: 'https://ce-vault-operator-desk.onrender.com' });
+    assert.equal(bindWh.status, 200);
+    assert.equal(bindWh.json.ok, true);
+    assert.ok(drainTgCalls().some((c) => c.method === 'setWebhook'), 'bind-webhook invokes Telegram setWebhook');
+
+    const detChats = await api('POST', '/api/telegram/detect-chats', {});
+    assert.equal(detChats.status, 200);
+    assert.equal(detChats.json.ok, true);
+    assert.ok(Array.isArray(detChats.json.chats) && detChats.json.chats.length >= 2, 'detect-chats returns known active rooms when webhook is active');
+
+    // Desk PIN & Rate sync to MAIN_CHAT_ID room
+    await api('POST', '/api/dashboard/pin', { code: 'SCB', name: 'ไทยพาณิชย์ (SCB)', account: '9998887776', holder: 'ทดสอบ ซิงก์', limitThb: 700000 });
+    await api('POST', '/api/dashboard/rate', { rate: 36.0 });
+    const mainLinksCheck = await sendMsg('/links', { chatId: MAIN_CHAT_ID, from: GUEST_USER });
+    const mainLinksTxt = findContentCalls(mainLinksCheck.calls).map((c) => c.payload.text || '').join('\n');
+    assert.ok(mainLinksTxt.includes('36.00') && mainLinksTxt.includes('SCB'), `Desk PIN/Rate synced to MAIN_CHAT_ID room, got: ${mainLinksTxt}`);
+    pass('Debug-All Regressions: Duplicate update_id Guard + edited_message + Multi-Room Auto-PIN Restore + setWebhook + 409 detect-chats + Desk Sync');
   }
 
   console.log(`\n✅ ALL ${passedCount} EXHAUSTIVE REPLY GROUPS PASSED WITH 100% STRICT TELEGRAM HTML, KEYBOARD, MEDIA & MATH VALIDATION!`);

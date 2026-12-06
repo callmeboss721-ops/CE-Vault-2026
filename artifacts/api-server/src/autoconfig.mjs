@@ -304,8 +304,40 @@ export async function verifyTelegramBot(token) {
         canJoinGroups: Boolean(j.result.can_join_groups),
         webhookUrl: whJson?.ok ? whJson.result?.url || '' : '',
         pendingUpdates: whJson?.ok ? Number(whJson.result?.pending_update_count || 0) : 0,
+        lastErrorMessage: whJson?.ok ? whJson.result?.last_error_message || '' : '',
       },
     };
+  } catch (err) {
+    return { ok: false, description: String(err?.message || err) };
+  }
+}
+
+export async function bindTelegramWebhook(token, webhookUrl) {
+  const clean = String(token || '').trim();
+  const cleanUrl = String(webhookUrl || '').trim();
+  if (!clean || !/^https:\/\//i.test(cleanUrl)) {
+    return { ok: false, description: 'ต้องระบุ HTTPS Webhook URL ที่ถูกต้อง' };
+  }
+  try {
+    const secret = String(process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
+    const payload = {
+      url: cleanUrl,
+      allowed_updates: ['message', 'edited_message', 'callback_query', 'channel_post'],
+      drop_pending_updates: false,
+      ...(secret ? { secret_token: secret } : {}),
+    };
+    const r = await fetch(`https://api.telegram.org/bot${clean}/setWebhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j?.ok) {
+      return { ok: false, description: j?.description || `setWebhook HTTP ${r.status}` };
+    }
+    const verified = await verifyTelegramBot(clean);
+    return { ok: true, webhookUrl: cleanUrl, bot: verified.bot || null };
   } catch (err) {
     return { ok: false, description: String(err?.message || err) };
   }

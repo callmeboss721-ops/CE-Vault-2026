@@ -1214,6 +1214,33 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     return jsonRes(200, { ok: true, customerWallet: cw, roomWallets: settings.roomWallets });
   }
 
+  if (method === 'POST' && pathname === '/api/telegram/bind-webhook') {
+    const tokenToBind =
+      typeof body.botToken === 'string' && body.botToken.trim() && !body.botToken.includes('••••')
+        ? body.botToken.trim()
+        : settings.botToken;
+    if (!tokenToBind) return jsonRes(400, { ok: false, description: 'กรุณาระบุ BOT_TOKEN ก่อนผูก Webhook' });
+    const publicBase = String(body.publicUrl || 'https://ce-vault-operator-desk.onrender.com').trim().replace(/\/+$/, '');
+    const whUrl = `${publicBase}/api/telegram/webhook`;
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${tokenToBind}/setWebhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: whUrl, allowed_updates: ['message', 'edited_message', 'callback_query', 'channel_post'] }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j?.ok) return jsonRes(400, { ok: false, description: j?.description || 'setWebhook failed' });
+      const verified = await browserVerifyBot(tokenToBind);
+      if (verified.ok && verified.bot) {
+        settings.botInfo = verified.bot;
+        saveSettings(settings);
+      }
+      return jsonRes(200, { ok: true, webhookUrl: whUrl, bot: verified.bot || settings.botInfo });
+    } catch (e) {
+      return jsonRes(400, { ok: false, description: String(e) });
+    }
+  }
+
   if (method === 'POST' && pathname === '/api/telegram/verify') {
     const tokenToTest =
       typeof body.botToken === 'string' && body.botToken.trim() && !body.botToken.includes('••••')

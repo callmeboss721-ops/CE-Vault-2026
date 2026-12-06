@@ -867,6 +867,33 @@ export default function App() {
     }
   }
 
+  async function handleBindWebhook() {
+    setLoadingAction('tg-bind-wh');
+    setTgStatusBanner(null);
+    try {
+      const res = await fetch('/api/telegram/bind-webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ botToken: botTokenInput || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        const msg = `ผูก Webhook ไม่สำเร็จ: ${data.description || 'Error'}`;
+        setTgStatusBanner({ ok: false, text: msg });
+        showToast(`❌ ${msg}`);
+        return;
+      }
+      if (data.bot) setBotInfo(data.bot);
+      const okMsg = `ผูก Webhook สำเร็จ → ${data.webhookUrl}`;
+      setTgStatusBanner({ ok: true, text: okMsg });
+      showToast(`✅ ${okMsg}`);
+    } catch (e) {
+      showToast(`❌ เชื่อมต่อไม่สำเร็จ: ${String(e)}`);
+    } finally {
+      setLoadingAction(null);
+    }
+  }
+
   async function handleDetectChats() {
     setLoadingAction('tg-detect');
     try {
@@ -3058,15 +3085,38 @@ export default function App() {
                 </div>
 
                 {botInfo && (
-                  <div style={{ padding: '10px 12px', borderRadius: '10px', background: 'var(--sa)', border: '1px solid var(--sb)', fontSize: '12px' }}>
-                    <div style={{ fontWeight: 800, color: 'var(--s)' }}>
-                      {botInfo.firstName} (@{botInfo.username})
-                    </div>
-                    {botInfo.webhookUrl && (
-                      <div style={{ fontSize: '11px', color: 'var(--t2)', marginTop: '2px', fontFamily: "'Space Mono', monospace" }}>
-                        Webhook: {botInfo.webhookUrl}
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      background:
+                        botInfo.webhookUrl && !botInfo.webhookUrl.includes('ce-vault-operator-desk')
+                          ? 'var(--ala)'
+                          : 'var(--sa)',
+                      border: `1px solid ${
+                        botInfo.webhookUrl && !botInfo.webhookUrl.includes('ce-vault-operator-desk')
+                          ? 'var(--alb)'
+                          : 'var(--sb)'
+                      }`,
+                      fontSize: '12px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 800, color: 'var(--s)' }}>
+                        {botInfo.firstName} (@{botInfo.username})
                       </div>
-                    )}
+                      <div style={{ fontSize: '11px', color: 'var(--t2)', marginTop: '2px', fontFamily: "'Space Mono', monospace", wordBreak: 'break-all' }}>
+                        Webhook: {botInfo.webhookUrl || 'ยังไม่ได้ผูก'}
+                      </div>
+                    </div>
+                    <CeButton variant="gold" size="sm" onClick={handleBindWebhook} loading={loadingAction === 'tg-bind-wh'}>
+                      🔗 ผูก Webhook
+                    </CeButton>
                   </div>
                 )}
 

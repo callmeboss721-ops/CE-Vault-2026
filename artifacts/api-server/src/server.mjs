@@ -18,6 +18,7 @@ import {
   maskSecret,
   fetchMarketRate,
   verifyTelegramBot,
+  bindTelegramWebhook,
   detectTelegramChats,
   sendTelegramDetailed,
   sendTelegram,
@@ -1150,6 +1151,19 @@ async function sendAndPinAccountCard({
 
 // กู้คืนบัญชี /pin + วงเงิน + เรทห้อง จากข้อความที่ปักหมุดอยู่ใน Telegram (pinned_message) อัตโนมัติหลังเซิร์ฟเวอร์รีสตาร์ท
 const telegramPinSyncDone = new Set();
+const seenTelegramUpdateIds = new Set();
+
+function isDuplicateTelegramUpdate(updateId) {
+  const idNum = Number(updateId);
+  if (!Number.isInteger(idNum) || idNum <= 0) return false;
+  if (seenTelegramUpdateIds.has(idNum)) return true;
+  seenTelegramUpdateIds.add(idNum);
+  if (seenTelegramUpdateIds.size > 1000) {
+    const oldest = seenTelegramUpdateIds.values().next().value;
+    seenTelegramUpdateIds.delete(oldest);
+  }
+  return false;
+}
 
 async function restoreRoomPinFromTelegram(chatId) {
   const token = String(CFG.integrations?.telegram?.token || '').trim();
@@ -1158,7 +1172,7 @@ async function restoreRoomPinFromTelegram(chatId) {
   telegramPinSyncDone.add(key);
 
   const room = getRoom(state, key);
-  if (room?.pinnedBank?.account) return false;
+  if (room?.hasExplicitPin) return false;
 
   try {
     const r = await fetch(`https://api.telegram.org/bot${token}/getChat?chat_id=${encodeURIComponent(key)}`, {
@@ -1187,6 +1201,7 @@ async function restoreRoomPinFromTelegram(chatId) {
       updatedAt: 'กู้คืนอัตโนมัติ',
     };
     room.pinnedBank = restoredPin;
+    room.hasExplicitPin = true;
     room.limitThb = parsed.limitThb;
     if (parsed.rate && Number.isFinite(parsed.rate) && parsed.rate > 0 && room.rateMode === 'inherit') {
       room.rate = parsed.rate;
@@ -2645,7 +2660,7 @@ const server = http.createServer(async (req, res) => {
       const rooms = Object.entries(state.rooms || {}).map(([chatId, r]) => ({
         chatId,
         title: r?.title || '',
-        rate: getEffectiveRoomRate(r),
+        rate: getEffectiveRoomRate(state, chatId),
       }));
       return sendJson(res, 200, {
         ok: true,
@@ -2808,7 +2823,30 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, result.ok ? 200 : 400, result);
     }
 
-    // Auto-detect recent Telegram chats/groups via getUpdates
+    // Explicitly bind/heal Telegram Bot Webhook to canonical public server URL
+    if (req.method === 'POST' && pathname === '/api/telegram/bind-webhook') {
+      const body = await parseJsonBody(req);
+      const tokenToBind =
+        typeof body.botToken === 'string' && body.botToken.trim() && !body.botToken.includes('••••')
+          ? body.botToken.trim()
+          : CFG.integrations.telegram.token;
+      const publicBase = String(
+        body.publicUrl ||
+          process.env.RENDER_EXTERNAL_URL ||
+          process.env.CE_PUBLIC_API_URL ||
+          'https://ce-vault-operator-desk.onrender.com'
+      )
+        .trim()
+        .replace(/\/+$/, '');
+      const targetWebhookUrl = `${publicBase}/api/telegram/webhook`;
+      const bound = await bindTelegramWebhook(tokenToBind, targetWebhookUrl);
+      if (bound.ok && tokenToBind === CFG.integrations.telegram.token && bound.bot) {
+        saveRuntimeSettings(CFG, { botInfo: bound.bot });
+      }
+      return sendJson(res, bound.ok ? 200 : 400, bound);
+    }
+
+    // Auto-detect recent Telegram chats/groups via getUpdates (with known active rooms fallback when webhook is active)
     if (req.method === 'POST' && pathname === '/api/telegram/detect-chats') {
       const body = await parseJsonBody(req);
       const tokenToUse =
@@ -2816,6 +2854,34 @@ const server = http.createServer(async (req, res) => {
           ? body.botToken.trim()
           : CFG.integrations.telegram.token;
       const result = await detectTelegramChats(tokenToUse);
+      if (!result.ok && result.webhookActive) {
+        const known = new Map();
+        const opsKey = String(CFG.integrations.telegram.chatId || '').trim();
+        if (opsKey && opsKey !== '1') {
+          known.set(opsKey, {
+            id: opsKey,
+            title: state.rooms?.[opsKey]?.title || 'ห้องปฏิบัติการหลัก (Main Ops)',
+            username: null,
+            type: 'supergroup',
+          });
+        }
+        for (const [cid, r] of Object.entries(state.rooms || {})) {
+          if (!cid || cid === '1') continue;
+          known.set(cid, {
+            id: cid,
+            title: r?.title || cid,
+            username: null,
+            type: cid.startsWith('-') ? 'supergroup' : 'private',
+          });
+        }
+        if (known.size > 0) {
+          return sendJson(res, 200, {
+            ok: true,
+            webhookActive: true,
+            chats: Array.from(known.values()),
+          });
+        }
+      }
       return sendJson(res, result.ok ? 200 : 400, result);
     }
 
@@ -3726,6 +3792,13 @@ const server = http.createServer(async (req, res) => {
       };
       state.pinnedBank = newPinned;
       state.limitThb = parsed.limitThb;
+      const smartPinRoomKey = String(body.chatId || CFG.integrations.telegram.chatId || '').trim();
+      if (smartPinRoomKey && smartPinRoomKey !== '1') {
+        const pr = getRoom(state, smartPinRoomKey);
+        pr.pinnedBank = { ...newPinned };
+        pr.limitThb = parsed.limitThb;
+        pr.hasExplicitPin = true;
+      }
 
       // Upsert into state.banks so it's selectable everywhere
       const existingIdx = state.banks.findIndex(
@@ -3772,6 +3845,9 @@ const server = http.createServer(async (req, res) => {
     // Telegram Webhook handler (Smart PIN + CE VISION OCR + Status Keyboards + In-Place Card Editing)
     if (req.method === 'POST' && pathname === '/api/telegram/webhook') {
       const update = await parseJsonBody(req);
+      if (isDuplicateTelegramUpdate(update?.update_id)) {
+        return sendJson(res, 200, { ok: true, handled: 'duplicate-update-id', updateId: update.update_id });
+      }
 
       const isCbTextOnly = Boolean(
         update?.callback_query?.message?.text && !update?.callback_query?.message?.caption
@@ -3807,7 +3883,7 @@ const server = http.createServer(async (req, res) => {
         const data = String(cb.data || '');
         const cbActor = cb?.from?.first_name || cb?.from?.username || 'OPERATOR';
         const room = getRoom(state, cbChatId);
-        if (!room.pinnedBank?.account) await restoreRoomPinFromTelegram(cbChatId);
+        if (!room.hasExplicitPin) await restoreRoomPinFromTelegram(cbChatId);
         const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
 
         // Customer-allowed read-only buttons; all mutating buttons require Admin Guard
@@ -4153,6 +4229,7 @@ const server = http.createServer(async (req, res) => {
             updatedAt: `${nowHHMM()} น.`,
           };
           room.pinnedBank = { ...newPinObj };
+          room.hasExplicitPin = true;
           if (targetBank.dailyLimitThb) room.limitThb = Number(targetBank.dailyLimitThb);
           if (isMainOpsCb) {
             state.pinnedBank = { ...newPinObj };
@@ -4212,6 +4289,7 @@ const server = http.createServer(async (req, res) => {
           }
           let pinRes = null;
           if (sent?.ok && sent?.messageId) {
+            room.pinnedCardMessageId = sent.messageId;
             pinRes = await pinTelegramMessage(CFG, sent.messageId, { overrideChatId: cbChatId });
           }
           return sendJson(res, 200, {
@@ -4235,6 +4313,7 @@ const server = http.createServer(async (req, res) => {
           }
           const isMainOpsCb = String(cbChatId) === String(CFG.integrations.telegram.chatId);
           room.pinnedBank = { code: found.code, account: found.account, holder: found.holder };
+          room.hasExplicitPin = true;
           if (found.limitThb) room.limitThb = Number(found.limitThb);
           if (isMainOpsCb) {
             state.pinnedBank = { ...room.pinnedBank };
@@ -5154,11 +5233,14 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, handled: 'callback-ack', data });
       }
 
-      const msg = update?.message || update?.channel_post;
+      const msg =
+        update?.message ||
+        update?.channel_post ||
+        (update?.edited_message?.text ? update.edited_message : null);
       const chatId = msg?.chat?.id ? String(msg.chat.id) : null;
       if (!chatId) return sendJson(res, 200, { ok: true, handled: 'ignored' });
       const room = getRoom(state, chatId);
-      if (!room.pinnedBank?.account) await restoreRoomPinFromTelegram(chatId);
+      if (!room.hasExplicitPin) await restoreRoomPinFromTelegram(chatId);
       room.title = msg?.chat?.title || msg?.chat?.first_name || room.title || chatId;
       const isMainOpsChat = String(chatId) === String(CFG.integrations.telegram.chatId);
 
@@ -5241,6 +5323,7 @@ const server = http.createServer(async (req, res) => {
             updatedAt: `${nowHHMM()} น.`,
           };
           room.pinnedBank = newPin;
+          room.hasExplicitPin = true;
           room.limitThb = parsed.limitThb;
           if (isMainOpsChat || !state.pinnedBank?.account) {
             state.pinnedBank = { ...newPin };
@@ -5625,6 +5708,7 @@ const server = http.createServer(async (req, res) => {
           updatedAt: `${nowHHMM()} น.`,
         };
         room.pinnedBank = newPin;
+        room.hasExplicitPin = true;
         room.limitThb = parsed.limitThb;
         if (isMainOpsChat || !state.pinnedBank?.account) {
           state.pinnedBank = { ...newPin };
@@ -6166,7 +6250,7 @@ const server = http.createServer(async (req, res) => {
         const portalBase = (process.env.CE_WEB_URL || 'https://ce-vault-2026.vercel.app').replace(/\/+$/, '');
         const roomLabel = liveRoomLabelFor(chatId);
         const roomObj = getRoom(state, chatId);
-        const effRate = getEffectiveRoomRate(roomObj);
+        const effRate = getEffectiveRoomRate(state, chatId);
         const vipHubUrl = `${portalBase}/links?lock=vip&room=${encodeURIComponent(roomLabel)}`;
         const regUrl = `${portalBase}/register.html?room=${encodeURIComponent(roomLabel)}`;
         const isPrivate = msg?.chat?.type === 'private';
@@ -6262,6 +6346,13 @@ const server = http.createServer(async (req, res) => {
       if (body.limitThb && Number(body.limitThb) > 0) {
         state.limitThb = Number(body.limitThb);
       }
+      const opsPinKey = String(CFG.integrations.telegram.chatId || '').trim();
+      if (opsPinKey && opsPinKey !== '1') {
+        const opsRoom = getRoom(state, opsPinKey);
+        opsRoom.pinnedBank = { ...state.pinnedBank };
+        opsRoom.limitThb = state.limitThb;
+        opsRoom.hasExplicitPin = true;
+      }
       saveState(state);
 
       let telegram = null;
@@ -6295,6 +6386,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/dashboard/rate') {
       const body = await parseJsonBody(req);
       const targetRoomChatId = body.chatId ? String(body.chatId).trim() : '';
+      const mainOpsRateKey = String(CFG.integrations.telegram.chatId || '').trim();
       if (body.auto) {
         await refreshMarket();
         if (targetRoomChatId) {
@@ -6303,6 +6395,7 @@ const server = http.createServer(async (req, res) => {
           if (market.rate) rObj.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
           const touched = repriceUnpaidRoomBills(targetRoomChatId, rObj.rate);
           saveState(state);
+          void syncRoomPinnedCardRate(targetRoomChatId);
           for (const b of touched) void syncBillCardInChat(b);
           return sendJson(res, 200, {
             ok: true,
@@ -6316,6 +6409,11 @@ const server = http.createServer(async (req, res) => {
         }
         state.rateMode = 'auto';
         if (market.rate) state.rate = Number((market.rate + CFG.rateSpread).toFixed(2));
+        if (mainOpsRateKey && state.rooms?.[mainOpsRateKey]) {
+          state.rooms[mainOpsRateKey].rateMode = 'inherit';
+          state.rooms[mainOpsRateKey].rate = state.rate;
+          void syncRoomPinnedCardRate(mainOpsRateKey);
+        }
         const touchedAuto = [];
         for (const [cid, r] of Object.entries(state.rooms || {})) {
           if (r && (r.rateMode === 'inherit' || r.rateMode === 'auto')) {
@@ -6344,12 +6442,13 @@ const server = http.createServer(async (req, res) => {
         const rObj = getRoom(state, targetRoomChatId);
         rObj.rate = cleanRate;
         rObj.rateMode = 'manual';
-        if (targetRoomChatId === String(CFG.integrations.telegram.chatId || '').trim()) {
+        if (targetRoomChatId === mainOpsRateKey) {
           state.rate = cleanRate;
           state.rateMode = 'manual';
         }
         const touchedRoom = repriceUnpaidRoomBills(targetRoomChatId, cleanRate);
         saveState(state);
+        void syncRoomPinnedCardRate(targetRoomChatId);
         for (const b of touchedRoom) void syncBillCardInChat(b);
         return sendJson(res, 200, {
           ok: true,
@@ -6363,6 +6462,11 @@ const server = http.createServer(async (req, res) => {
       }
       state.rate = cleanRate;
       state.rateMode = 'manual';
+      if (mainOpsRateKey && state.rooms?.[mainOpsRateKey]) {
+        state.rooms[mainOpsRateKey].rate = cleanRate;
+        state.rooms[mainOpsRateKey].rateMode = 'manual';
+        void syncRoomPinnedCardRate(mainOpsRateKey);
+      }
       if (body.marketRate) {
         state.marketRate = Number(Number(body.marketRate).toFixed(4));
       } else if (!market.rate) {
@@ -6846,14 +6950,33 @@ const walletTimer = setInterval(async () => {
 }, WALLET_POLL_INTERVAL_MS);
 walletTimer.unref();
 
+async function ensureCanonicalTelegramWebhook(token, currentBotInfo = null) {
+  const publicBase = String(process.env.RENDER_EXTERNAL_URL || process.env.CE_PUBLIC_API_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!token || !/^https:\/\//i.test(publicBase)) return currentBotInfo;
+  const expectedWebhookUrl = `${publicBase}/api/telegram/webhook`;
+  const info = currentBotInfo || (await verifyTelegramBot(token))?.bot || null;
+  if (info?.webhookUrl === expectedWebhookUrl) return info;
+  const bound = await bindTelegramWebhook(token, expectedWebhookUrl);
+  if (bound.ok && bound.bot) {
+    saveRuntimeSettings(CFG, { botInfo: bound.bot });
+    console.log(`🔗 [Telegram Bot] Auto-healed webhook -> ${expectedWebhookUrl}`);
+    return bound.bot;
+  }
+  return info;
+}
+
 async function bootstrapTelegramBotOnStart() {
   const token = String(CFG.integrations?.telegram?.token || '').trim();
   if (!token) return;
   try {
     const verified = await verifyTelegramBot(token);
-    if (verified?.ok && verified.bot) {
-      saveRuntimeSettings(CFG, { botInfo: verified.bot });
-      console.log(`🤖 [Telegram Bot] Verified @${verified.bot.username} (webhook: ${verified.bot.webhookUrl || 'none'})`);
+    let activeBot = verified?.ok ? verified.bot : null;
+    if (activeBot) {
+      saveRuntimeSettings(CFG, { botInfo: activeBot });
+      console.log(`🤖 [Telegram Bot] Verified @${activeBot.username} (webhook: ${activeBot.webhookUrl || 'none'})`);
+      activeBot = await ensureCanonicalTelegramWebhook(token, activeBot);
     }
     if (CFG.integrations?.telegram?.chatId) {
       const restored = await restoreRoomPinFromTelegram(CFG.integrations.telegram.chatId);
@@ -6912,6 +7035,8 @@ server.listen(PORT, '0.0.0.0', () => {
   if (renderExternalUrl && process.env.CE_DISABLE_KEEPALIVE !== '1') {
     setInterval(() => {
       fetch(`${renderExternalUrl}/api/healthz`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+      const tk = String(CFG.integrations?.telegram?.token || '').trim();
+      if (tk) void ensureCanonicalTelegramWebhook(tk);
     }, 10 * 60 * 1000).unref();
   }
 });

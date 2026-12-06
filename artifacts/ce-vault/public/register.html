@@ -929,10 +929,30 @@
       if (rm) el('inpRef').value = rm.toUpperCase();
     } catch {}
 
-    fetch('/api/market')
+    fetch('/api/links-config')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d && d.rate) el('liveRateBadge').textContent = Number(d.rate).toFixed(2);
+        if (!d) return;
+        let nextRate = Number(d.rate) || 0;
+        const roomQ = (new URLSearchParams(window.location.search).get('room') || '').trim().toLowerCase();
+        if (roomQ && Array.isArray(d.rooms)) {
+          const matched = d.rooms.find(
+            (rm) => String(rm.chatId).toLowerCase() === roomQ || String(rm.title || '').toLowerCase().includes(roomQ)
+          );
+          if (matched && Number(matched.rate) > 0) nextRate = Number(matched.rate);
+        }
+        if (nextRate > 0 && el('liveRateBadge')) {
+          el('liveRateBadge').textContent = nextRate.toFixed(2);
+        }
+        if (d.notice && el('vipMarqueeTrack')) {
+          const text = '📢 ประกาศพิเศษ: ' + d.notice + '   ·   👑 CE EMPIRE VIP · บริการแลกเปลี่ยนอัตโนมัติ 24 ชม.';
+          el('vipMarqueeTrack').innerHTML = '';
+          for (let i = 0; i < 2; i++) {
+            const sp = document.createElement('span');
+            sp.textContent = text;
+            el('vipMarqueeTrack').appendChild(sp);
+          }
+        }
       })
       .catch(() => {});
 
@@ -1437,22 +1457,6 @@
         showStep(3);
       }
     } catch {}
-
-    fetch('/api/settings')
-      .then((r) => r.json())
-      .then((d) => {
-        const notice = d && (d.customBotNotice || (d.telegram && d.telegram.customBotNotice));
-        if (notice && el('vipMarqueeTrack')) {
-          const text = '📢 ประกาศพิเศษ: ' + notice + '   ·   👑 CE EMPIRE VIP · บริการแลกเปลี่ยนอัตโนมัติ 24 ชม.';
-          el('vipMarqueeTrack').innerHTML = '';
-          for (let i = 0; i < 2; i++) {
-            const sp = document.createElement('span');
-            sp.textContent = text;
-            el('vipMarqueeTrack').appendChild(sp);
-          }
-        }
-      })
-      .catch(() => {});
 
     async function copyFullSummary() {
       try {
