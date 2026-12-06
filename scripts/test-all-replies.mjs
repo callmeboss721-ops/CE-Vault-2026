@@ -1107,6 +1107,217 @@ try {
     const mainLinksTxt = findContentCalls(mainLinksCheck.calls).map((c) => c.payload.text || '').join('\n');
     assert.ok(mainLinksTxt.includes('36.00') && mainLinksTxt.includes('SCB'), `Desk PIN/Rate synced to MAIN_CHAT_ID room, got: ${mainLinksTxt}`);
     pass('Debug-All Regressions: Duplicate update_id Guard + edited_message + Multi-Room Auto-PIN Restore + setWebhook + 409 detect-chats + Desk Sync');
+
+    // 29. Quick -THB Deduction + Multi-Room Desk /api/transactions/scan & /recheck PIN Isolation
+    {
+      // MAIN_CHAT_ID is currently SCB @ 36.00; VIP ROOM 2 (-1005559999) is BBL · 1112223334 @ 35.20
+      const qAdd = await sendMsg('+36000', { chatId: MAIN_CHAT_ID, from: ADMIN_USER });
+      const qAddOk = extractButtons(qAdd.calls).find((b) => b.callback_data?.startsWith('qcmd:ok:'));
+      await sendCb(qAddOk.callback_data, { chatId: MAIN_CHAT_ID, from: ADMIN_USER });
+
+      // Deduct -7200 THB -> remaining 28,800 THB / 36.00 = 800 USDT!
+      const qDed = await sendMsg('-7200', { chatId: MAIN_CHAT_ID, from: ADMIN_USER });
+      const qDedOk = extractButtons(qDed.calls).find((b) => b.callback_data?.startsWith('qcmd:ok:'));
+      assert.ok(qDedOk, '-7200 THB produces qcmd:ok button');
+      const qDedDone = await sendCb(qDedOk.callback_data, { chatId: MAIN_CHAT_ID, from: ADMIN_USER });
+      assert.ok(findContentCalls(qDedDone.calls).length >= 1, '-7200 THB deduction replies with updated balance');
+
+      // Desk scan into VIP ROOM 2 (-1005559999) with BBL (matches VIP ROOM 2 PIN even though MAIN_CHAT_ID is SCB!)
+      const vipDeskScan = await api('POST', '/api/transactions/scan', {
+        thb: 35200,
+        bank: 'BBL',
+        account: '1112223334',
+        sender: 'คุณวีไอพี แยกห้อง',
+        confidence: 99,
+        chatId: '-1005559999',
+      });
+      assert.equal(vipDeskScan.status, 201);
+      assert.equal(vipDeskScan.json.tx.status, 'READY', 'VIP room BBL slip matches VIP room BBL PIN -> READY');
+      assert.equal(vipDeskScan.json.tx.usdtExpected, 1000, '35,200 / 35.20 VIP room rate = 1,000 USDT');
+
+      // Mismatched KBANK into VIP ROOM 2 -> MISMATCH against BBL -> rotate VIP ROOM 2 PIN via /pin -> Desk /recheck -> READY!
+      const vipMisScan = await api('POST', '/api/transactions/scan', {
+        thb: 17600,
+        bank: 'KBANK',
+        account: '0661424885',
+        sender: 'คุณวีไอพี รีเช็ค',
+        confidence: 99,
+        chatId: '-1005559999',
+      });
+      assert.equal(vipMisScan.json.tx.status, 'MISMATCH');
+      const stillMisDesk = await api('POST', `/api/transactions/${encodeURIComponent(vipMisScan.json.tx.id)}/recheck`, {});
+      assert.equal(stillMisDesk.status, 200);
+      assert.equal(stillMisDesk.json.tx.status, 'MISMATCH');
+      await sendMsg('/pin กสิกรไทย 0661424885 บัญชีวีไอพีสอง 800000', { chatId: '-1005559999', title: '👑 VIP ROOM 2', from: ADMIN_USER });
+      const clearedDesk = await api('POST', `/api/transactions/${encodeURIComponent(vipMisScan.json.tx.id)}/recheck`, {});
+      assert.equal(clearedDesk.status, 200);
+      assert.equal(clearedDesk.json.tx.status, 'READY', 'Desk /recheck uses room-specific PIN and clears MISMATCH -> READY');
+      assert.equal(clearedDesk.json.tx.usdtExpected, 500, '17,600 / 35.20 = 500 USDT');
+      await new Promise((r) => setTimeout(r, 150));
+      drainTgCalls();
+      pass('Quick -THB Deduction & Multi-Room Desk Scan/Recheck PIN + Room Rate Isolation');
+    }
+
+    // 30. Desk Web OCR (/api/transactions/scan-image) + Full Desk Operator Action API Lifecycle
+    {
+      const webBankPng = await createThaiBankSlipPng({
+        bankLabel: 'ธนาคารไทยพาณิชย์ SCB',
+        bankCode3: '014',
+        amountText: '18,000.00',
+        accountText: '999-8-88777-6',
+        senderText: 'นาย เว็บ สแกน',
+        transRef: '20261206WEBOCR0001',
+      });
+      const scanImgThb = await api('POST', '/api/transactions/scan-image', {
+        filename: 'web_scb.png',
+        imageBase64: `data:image/png;base64,${webBankPng.toString('base64')}`,
+        chatId: MAIN_CHAT_ID,
+      });
+      assert.equal(scanImgThb.status, 200);
+      assert.equal(scanImgThb.json.ok, true);
+      assert.equal(scanImgThb.json.parsed.thb, 18000);
+      assert.equal(scanImgThb.json.qr?.transRef, '20261206WEBOCR0001');
+      assert.equal(scanImgThb.json.roomRate, 36);
+
+      const webUsdtPng = await createCryptoSlipPng({
+        direction: 'out',
+        amountUsdt: '500.00',
+        txidHex: '11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff',
+      });
+      const scanImgUsdt = await api('POST', '/api/transactions/scan-image', {
+        filename: 'web_usdt.png',
+        imageBase64: `data:image/png;base64,${webUsdtPng.toString('base64')}`,
+        chatId: MAIN_CHAT_ID,
+      });
+      assert.equal(scanImgUsdt.status, 200);
+      assert.equal(scanImgUsdt.json.isCryptoOnly, true);
+      assert.equal(scanImgUsdt.json.cryptoSlip?.usdtAmount, 500);
+
+      // Desk operator lifecycle: scan (REVIEW) -> confirm -> queue -> partial settle (SHORT) -> recover-short (SETTLED) -> reverse -> reopen -> reject + 409 guard
+      const deskRev = await api('POST', '/api/transactions/scan', {
+        thb: 18000,
+        bank: 'SCB',
+        account: '9998887776',
+        sender: 'นาย เว็บ ไลฟ์ไซเคิล',
+        confidence: 75,
+        chatId: MAIN_CHAT_ID,
+      });
+      const dId = encodeURIComponent(deskRev.json.tx.id);
+      assert.equal(deskRev.json.tx.status, 'REVIEW');
+
+      const dConfirm = await api('POST', `/api/transactions/${dId}/confirm`, {});
+      assert.equal(dConfirm.json.tx.status, 'READY');
+      assert.equal(dConfirm.json.tx.usdtExpected, 500, '18,000 / 36.00 = 500 USDT');
+
+      const dQueue = await api('POST', `/api/transactions/${dId}/queue`, {});
+      assert.equal(dQueue.json.tx.status, 'PENDING');
+
+      const dShort = await api('POST', `/api/transactions/${dId}/settle`, { usdt: 200, wallet: 'TRC20-DESK' });
+      assert.equal(dShort.json.tx.status, 'SHORT');
+      assert.equal(dShort.json.tx.usdtSent, 200);
+
+      const dRecover = await api('POST', `/api/transactions/${dId}/recover-short`, { wallet: 'TRC20-DESK' });
+      assert.equal(dRecover.json.tx.status, 'SETTLED');
+      assert.equal(dRecover.json.tx.usdtSent, 500);
+
+      const dInvalidSettleAgain = await api('POST', `/api/transactions/${dId}/settle`, { usdt: 100 });
+      assert.equal(dInvalidSettleAgain.status, 409, 'Settling an already SETTLED bill returns 409');
+
+      const dReverse = await api('POST', `/api/transactions/${dId}/reverse`, { reason: 'ทดสอบย้อนกลับ' });
+      assert.equal(dReverse.json.tx.status, 'REVERSED');
+
+      const dReopen = await api('POST', `/api/transactions/${dId}/reopen`, {});
+      assert.equal(dReopen.json.tx.status, 'REVIEW');
+
+      const dReject = await api('POST', `/api/transactions/${dId}/reject`, { reason: 'ทดสอบปฏิเสธ' });
+      assert.equal(dReject.json.tx.status, 'REJECTED');
+      await new Promise((r) => setTimeout(r, 150));
+      drainTgCalls();
+      pass('Desk Web OCR (scan-image THB + USDT) & Full Desk Operator Lifecycle (confirm -> queue -> short -> recover -> 409 -> reverse -> reopen -> reject)');
+    }
+
+    // 31. Complete System APIs: Settings Sync, Customer Wallet, Telegram Verify, Smart-Pin, Bot Fleet Control, Pre-Register CRUD & Cycle/Live APIs
+    {
+      // POST /api/settings -> GET /api/links-config
+      const saveSet = await api('POST', '/api/settings', {
+        customLinks: [{ id: 'tg_vip', title: 'กลุ่มข่าวสาร VIP', subtitle: '@ce_empire_news', url: 'https://t.me/Razen_7xbot', badge: 'VIP', icon: '📢' }],
+        hubNotice: 'เปิดให้บริการตลอด 24 ชม. เรทพิเศษสำหรับสมาชิก VIP',
+      });
+      assert.equal(saveSet.status, 200);
+      const linksCfg = await api('GET', '/api/links-config');
+      assert.equal(linksCfg.status, 200);
+      assert.ok(Array.isArray(linksCfg.json.customLinks));
+
+      // POST /api/dashboard/customer-wallet (set + clear)
+      const cwBad = await api('POST', '/api/dashboard/customer-wallet', { walletInput: '' });
+      assert.equal(cwBad.status, 400);
+      const cwRes = await api('POST', '/api/dashboard/customer-wallet', {
+        walletInput: 'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE',
+      });
+      assert.equal(cwRes.status, 200);
+      assert.equal(cwRes.json.ok, true);
+      assert.equal(cwRes.json.customerWallet?.network, 'TRC20');
+      const cwClr = await api('POST', '/api/dashboard/customer-wallet', { action: 'clear' });
+      assert.equal(cwClr.status, 200);
+      assert.equal(cwClr.json.cleared, true);
+
+      // POST /api/telegram/verify
+      const tgVer = await api('POST', '/api/telegram/verify', {});
+      assert.equal(tgVer.status, 200);
+      assert.equal(tgVer.json.ok, true);
+      assert.equal(tgVer.json.bot?.username, 'Razen_7xbot');
+
+      // POST /api/dashboard/smart-pin
+      drainTgCalls();
+      const spBad = await api('POST', '/api/dashboard/smart-pin', { rawText: 'ข้อความไม่มีเลขบัญชี' });
+      assert.equal(spBad.status, 400);
+      const spOk = await api('POST', '/api/dashboard/smart-pin', {
+        rawText: 'กรุงไทย 5550007778 นาย สมาร์ท พิน วงเงิน 900000',
+      });
+      assert.equal(spOk.status, 200);
+      assert.equal(spOk.json.pinnedBank?.code, 'KTB');
+      await new Promise((r) => setTimeout(r, 150));
+      assert.ok(drainTgCalls().some((c) => c.method === 'sendPhoto' || c.method === 'sendMessage'), 'Smart-Pin dispatches PIN card to Telegram');
+
+      // Bot Fleet Control: GET /api/bots -> config -> pause -> resume -> dispatch -> broadcast-fleet
+      const botsList = await api('GET', '/api/bots');
+      const firstSlug = botsList.json.bots[0].slug;
+      const bCfg = await api('POST', `/api/bots/${encodeURIComponent(firstSlug)}/config`, { autoNotify: true });
+      assert.equal(bCfg.status, 200);
+      const bPause = await api('POST', `/api/bots/${encodeURIComponent(firstSlug)}/action`, { action: 'pause' });
+      assert.equal(bPause.json.bot.status, 'paused');
+      const bResume = await api('POST', `/api/bots/${encodeURIComponent(firstSlug)}/action`, { action: 'resume' });
+      assert.equal(bResume.json.bot.status, 'active');
+      drainTgCalls();
+      const bDisp = await api('POST', `/api/bots/${encodeURIComponent(firstSlug)}/action`, { action: 'dispatch' });
+      assert.equal(bDisp.status, 200);
+      assert.ok(drainTgCalls().length >= 1, 'Bot dispatch sends Telegram status card');
+      const bFleet = await api('POST', '/api/bots/broadcast-fleet', {});
+      assert.equal(bFleet.status, 200);
+      assert.ok(drainTgCalls().length >= 1, 'Broadcast fleet sends Telegram summary card');
+
+      // VIP Pre-Register GET & DELETE
+      const preList = await api('GET', '/api/dashboard/pre-register');
+      assert.equal(preList.status, 200);
+      assert.ok(preList.json.items.length >= 1);
+      const delId = preList.json.items[0].id;
+      const preDel = await api('DELETE', `/api/dashboard/pre-register?id=${encodeURIComponent(delId)}`);
+      assert.equal(preDel.status, 200);
+      assert.ok(!preDel.json.items.some((x) => x.id === delId));
+
+      // Shift & Live Guard APIs: new-cycle, reset-demo (403 in live mode), go-live (400 without confirm, 200 with confirm)
+      const newCyc = await api('POST', '/api/dashboard/new-cycle', {});
+      assert.equal(newCyc.status, 200);
+      const resetDemoBlocked = await api('POST', '/api/dashboard/reset-demo', {});
+      assert.equal(resetDemoBlocked.status, 403, 'reset-demo blocked in live mode');
+      const goLiveGuard = await api('POST', '/api/dashboard/go-live', {});
+      assert.equal(goLiveGuard.status, 400, 'go-live requires confirm: GO-LIVE');
+      const goLiveOk = await api('POST', '/api/dashboard/go-live', { confirm: 'GO-LIVE' });
+      assert.equal(goLiveOk.status, 200);
+      await new Promise((r) => setTimeout(r, 120));
+      drainTgCalls();
+      pass('System APIs: Settings + Customer Wallet + Verify + Smart-Pin + Bot Fleet Control + Pre-Register CRUD + Cycle/Live Guards');
+    }
   }
 
   console.log(`\n✅ ALL ${passedCount} EXHAUSTIVE REPLY GROUPS PASSED WITH 100% STRICT TELEGRAM HTML, KEYBOARD, MEDIA & MATH VALIDATION!`);

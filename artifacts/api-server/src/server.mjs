@@ -3105,12 +3105,16 @@ const server = http.createServer(async (req, res) => {
       if (!Number.isFinite(thb) || thb <= 0) {
         return sendJson(res, 400, { ok: false, error: 'invalid_amount', message: 'ยอดเงินในสลิปต้องมากกว่า 0 บาท (THB amount must be > 0)' });
       }
-      if (!state.pinnedBank?.account) {
+      const targetChatId = String(body.chatId || CFG.integrations.telegram.chatId || '').trim();
+      const targetRoomObj = targetChatId ? getRoom(state, targetChatId) : null;
+      const activePinBank = targetRoomObj?.pinnedBank?.account ? targetRoomObj.pinnedBank : state.pinnedBank;
+      const activeLimitThb = Number(targetRoomObj?.limitThb || state.limitThb);
+      if (!activePinBank?.account) {
         return sendJson(res, 409, { ok: false, error: 'no_pin', message: 'ยังไม่ได้ตั้งบัญชีรับเงิน กรุณาตั้ง Smart PIN ก่อนรับสลิป (Set PIN account first)' });
       }
-      const bank = String(body.bank || state.pinnedBank.code);
-      const bankMatchesPin = bank.toUpperCase() === String(state.pinnedBank.code).toUpperCase();
-      const account = String(body.account || (bankMatchesPin ? state.pinnedBank.account : '-'));
+      const bank = String(body.bank || activePinBank.code);
+      const bankMatchesPin = bank.toUpperCase() === String(activePinBank.code).toUpperCase();
+      const account = String(body.account || (bankMatchesPin ? activePinBank.account : '-'));
       const sender = String(body.sender || 'ไม่ระบุชื่อ (Unknown)');
       const confidence = Number(body.confidence ?? 98.7);
       const forceDuplicate = !state.live && Boolean(body.forceDuplicate);
@@ -3118,14 +3122,22 @@ const server = http.createServer(async (req, res) => {
       const todayThaiDate = formatThaiSlipDateTime().split(' ')[0];
       const slipDatePart = slipDate.split(' ')[0];
       const dateMismatch = Boolean(body.dateMismatch) || (Boolean(slipDatePart) && slipDatePart !== todayThaiDate);
-
-      const targetChatId = String(body.chatId || CFG.integrations.telegram.chatId || '').trim();
-      const targetRoomObj = targetChatId ? getRoom(state, targetChatId) : null;
       const activeRoomRate =
         Number(body.rate) > 0
           ? Number(Number(body.rate).toFixed(4))
           : getEffectiveRoomRate(state, targetChatId);
-      const summary = computeSummary(state);
+      const baseSummary = computeSummary(state);
+      const roomUsedThb = targetChatId
+        ? state.transactions
+            .filter(
+              (t) =>
+                ['READY', 'PENDING', 'SETTLED', 'SHORT'].includes(t.status) &&
+                !t.isOutgoingPayout &&
+                (t.chatId ? String(t.chatId) === String(targetChatId) : String(targetChatId) === String(CFG.integrations.telegram.chatId))
+            )
+            .reduce((sum, t) => sum + Number(t.thb || 0), 0)
+        : baseSummary.usedThb;
+      const summary = { ...baseSummary, usedThb: roomUsedThb };
       const usdtExpected = Number((thb / activeRoomRate).toFixed(2));
       const transRef = body.transRef ? String(body.transRef).trim() : '';
       const sendingBankId = body.sendingBankId ? String(body.sendingBankId).trim() : '';
@@ -3196,10 +3208,10 @@ const server = http.createServer(async (req, res) => {
         notes = `สลิปไม่ชัดเจน — รอตรวจสอบก่อนยืนยัน (Review Required)${qrBadgeNote}`;
       } else if (!bankMatchesPin) {
         status = 'MISMATCH';
-        notes = `บัญชีในสลิป (Slip) ${bank} (${account}) ≠ บัญชี PIN วันนี้ (${state.pinnedBank.code} · ${state.pinnedBank.account})`;
-      } else if (summary.usedThb + thb > state.limitThb) {
+        notes = `บัญชีในสลิป (Slip) ${bank} (${account}) ≠ บัญชี PIN วันนี้ (${activePinBank.code} · ${activePinBank.account})`;
+      } else if (summary.usedThb + thb > activeLimitThb) {
         status = 'REVIEW';
-        notes = `วงเงินเกินกำหนด (Limit Exceeded +฿${(summary.usedThb + thb - state.limitThb).toLocaleString()})`;
+        notes = `วงเงินเกินกำหนด (Limit Exceeded +฿${(summary.usedThb + thb - activeLimitThb).toLocaleString()})`;
       }
 
       // Unique, monotonically increasing ID (count-based IDs repeated after cycle close/removals)
@@ -3260,7 +3272,7 @@ const server = http.createServer(async (req, res) => {
       const shouldNotify =
         newTx.status === 'MISMATCH' || dateMismatch ? CFG.notifyEvents.onMismatch : CFG.notifyEvents.onScan;
       if (shouldNotify) {
-        const limitExceeded = summary.usedThb + thb > state.limitThb;
+        const limitExceeded = summary.usedThb + thb > activeLimitThb;
         const cardPayload = dateMismatch
           ? CE_TEMPLATES.SLIP_DATE_MISMATCH({
               thb,
@@ -3277,15 +3289,15 @@ const server = http.createServer(async (req, res) => {
               usdt: usdtExpected,
               bank,
               account,
-              pin_bank: state.pinnedBank.code,
-              pin_account: state.pinnedBank.account,
+              pin_bank: activePinBank.code,
+              pin_account: activePinBank.account,
               slip_time: slipDate,
             })
           : limitExceeded
           ? CE_TEMPLATES.LIMIT_EXCEEDED({
               thb,
               used: summary.usedThb,
-              limit: state.limitThb,
+              limit: activeLimitThb,
             })
           : newTx.status === 'REVIEW'
           ? CE_TEMPLATES.OCR_LOW_CONFIDENCE({
@@ -3516,7 +3528,9 @@ const server = http.createServer(async (req, res) => {
           );
         }
       } else if (action === 'recheck') {
-        if (String(tx.bank).toUpperCase() === String(state.pinnedBank.code).toUpperCase()) {
+        const recheckRoom = tx.chatId ? getRoom(state, tx.chatId) : null;
+        const recheckPin = recheckRoom?.pinnedBank?.account ? recheckRoom.pinnedBank : state.pinnedBank;
+        if (String(tx.bank).toUpperCase() === String(recheckPin.code).toUpperCase()) {
           syncTxToLiveRoomRate();
           tx.status = 'READY';
           tx.notes = 'ตรวจสอบซ้ำผ่าน ✓ บัญชีตรงกับ PIN ปัจจุบันแล้ว (Recheck Passed)';
@@ -3542,15 +3556,15 @@ const server = http.createServer(async (req, res) => {
           }
         } else {
           tx.status = 'MISMATCH';
-          tx.notes = `ตรวจสอบซ้ำแล้วยังไม่ตรง (Still Mismatched: ${tx.bank} ≠ ${state.pinnedBank.code})`;
+          tx.notes = `ตรวจสอบซ้ำแล้วยังไม่ตรง (Still Mismatched: ${tx.bank} ≠ ${recheckPin.code})`;
           if (CFG.notifyEvents.onMismatch) {
             void sendTelegramPayload(
               CFG,
               CE_TEMPLATES.MISMATCH_STILL({
                 bank: tx.bank,
                 account: tx.account,
-                pin_bank: state.pinnedBank.code,
-                pin_account: state.pinnedBank.account,
+                pin_bank: recheckPin.code,
+                pin_account: recheckPin.account,
               }),
               {
                 event: 'recheck-still',
