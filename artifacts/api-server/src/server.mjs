@@ -615,6 +615,7 @@ function getRoomDailyTotals(chatId) {
 
   for (const t of state.transactions) {
     if (t.status === 'REJECTED' || t.status === 'REVERSED') continue;
+    if (t.clearedAt) continue; // ล้างยอดแล้ว — เก็บบิลไว้แต่ไม่นับในยอดรวม
     const matchRoom = t.chatId ? String(t.chatId) === key : isMainOps;
     if (!matchRoom) continue;
     if (activeInStatuses.has(t.status)) {
@@ -631,6 +632,60 @@ function getRoomDailyTotals(chatId) {
     todaySentUsdt: Number(todaySentUsdt.toFixed(2)),
     todayNetPendingUsdt,
   };
+}
+
+
+/** ล้างยอดห้อง: มาร์กบิลทั้งหมดของห้องว่า clearedAt (ไม่ลบประวัติบิล) */
+function clearRoomBalance(chatId, actor = 'ADMIN') {
+  const key = String(chatId || CFG.integrations.telegram.chatId || '').trim();
+  const isMainOps = !key || key === String(CFG.integrations.telegram.chatId || '');
+  const before = getRoomDailyTotals(key);
+  const now = Date.now();
+  let count = 0;
+  for (const t of state.transactions) {
+    if (t.clearedAt) continue;
+    const matchRoom = t.chatId ? String(t.chatId) === key : isMainOps;
+    if (!matchRoom) continue;
+    t.clearedAt = now;
+    t.clearedBy = actor;
+    count += 1;
+  }
+  const room = getRoom(state, key);
+  room.balanceClears = [...(room.balanceClears || []).slice(-19), { at: now, by: actor, before, count }];
+  saveState(state);
+  return { before, after: getRoomDailyTotals(key), count };
+}
+
+/** แก้ยอดบิล (กรณีอุบัติเหตุ): THB และ/หรือ USDT ที่ส่งไปแล้ว — คำนวณ THB / เรทห้อง */
+function applyTxAmountEdit(tx, { thb, usdtSent, actor = 'ADMIN', reason = '' } = {}) {
+  const notes = [];
+  if (thb !== undefined && thb !== null && thb !== '') {
+    const n = Number(thb);
+    if (!Number.isFinite(n) || n <= 0) return { ok: false, error: 'invalid_thb', message: 'ยอด THB ต้องมากกว่า 0' };
+    const rate = Number(tx.rate) > 0 ? Number(tx.rate) : getEffectiveRoomRate(state, tx.chatId);
+    tx.thb = Math.round(n);
+    tx.rate = rate;
+    tx.usdtExpected = Number((tx.thb / rate).toFixed(2));
+    notes.push(`THB→${fmtNum(tx.thb, 0)}`);
+  }
+  if (usdtSent !== undefined && usdtSent !== null && usdtSent !== '') {
+    const u = Number(usdtSent);
+    if (!Number.isFinite(u) || u < 0) return { ok: false, error: 'invalid_usdt', message: 'ยอด USDT ที่ส่งต้องไม่ติดลบ' };
+    tx.usdtSent = Number(u.toFixed(2));
+    tx.settlements = tx.usdtSent > 0 ? [{ id: 'SE-ADJ', usdt: tx.usdtSent, time: nowHHMM() }] : [];
+    notes.push(`USDT ส่ง→${tx.usdtSent.toFixed(2)}`);
+  }
+  if (!notes.length) return { ok: false, error: 'nothing_to_edit', message: 'ไม่มียอดให้แก้' };
+  const diff = Number((tx.usdtExpected - tx.usdtSent).toFixed(2));
+  if (tx.usdtSent <= 0.005) tx.status = tx.status === 'PENDING' ? 'PENDING' : 'READY';
+  else if (diff <= 0.005) { tx.status = 'SETTLED'; tx.settledAtMs = tx.settledAtMs || Date.now(); }
+  else tx.status = tx.status === 'PENDING' ? 'PENDING' : 'SHORT';
+  tx.operator = actor;
+  tx.edits = [...(tx.edits || []).slice(-9), { at: Date.now(), by: actor, reason: String(reason || ''), change: notes.join(' · ') }];
+  tx.notes = `แก้ยอด ${notes.join(' · ')} (${tx.status}) · โดย ${actor}${reason ? ` · ${reason}` : ''}`;
+  reconcileRoomUsdtPool(tx.chatId || CFG.integrations.telegram.chatId);
+  saveState(state);
+  return { ok: true, tx };
 }
 
 function getRoomCustomerWallet(chatId) {
@@ -1379,8 +1434,9 @@ function computeSummary(state) {
     counts[tx.status] = (counts[tx.status] || 0) + 1;
     if (activeStatuses.has(tx.status)) {
       usedThb += Number(tx.thb || 0);
-      receivedThb += Number(tx.thb || 0);
+      if (!tx.clearedAt) receivedThb += Number(tx.thb || 0);
     }
+    if (tx.clearedAt) continue; // ล้างยอดแล้ว — ไม่นับในยอดรวม (เก็บบิลไว้)
     if (tx.status !== 'REJECTED' && tx.status !== 'REVERSED') {
       sentUsdt += Number(tx.usdtSent || 0);
     }
@@ -1474,6 +1530,7 @@ let state = loadState();
 const stalledMonitor = new StalledBillMonitor(Number(process.env.CE_STALLED_MINUTES || 5));
 const crossRoomGuard = new CrossRoomSlipGuard(Array.isArray(state.slipGuardRecords) ? state.slipGuardRecords : []);
 const pendingThbEdits = new Map();
+const pendingAmtEdits = new Map();
 const pendingQuickCommands = new Map();
 const pendingWalletBinds = new Map();
 const bankRotationMonitor = new BankRotationMonitor(Number(process.env.CE_ROTATE_WARN_PCT || 85));
@@ -3390,6 +3447,7 @@ const server = http.createServer(async (req, res) => {
         settle: ['READY', 'PENDING', 'SHORT'],
         'recover-short': ['SHORT'],
         reopen: ['REJECTED', 'REVERSED', 'DUPLICATE'],
+        edit: ['READY', 'PENDING', 'SETTLED', 'SHORT', 'REVIEW', 'OCR', 'MISMATCH'],
       };
       const allowed = ALLOWED_FROM[action];
       if (!allowed) {
@@ -3431,7 +3489,10 @@ const server = http.createServer(async (req, res) => {
         syncTxToLiveRoomRate();
       }
 
-      if (action === 'reopen') {
+      if (action === 'edit') {
+        const r = applyTxAmountEdit(tx, { thb: body.thb, usdtSent: body.usdtSent, actor: body.operator || 'DESK', reason: body.reason });
+        if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error, message: r.message });
+      } else if (action === 'reopen') {
         if (tx.status === 'REVERSED') {
           tx.usdtSent = 0;
           tx.settlements = [];
@@ -3784,6 +3845,16 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // ล้างยอดห้อง (2-step: ต้องส่ง confirm:'CLEAR') — เก็บประวัติบิลไว้
+    if (req.method === 'POST' && pathname === '/api/dashboard/clear-balance') {
+      const body = await parseJsonBody(req);
+      if (String(body.confirm || '') !== 'CLEAR') {
+        return sendJson(res, 400, { ok: false, error: 'confirm_required', message: "ต้องยืนยัน confirm:'CLEAR'" });
+      }
+      const r = clearRoomBalance(body.chatId, body.operator || 'DESK');
+      return sendJson(res, 200, { ok: true, ...r, summary: computeSummary(state), transactions: state.transactions });
+    }
+
     // Smart PIN Auto-Parser + Formatter + Auto-Pin in Telegram
     if (req.method === 'POST' && pathname === '/api/dashboard/smart-pin') {
       const body = await parseJsonBody(req);
@@ -3931,6 +4002,37 @@ const server = http.createServer(async (req, res) => {
             );
             return sendJson(res, 200, { ok: true, handled: 'cb-admin-denied', data });
           }
+        }
+
+        // 0-clr. ล้างยอดห้อง 2-step: clr:ask | clr:ok | clr:cancel (แอดมินเท่านั้น)
+        const clrMatch = data.match(/^clr:(ask|ok|cancel)$/);
+        if (clrMatch) {
+          const cAct = clrMatch[1];
+          if (cAct === 'cancel') {
+            await answerCallbackQuery(CFG, cb.id, '✕ ยกเลิกการล้างยอด');
+            await updateCardInPlace(cbChatId, cbMsgId, '◈ <b>CE VAULT · ยกเลิกการล้างยอดแล้ว</b>\n<blockquote>ยอดห้องยังคงเดิม</blockquote>', { inline_keyboard: [] });
+            return sendJson(res, 200, { ok: true, handled: 'cb-clr-cancel' });
+          }
+          if (cAct === 'ask') {
+            const t = getRoomDailyTotals(cbChatId);
+            await answerCallbackQuery(CFG, cb.id, '⚠️ กดยืนยันอีกครั้งเพื่อล้างยอด');
+            const confirmText = `◈ <b>CE VAULT · ยืนยันล้างยอดห้อง</b>\n<blockquote>💵 รับแล้ว: <b>${fmtNum(t.todayInThb, 0)} THB</b>\n💎 ส่งแล้ว: <b>${fmtNum(t.todaySentUsdt)} USDT</b>\n⏳ ค้างโอน: <b>${fmtNum(t.todayNetPendingUsdt)} USDT</b></blockquote>\n<i>ประวัติบิลทั้งหมดยังอยู่ — แค่เริ่มนับยอดใหม่เป็น 0</i>`;
+            const sent = await sendTelegramPayload(CFG, { text: confirmText, parse_mode: 'HTML' }, {
+              event: 'clear-balance-confirm',
+              overrideChatId: cbChatId,
+              replyMarkup: { inline_keyboard: [[{ text: '✅ ยืนยันล้างยอด', callback_data: 'clr:ok' }, { text: '✕ ยกเลิก', callback_data: 'clr:cancel' }]] },
+            });
+            return sendJson(res, 200, { ok: true, handled: 'cb-clr-ask', sent });
+          }
+          const r = clearRoomBalance(cbChatId, cbActor);
+          await answerCallbackQuery(CFG, cb.id, '🧹 ล้างยอดเรียบร้อย');
+          await updateCardInPlace(
+            cbChatId,
+            cbMsgId,
+            `◈ <b>CE VAULT · ล้างยอดเรียบร้อย</b>\n<blockquote>🧹 ล้างโดย <b>${escapeHtml(cbActor)}</b> · ${r.count} บิล (ประวัติยังอยู่)\n💵 ก่อนล้าง: ${fmtNum(r.before.todayInThb, 0)} THB · ส่ง ${fmtNum(r.before.todaySentUsdt)} USDT · ค้าง ${fmtNum(r.before.todayNetPendingUsdt)} USDT\n✅ ยอดตอนนี้: 0 THB · 0 USDT</blockquote>`,
+            { inline_keyboard: [] }
+          );
+          return sendJson(res, 200, { ok: true, handled: 'cb-clr-ok', cleared: r.count, before: r.before, after: r.after });
         }
 
         // 0-wbind. Customer Receiving Wallet 1-Tap Admin Approval: wbind:(ok|cancel):<bindId>
@@ -4734,7 +4836,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         // 0b. Transaction actions: tx:(confirm|reject|override|settle|short|recover|queue|edit_thb|receipt):<txId>
-        const txCb = data.match(/^tx:(confirm|reject|override|settle|short|recover|queue|edit_thb|receipt):(.+)$/);
+        const txCb = data.match(/^tx:(confirm|reject|override|settle|short|recover|queue|edit_thb|edit_amt|receipt):(.+)$/);
         if (txCb) {
           const [, act, rawTarget] = txCb;
           let txId = rawTarget;
@@ -4762,6 +4864,7 @@ const server = http.createServer(async (req, res) => {
             short: ['READY', 'PENDING'],
             recover: ['SHORT'],
             edit_thb: ['REVIEW', 'OCR', 'MISMATCH', 'READY', 'PENDING'],
+            edit_amt: ['READY', 'PENDING', 'SETTLED', 'SHORT', 'REVIEW', 'OCR', 'MISMATCH'],
             receipt: ['SETTLED'],
           };
           const cbAllowed = CB_ALLOWED_FROM[act];
@@ -4810,6 +4913,20 @@ const server = http.createServer(async (req, res) => {
               txId: tx.id,
               sent: Boolean(sent?.ok),
             });
+          }
+
+          if (act === 'edit_amt') {
+            void answerCallbackQuery(CFG, cb.id, `✏️ พิมพ์ยอดใหม่ของ ${tx.id}`);
+            const promptText = `◈ <b>CE VAULT · แก้ยอด ${escapeHtml(tx.id)}</b>\n<blockquote>ปัจจุบัน: <b>${fmtNum(tx.thb, 0)} THB</b> · ส่งแล้ว <b>${fmtNum(tx.usdtSent || 0)} USDT</b></blockquote>\nReply ข้อความนี้ด้วย:\n• <code>18000</code> = แก้ THB (USDT คำนวณ ÷ เรทห้อง)\n• <code>18000 500</code> = แก้ THB + USDT ที่ส่งแล้ว\n• <code>u500</code> = แก้เฉพาะ USDT ที่ส่งแล้ว`;
+            const promptSent = await sendTelegramPayload(CFG, { text: promptText, parse_mode: 'HTML' }, {
+              event: 'tx-edit-amt-prompt',
+              overrideChatId: cbChatId,
+              replyMarkup: { force_reply: true, selective: true, input_field_placeholder: '18000 500' },
+            });
+            if (promptSent?.messageId) {
+              pendingAmtEdits.set(`${cbChatId}:${promptSent.messageId}`, { txId: tx.id, cardMessageId: cbMsgId, createdAt: Date.now() });
+            }
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-edit-amt', promptMessageId: promptSent?.messageId || null });
           }
 
           if (act === 'edit_thb') {
@@ -5483,6 +5600,34 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
+      // 1b-2. ForceReply แก้ยอด (tx:edit_amt) — แอดมินเท่านั้น
+      const amtSession = editKey ? pendingAmtEdits.get(editKey) : null;
+      if (amtSession && rawText && !rawText.startsWith('/') && (await isMsgAdmin())) {
+        const um = rawText.replace(/,/g, '').match(/^\s*u\s*(\d+(?:\.\d+)?)\s*$/i);
+        const nums = rawText.replace(/,/g, '').match(/^\s*(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?\s*$/);
+        const tx = state.transactions.find((t) => t.id === amtSession.txId);
+        if (!tx || (!um && !nums)) {
+          await sendTelegramPayload(CFG, { text: '⚠️ รูปแบบไม่ถูกต้อง ลอง <code>18000</code> / <code>18000 500</code> / <code>u500</code>', parse_mode: 'HTML' }, { event: 'tx-edit-amt-invalid', overrideChatId: chatId });
+          return sendJson(res, 200, { ok: true, handled: 'tx-edit-amt-invalid' });
+        }
+        const actor = msg?.from?.first_name || 'Admin';
+        const r = um
+          ? applyTxAmountEdit(tx, { usdtSent: um[1], actor })
+          : applyTxAmountEdit(tx, { thb: nums[1], usdtSent: nums[2], actor });
+        if (!r.ok) {
+          await sendTelegramPayload(CFG, { text: `⚠️ ${escapeHtml(r.message)}`, parse_mode: 'HTML' }, { event: 'tx-edit-amt-invalid', overrideChatId: chatId });
+          return sendJson(res, 200, { ok: true, handled: 'tx-edit-amt-invalid' });
+        }
+        pendingAmtEdits.delete(editKey);
+        void syncBillCardInChat(tx);
+        const t = getRoomDailyTotals(chatId);
+        await sendTelegramPayload(CFG, {
+          text: `◈ <b>CE VAULT · แก้ยอดสำเร็จ</b> · <code>${escapeHtml(tx.id)}</code>\n<blockquote>💵 <b>${fmtNum(tx.thb, 0)} THB</b> ÷ ${fmtNum(tx.rate)} = <b>${fmtNum(tx.usdtExpected)} USDT</b>\n💎 ส่งแล้ว: <b>${fmtNum(tx.usdtSent || 0)} USDT</b> · สถานะ <b>${escapeHtml(tx.status)}</b>\n📊 ยอดห้อง: รับ ${fmtNum(t.todayInThb, 0)} THB · ค้าง ${fmtNum(t.todayNetPendingUsdt)} USDT</blockquote>`,
+          parse_mode: 'HTML',
+        }, { event: 'tx-edit-amt-applied', overrideChatId: chatId });
+        return sendJson(res, 200, { ok: true, handled: 'tx-edit-amt-applied', txId: tx.id, thb: tx.thb, usdtExpected: tx.usdtExpected, usdtSent: tx.usdtSent, status: tx.status });
+      }
+
       // 1c. Quick +/- THB & USDT & =rate commands (เฉพาะแอดมินประจำห้องเท่านั้น)
       if (!msg?.from?.is_bot && rawText) {
         const quickParsed = parseQuickCommand(rawText);
@@ -6031,6 +6176,23 @@ const server = http.createServer(async (req, res) => {
           replyMarkup: qCard.reply_markup,
         });
         return sendJson(res, 200, { ok: true, handled: 'pending-queue', sent });
+      }
+
+      if (cmd === 'clearbal' || cmd === 'clearbalance' || cmd === 'ล้างยอด') {
+        if (!(await isMsgAdmin())) {
+          const sent = await sendReply('🔒 <b>เฉพาะแอดมินเท่านั้นที่ล้างยอดได้</b>', 'webhook-clearbal-denied');
+          return sendJson(res, 200, { ok: true, handled: 'clearbal-denied', sent });
+        }
+        const t = getRoomDailyTotals(chatId);
+        const sent = await sendTelegramPayload(CFG, {
+          text: `◈ <b>CE VAULT · ล้างยอดห้อง?</b>\n<blockquote>💵 รับแล้ว: <b>${fmtNum(t.todayInThb, 0)} THB</b>\n💎 ส่งแล้ว: <b>${fmtNum(t.todaySentUsdt)} USDT</b>\n⏳ ค้างโอน: <b>${fmtNum(t.todayNetPendingUsdt)} USDT</b></blockquote>\n<i>ประวัติบิลยังอยู่ — กดปุ่มด้านล่างเพื่อล้างยอด</i>`,
+          parse_mode: 'HTML',
+        }, {
+          event: 'webhook-clearbal-ask',
+          overrideChatId: chatId,
+          replyMarkup: { inline_keyboard: [[{ text: '🧹 ล้างยอด', callback_data: 'clr:ask' }, { text: '✕ ยกเลิก', callback_data: 'clr:cancel' }]] },
+        });
+        return sendJson(res, 200, { ok: true, handled: 'clearbal-ask', sent });
       }
 
       if (cmd === 'closecycle' || cmd === 'newcycle') {

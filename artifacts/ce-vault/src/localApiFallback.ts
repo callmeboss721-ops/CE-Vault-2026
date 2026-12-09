@@ -963,8 +963,9 @@ function computeSummary(s: VaultState) {
     counts[tx.status] = (counts[tx.status] || 0) + 1;
     if (activeStatuses.has(tx.status)) {
       usedThb += Number(tx.thb || 0);
-      receivedThb += Number(tx.thb || 0);
+      if (!(tx as any).clearedAt) receivedThb += Number(tx.thb || 0);
     }
+    if ((tx as any).clearedAt) continue; // ล้างยอดแล้ว — ไม่นับในยอดรวม (เก็บบิลไว้)
     if (tx.status !== 'REJECTED' && tx.status !== 'REVERSED') {
       sentUsdt += Number(tx.usdtSent || 0);
     }
@@ -1597,6 +1598,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       settle: ['READY', 'PENDING', 'SHORT'],
       'recover-short': ['SHORT'],
       reopen: ['REJECTED', 'REVERSED', 'DUPLICATE'],
+      edit: ['READY', 'PENDING', 'SETTLED', 'SHORT', 'REVIEW', 'OCR', 'MISMATCH'],
     };
     const allowed = ALLOWED_FROM[action];
     if (!allowed) {
@@ -1619,7 +1621,30 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       tx.usdtExpected = Number((tx.thb / tx.rate).toFixed(2));
     }
 
-    if (action === 'reopen') {
+    if (action === 'edit') {
+      const hasThb = body.thb !== undefined && body.thb !== null && body.thb !== '';
+      const hasU = body.usdtSent !== undefined && body.usdtSent !== null && body.usdtSent !== '';
+      if (!hasThb && !hasU) return jsonRes(400, { ok: false, error: 'nothing_to_edit', message: 'ไม่มียอดให้แก้' });
+      if (hasThb) {
+        const n = Number(body.thb);
+        if (!Number.isFinite(n) || n <= 0) return jsonRes(400, { ok: false, error: 'invalid_thb', message: 'ยอด THB ต้องมากกว่า 0' });
+        const rate = Number(tx.rate) > 0 ? Number(tx.rate) : Number(state.rate) || 34;
+        tx.thb = Math.round(n);
+        tx.rate = rate;
+        tx.usdtExpected = Number((tx.thb / rate).toFixed(2));
+      }
+      if (hasU) {
+        const u = Number(body.usdtSent);
+        if (!Number.isFinite(u) || u < 0) return jsonRes(400, { ok: false, error: 'invalid_usdt', message: 'ยอด USDT ที่ส่งต้องไม่ติดลบ' });
+        tx.usdtSent = Number(u.toFixed(2));
+        tx.settlements = tx.usdtSent > 0 ? [{ id: 'SE-ADJ', usdt: tx.usdtSent, time: nowHHMM() }] : [];
+      }
+      const diff = Number((tx.usdtExpected - tx.usdtSent).toFixed(2));
+      if (tx.usdtSent <= 0.005) tx.status = tx.status === 'PENDING' ? 'PENDING' : 'READY';
+      else if (diff <= 0.005) tx.status = 'SETTLED';
+      else tx.status = tx.status === 'PENDING' ? 'PENDING' : 'SHORT';
+      tx.notes = `แก้ยอด (${tx.status}) · โดย DESK${body.reason ? ` · ${body.reason}` : ''}`;
+    } else if (action === 'reopen') {
       if (tx.status === 'REVERSED') {
         tx.usdtSent = 0;
         tx.settlements = [];
@@ -1861,6 +1886,20 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
 
     saveState(state);
     return jsonRes(200, { ok: true, tx, summary: computeSummary(state), transactions: state.transactions });
+  }
+
+  if (method === 'POST' && pathname === '/api/dashboard/clear-balance') {
+    if (String(body.confirm || '') !== 'CLEAR') {
+      return jsonRes(400, { ok: false, error: 'confirm_required', message: "ต้องยืนยัน confirm:'CLEAR'" });
+    }
+    let count = 0;
+    for (const t of state.transactions) {
+      if ((t as any).clearedAt) continue;
+      (t as any).clearedAt = Date.now();
+      count += 1;
+    }
+    saveState(state);
+    return jsonRes(200, { ok: true, count, summary: computeSummary(state), transactions: state.transactions });
   }
 
   if (method === 'POST' && pathname === '/api/dashboard/smart-pin') {

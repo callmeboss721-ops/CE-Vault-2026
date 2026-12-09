@@ -229,6 +229,8 @@ export default function App() {
   const [activeRooms, setActiveRooms] = useState<Array<{ chatId: string; title: string; rate: number; rateMode: string }>>([]);
   const [actionRoomRate, setActionRoomRate] = useState<string>('');
   const [settleAmount, setSettleAmount] = useState<string>('');
+  const [editThb, setEditThb] = useState<string>('');
+  const [editUsdt, setEditUsdt] = useState<string>('');
   const [overrideReason, setOverrideReason] = useState<string>('ลูกค้าโอนเข้าบัญชีสำรอง ยืนยันสลิปถูกต้อง (Verified Backup Account)');
   const [rateInput, setRateInput] = useState<string>('34.23');
   const [pinCodeInput, setPinCodeInput] = useState<string>('KBANK');
@@ -406,6 +408,31 @@ export default function App() {
       setSettleAmount(rem > 0 ? String(rem) : String(expectedAtLive));
     }
   }, [selectedTx?.id, selectedTx?.usdtSent, selectedTx?.usdtExpected, selectedTx?.rate, activeRooms]);
+
+  async function handleClearBalance() {
+    if (!window.confirm('ล้างยอดรวมทั้งหมดเป็น 0? (ประวัติบิลยังอยู่)')) return;
+    if (!window.confirm('ยืนยันอีกครั้ง — ล้างยอดตอนนี้เลย?')) return;
+    setLoadingAction('clear-balance');
+    try {
+      const res = await fetch('/api/dashboard/clear-balance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: 'CLEAR' }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(`❌ ${data.message || data.error || 'ล้างยอดไม่สำเร็จ'}`);
+        return;
+      }
+      setSummary(data.summary);
+      setTransactions(data.transactions);
+      showToast(`🧹 ล้างยอดแล้ว ${data.count ?? 0} บิล (ประวัติยังอยู่)`);
+    } catch (e) {
+      showToast(`❌ เชื่อมต่อ API ไม่สำเร็จ: ${String(e)}`);
+    } finally {
+      setLoadingAction(null);
+    }
+  }
 
   async function handleTxAction(txId: string, action: string, payload: Record<string, unknown> = {}) {
     setLoadingAction(`${txId}:${action}`);
@@ -2473,6 +2500,58 @@ export default function App() {
                         >
                           ย้อนกลับ
                         </CeButton>
+                      </div>
+                    )}
+
+                    {/* ACCIDENT FIX: EDIT AMOUNTS / CLEAR BALANCE */}
+                    {['READY', 'PENDING', 'SETTLED', 'SHORT', 'REVIEW', 'OCR', 'MISMATCH'].includes(selectedTx.status) && (
+                      <div
+                        style={{
+                          border: '1px dashed var(--br)',
+                          borderRadius: '14px',
+                          padding: '14px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '10px',
+                        }}
+                      >
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--g, #d4af37)' }}>✏️ แก้ยอด (กรณีอุบัติเหตุ)</div>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          <input
+                            type="number"
+                            placeholder={`THB (ปัจจุบัน ${selectedTx.thb})`}
+                            value={editThb}
+                            onChange={(e) => setEditThb(e.target.value)}
+                            style={{ flex: 1, minWidth: '120px', padding: '8px', borderRadius: '8px', border: '1px solid var(--br)', background: 'transparent', color: 'inherit' }}
+                          />
+                          <input
+                            type="number"
+                            placeholder={`USDT ส่งแล้ว (ปัจจุบัน ${selectedTx.usdtSent})`}
+                            value={editUsdt}
+                            onChange={(e) => setEditUsdt(e.target.value)}
+                            style={{ flex: 1, minWidth: '120px', padding: '8px', borderRadius: '8px', border: '1px solid var(--br)', background: 'transparent', color: 'inherit' }}
+                          />
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <CeButton
+                            variant="ghost"
+                            size="sm"
+                            onClick={async () => {
+                              const payload: Record<string, unknown> = { reason: 'Desk edit' };
+                              if (editThb !== '') payload.thb = Number(editThb);
+                              if (editUsdt !== '') payload.usdtSent = Number(editUsdt);
+                              await handleTxAction(selectedTx.id, 'edit', payload);
+                              setEditThb('');
+                              setEditUsdt('');
+                            }}
+                            loading={loadingAction === `${selectedTx.id}:edit`}
+                          >
+                            บันทึกยอดใหม่
+                          </CeButton>
+                          <CeButton variant="ghost" size="sm" onClick={handleClearBalance} loading={loadingAction === 'clear-balance'}>
+                            🧹 ล้างยอดทั้งหมด
+                          </CeButton>
+                        </div>
                       </div>
                     )}
 

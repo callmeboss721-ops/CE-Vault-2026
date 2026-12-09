@@ -191,7 +191,7 @@ export function settledKeyboard(txId: string, deskUrl = DEFAULT_DESK_URL): Inlin
 /**
  * Helper เลือกชุดปุ่มอัตโนมัติตามสถานะของรายการ (Transaction Status)
  */
-export function keyboardForStatus(
+function baseKeyboardForStatus(
   status: string,
   txId: string,
   deskUrl = DEFAULT_DESK_URL
@@ -215,4 +215,23 @@ export function keyboardForStatus(
     default:
       return rateAndSummaryKeyboard(deskUrl);
   }
+}
+
+/** keyboardForStatus + แถวแอดมิน: แก้ยอด / ล้างยอด (ตรวจสิทธิ์แอดมินฝั่ง callback) */
+export function keyboardForStatus(
+  status: string,
+  txId: string,
+  deskUrl = DEFAULT_DESK_URL
+): InlineKeyboardMarkup {
+  const kb = baseKeyboardForStatus(status, txId, deskUrl);
+  if (!txId || !["REVIEW","OCR","MISMATCH","DATE_HOLD","READY","PENDING","QUEUED","SHORT","SETTLED","DONE"].includes(String(status || "").toUpperCase())) return kb;
+  return {
+    inline_keyboard: [
+      ...kb.inline_keyboard,
+      [
+        { text: "✏️ แก้ยอด", callback_data: safeCallback("tx:edit_amt", txId) },
+        { text: "🧹 ล้างยอด", callback_data: "clr:ask" },
+      ],
+    ],
+  };
 }
