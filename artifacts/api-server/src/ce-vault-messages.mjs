@@ -154,6 +154,7 @@ export function formatPinCard(s) {
     }
     const lines = [
         headerLine("บัญชีรับเงินวันนี้", s.room),
+        `🏦 <b>${bankLabel}</b>\n💳 <b><code>${escapeHtml(s.account)}</code></b>\n💰 วงเงินรับ <b>${limitText}</b>${s.rate ? ` · 💱 เรท <b>${fmtClean(s.rate)}</b>` : ""}`,
         `<pre>${fullCopyForm}</pre>`,
         `<blockquote>${metaItems.join("\n")}</blockquote>`,
         `<i>👆 แตะกรอบบนคัดลอกทั้งชุด · โอนแล้วส่งรูปสลิปในแชทนี้ได้เลย</i>`,
@@ -198,6 +199,7 @@ export function formatTxCard(s) {
     const lines = [
         headerLine(s.id ? `บิล ${s.id}` : "รายการสลิป", s.room),
         `<b>${escapeHtml(s.statusLine)}</b>${s.slipTime ? ` · 🕐 ${escapeHtml(s.slipTime)}` : ""}`,
+        `💎 <b>${fmtClean(expected)} USDT</b>  ←  <b>${fmtClean(thb)} THB</b> ÷ ${fmtClean(rate)}`,
         `<blockquote>${txRows.join("\n")}</blockquote>`,
     ];
     if (s.alertLine) {
