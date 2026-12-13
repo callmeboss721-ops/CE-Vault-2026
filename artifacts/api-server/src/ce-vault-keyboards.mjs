@@ -66,20 +66,12 @@ export function welcomeKeyboard(deskUrl = DEFAULT_DESK_URL, room) {
 /**
  * 1. การ์ด RATE / PIN / สรุปรอบ
  */
-export function rateAndSummaryKeyboard(deskUrl = DEFAULT_DESK_URL) {
+export function rateAndSummaryKeyboard(_deskUrl = DEFAULT_DESK_URL) {
     return {
         inline_keyboard: [
             [
-                { text: "🔄 เช็กเรทสด", callback_data: "rate:refresh" },
                 { text: "📌 บัญชีโอนเงิน", callback_data: "pin:show" },
-            ],
-            [
                 { text: "📊 สรุปยอดวันนี้", callback_data: "summary:show" },
-                { text: "🤖 เรทออโต้", callback_data: "rate:auto" },
-            ],
-            [
-                registerButton(deskUrl),
-                deskButton("↗ เปิด Desk", deskUrl),
             ],
         ],
     };
