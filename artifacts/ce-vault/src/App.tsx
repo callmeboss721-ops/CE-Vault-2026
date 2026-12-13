@@ -409,12 +409,15 @@ export default function App() {
     }
   }, [selectedTx?.id, selectedTx?.usdtSent, selectedTx?.usdtExpected, selectedTx?.rate, activeRooms]);
 
-  async function handleClearBalance() {
-    const targetChatId = selectedTx?.chatId || undefined;
-    const roomLabel = selectedTx?.roomTitle || (targetChatId ? `ห้อง ${targetChatId}` : 'ห้องหลัก');
+  async function handleClearBalance(overrideChatId?: string, overrideLabel?: string) {
+    const targetChatId = overrideChatId ?? selectedTx?.chatId ?? undefined;
+    const roomLabel =
+      overrideLabel ||
+      (!overrideChatId ? selectedTx?.roomTitle : undefined) ||
+      (targetChatId ? `ห้อง ${targetChatId}` : 'ห้องหลัก');
     if (!window.confirm(`ล้างยอดรวมของ ${roomLabel} เป็น 0? (ประวัติบิลยังอยู่)`)) return;
     if (!window.confirm(`ยืนยันอีกครั้ง — ล้างยอด ${roomLabel} ตอนนี้เลย?`)) return;
-    setLoadingAction('clear-balance');
+    setLoadingAction(targetChatId ? `clear-balance:${targetChatId}` : 'clear-balance');
     try {
       const res = await fetch('/api/dashboard/clear-balance', {
         method: 'POST',
@@ -1018,7 +1021,8 @@ export default function App() {
   async function handleSaveSettings(
     clearToken = false,
     nextAdmins?: string[],
-    nextCustomLinks?: Array<{ id: string; title: string; desc?: string; badge?: string; url: string }>
+    nextCustomLinks?: Array<{ id: string; title: string; desc?: string; badge?: string; url: string }>,
+    nextNotifyEvents?: NotifyEvents
   ) {
     setLoadingAction('save-settings');
     try {
@@ -1029,7 +1033,7 @@ export default function App() {
           botToken: clearToken ? '' : botTokenInput || undefined,
           clearToken,
           chatId: chatIdInput,
-          notifyEvents,
+          notifyEvents: nextNotifyEvents ?? notifyEvents,
           rateSpread: Number(spreadInput),
           customApiBaseUrl: customApiUrlInput,
           customBotNotice: customBotNoticeInput,
@@ -2550,7 +2554,12 @@ export default function App() {
                           >
                             บันทึกยอดใหม่
                           </CeButton>
-                          <CeButton variant="ghost" size="sm" onClick={handleClearBalance} loading={loadingAction === 'clear-balance'}>
+                          <CeButton
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void handleClearBalance()}
+                            loading={loadingAction === (selectedTx.chatId ? `clear-balance:${selectedTx.chatId}` : 'clear-balance')}
+                          >
                             🧹 ล้างยอดทั้งหมด
                           </CeButton>
                         </div>
@@ -3731,6 +3740,224 @@ export default function App() {
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* Self-Service: Notification Event Toggles */}
+            <div
+              style={{
+                background: 'var(--b0)',
+                border: '1px solid var(--br)',
+                borderRadius: '16px',
+                padding: '16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+              }}
+            >
+              <div style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--c)' }}>
+                🔔 เปิด/ปิดการแจ้งเตือนอัตโนมัติ (แก้เองได้ทันที)
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '8px' }}>
+                {(
+                  [
+                    ['onScan', 'สแกนสลิปใหม่'],
+                    ['onSettle', 'โอนเหรียญ / ปิดบิล'],
+                    ['onMismatch', 'บัญชี / วันที่ไม่ตรง'],
+                    ['onNewCycle', 'ปิดกะ / เปิดรอบใหม่'],
+                  ] as Array<[keyof NotifyEvents, string]>
+                ).map(([key, label]) => (
+                  <label
+                    key={key}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      background: 'var(--b1)',
+                      fontSize: '12.5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span>{label}</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(notifyEvents[key])}
+                      onChange={(e) => {
+                        const next: NotifyEvents = { ...notifyEvents, [key]: e.target.checked };
+                        setNotifyEvents(next);
+                        void handleSaveSettings(false, undefined, undefined, next);
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Self-Service: Per-Room Balance Clear */}
+            <div
+              style={{
+                background: 'var(--b0)',
+                border: '1px solid var(--br)',
+                borderRadius: '16px',
+                padding: '16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+              }}
+            >
+              <div style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--g)' }}>
+                🏠 จัดการห้อง &amp; ล้างยอดรายห้อง (เก็บประวัติบิลไว้)
+              </div>
+              {activeRooms.length === 0 ? (
+                <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
+                  ยังไม่มีห้องที่เชื่อมต่อ — หรือกดล้างยอดห้องหลักได้จากปุ่มด้านล่าง
+                  <div style={{ marginTop: '8px' }}>
+                    <CeButton
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void handleClearBalance(chatIdInput || undefined, 'ห้องหลัก')}
+                      loading={loadingAction === (chatIdInput ? `clear-balance:${chatIdInput}` : 'clear-balance')}
+                    >
+                      🧹 ล้างยอดห้องหลัก
+                    </CeButton>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {activeRooms.map((r) => (
+                    <div
+                      key={r.chatId}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 12px',
+                        borderRadius: '10px',
+                        background: 'var(--b1)',
+                        fontSize: '12.5px',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <strong>{r.title || r.chatId}</strong>
+                        <span style={{ color: 'var(--t2)', marginLeft: '8px' }}>
+                          เรท {r.rate} ({r.rateMode})
+                        </span>
+                      </div>
+                      <CeButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleClearBalance(r.chatId, r.title || r.chatId)}
+                        loading={loadingAction === `clear-balance:${r.chatId}`}
+                      >
+                        🧹 ล้างยอด
+                      </CeButton>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Self-Service: Config Backup & Restore JSON */}
+            <div
+              style={{
+                background: 'var(--b0)',
+                border: '1px solid var(--br)',
+                borderRadius: '16px',
+                padding: '16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+              }}
+            >
+              <div style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--c)' }}>
+                💾 สำรอง / นำเข้าการตั้งค่าทั้งหมด (JSON)
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--t2)' }}>
+                บันทึกค่า spread, ประกาศบอท, ลิงก์ /links, รายชื่อแอดมิน และการเปิด/ปิดแจ้งเตือนไว้สำรองหรือย้ายเครื่องได้เอง
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <CeButton
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    const payload = {
+                      exportedAt: new Date().toISOString(),
+                      rateSpread: Number(spreadInput),
+                      customBotNotice: customBotNoticeInput,
+                      customHubLinks,
+                      adminWhitelist,
+                      notifyEvents,
+                    };
+                    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `ce-vault-settings-${new Date().toISOString().slice(0, 10)}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    showToast('💾 ดาวน์โหลดไฟล์ตั้งค่า JSON สำเร็จ');
+                  }}
+                >
+                  ⬇️ ดาวน์โหลดตั้งค่า (JSON)
+                </CeButton>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    padding: '6px 12px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--br)',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  ⬆️ นำเข้าตั้งค่า (JSON)
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    style={{ display: 'none' }}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      try {
+                        const parsed = JSON.parse(await file.text());
+                        const nextAdmins = Array.isArray(parsed.adminWhitelist) ? parsed.adminWhitelist.map(String) : adminWhitelist;
+                        const nextLinks = Array.isArray(parsed.customHubLinks) ? parsed.customHubLinks : customHubLinks;
+                        const nextNotify: NotifyEvents =
+                          parsed.notifyEvents && typeof parsed.notifyEvents === 'object'
+                            ? { ...notifyEvents, ...parsed.notifyEvents }
+                            : notifyEvents;
+                        if (parsed.rateSpread !== undefined && !isNaN(Number(parsed.rateSpread))) {
+                          setSpreadInput(String(parsed.rateSpread));
+                        }
+                        if (typeof parsed.customBotNotice === 'string') setCustomBotNoticeInput(parsed.customBotNotice);
+                        setAdminWhitelist(nextAdmins);
+                        setCustomHubLinks(nextLinks);
+                        setNotifyEvents(nextNotify);
+                        await fetch('/api/settings', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            rateSpread: parsed.rateSpread !== undefined ? Number(parsed.rateSpread) : Number(spreadInput),
+                            customBotNotice: typeof parsed.customBotNotice === 'string' ? parsed.customBotNotice : customBotNoticeInput,
+                            customHubLinks: nextLinks,
+                            adminWhitelist: nextAdmins,
+                            notifyEvents: nextNotify,
+                          }),
+                        });
+                        showToast('✅ นำเข้าและบันทึกการตั้งค่าจากไฟล์ JSON สำเร็จ');
+                      } catch (err) {
+                        showToast(`❌ ไฟล์ JSON ไม่ถูกต้อง: ${String(err)}`);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
             </div>
           </div>
         )}
