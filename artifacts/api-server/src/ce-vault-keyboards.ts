@@ -110,10 +110,9 @@ export function reviewKeyboard(txId: string, deskUrl = DEFAULT_DESK_URL): Inline
     inline_keyboard: [
       [
         { text: "✓ ยืนยันพร้อมโอน", callback_data: safeCallback("tx:confirm", txId) },
-        { text: "✎ แก้ยอด THB", callback_data: safeCallback("tx:edit_thb", txId) },
+        { text: "✕ ปฏิเสธสลิป", callback_data: safeCallback("tx:reject", txId) },
       ],
       [
-        { text: "✕ ปฏิเสธสลิป", callback_data: safeCallback("tx:reject", txId) },
         deskButton("↗ เปิดบิล", deskUrl, txId),
       ],
     ],
