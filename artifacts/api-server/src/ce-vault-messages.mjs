@@ -21,17 +21,14 @@ export function buildDailyTotalsLines(s) {
     const tShould = s.todayShouldSendUsdt !== undefined
         ? Number(s.todayShouldSendUsdt)
         : Number((tSent + net).toFixed(2));
-    const netLine = net > 0.005
-        ? `🟠 แจ้งเตือนยอดสุทธิ: <b>ส่งขาดอีก <code>${fmtClean(net)}</code> USDT</b>`
+    const netBadge = net > 0.005
+        ? `🟠 <b>ขาด <code>${fmtClean(net)}</code> USDT</b>`
         : net < -0.005
-            ? `🟣 แจ้งเตือนยอดสุทธิ: <b>ส่งเกินไป +<code>${fmtClean(Math.abs(net))}</code> USDT</b>`
-            : `✅ สถานะยอดสุทธิ: <b>ส่งครบพอดี (0 USDT)</b>`;
+            ? `🟣 <b>เกิน +<code>${fmtClean(Math.abs(net))}</code> USDT</b>`
+            : `✅ <b>ครบพอดี (0 USDT)</b>`;
     return [
-        `<blockquote>📊 <b>สรุปยอดสะสมห้องวันนี้</b>`,
-        `💰 ยอดรับเงินบาทวันนี้: <b>${fmtClean(tIn, 0)} THB</b>`,
-        `🎯 ยอดต้องส่ง USDT รวม: <b>${fmtClean(tShould)} USDT</b>`,
-        `📤 ยอดส่ง USDT ออกแล้ว: <b>${fmtClean(tSent)} USDT</b>`,
-        `${netLine}</blockquote>`,
+        `<blockquote>📊 <b>ยอดรวมวันนี้</b> · ${netBadge}`,
+        `💵 รับ <b>${fmtClean(tIn, 0)} THB</b> · 🎯 ต้องส่ง <b>${fmtClean(tShould)}</b> · 📤 ส่งแล้ว <b>${fmtClean(tSent)} USDT</b></blockquote>`,
     ];
 }
 function headerLine(title, room) {
@@ -96,22 +93,21 @@ export function formatTodaySummaryCard(s) {
         : ["• ยังไม่มีรายการโอนออก"];
     const profitSign = s.netProfitThb >= 0 ? "+" : "-";
     const netDiff = Number((Number(s.shouldSendUsdt || 0) - Number(s.sentUsdt || 0)).toFixed(2));
-    const remainBadge = netDiff > 0.005
-        ? `🟠 สถานะยอดสุทธิ: <b>ส่งขาดอีก <code>${fmtClean(netDiff)}</code> USDT</b> <i>(≈ ${fmtClean(netDiff * s.sellRate, 0)} THB)</i>`
+    const netHeadline = netDiff > 0.005
+        ? `🟠 <b>ส่งขาดอีก <code>${fmtClean(netDiff)}</code> USDT</b> <i>(≈ ${fmtClean(netDiff * s.sellRate, 0)} THB)</i>`
         : netDiff < -0.005
-            ? `🟣 สถานะยอดสุทธิ: <b>ส่งเกินไป +<code>${fmtClean(Math.abs(netDiff))}</code> USDT</b> <i>(≈ ${fmtClean(Math.abs(netDiff) * s.sellRate, 0)} THB)</i>`
-            : `✅ สถานะยอดสุทธิ: <b>ส่งครบพอดี (0 USDT)</b>`;
+            ? `🟣 <b>ส่งเกิน +<code>${fmtClean(Math.abs(netDiff))}</code> USDT</b> <i>(≈ ${fmtClean(Math.abs(netDiff) * s.sellRate, 0)} THB)</i>`
+            : `✅ <b>ส่งครบพอดี (0 USDT)</b>`;
     const mainKpiRows = [
-        `💰 ยอดรับเงินบาทวันนี้: <b>${fmtClean(s.totalInThb)} THB</b>`,
-        `💱 เรทประจำห้อง: <b>${fmtClean(s.sellRate)} THB/USDT</b>`,
-        `🎯 ยอดต้องส่งรวม: <b>${fmtClean(s.shouldSendUsdt)} USDT</b>`,
-        `📤 ยอดส่ง USDT ออกแล้ว: <b>${fmtClean(s.sentUsdt)} USDT</b>`,
-        remainBadge,
+        `💰 รับเงินบาทวันนี้: <b>${fmtClean(s.totalInThb)} THB</b>  <i>(เรท ${fmtClean(s.sellRate)})</i>`,
+        `🎯 ต้องส่งรวม: <b>${fmtClean(s.shouldSendUsdt)} USDT</b>`,
+        `📤 ส่งแล้ว: <b>${fmtClean(s.sentUsdt)} USDT</b>`,
         ...(s.hideProfit ? [] : [`🏆 กำไรสุทธิ: <b>${profitSign}${fmtClean(Math.abs(s.netProfitThb))} THB</b>`]),
     ];
     const lines = [
         headerLine("ยอดวันนี้", s.room),
         `🕐 ${escapeHtml(s.timestamp)}`,
+        netHeadline,
         `<blockquote>${mainKpiRows.join("\n")}</blockquote>`,
         `<blockquote expandable>📥 <b>บิลรับเข้า (${fmtClean(s.incomingCount, 0)})</b>\n${inLines.join("\n")}\n\n📤 <b>บิลโอนออก (${fmtClean(s.outgoingCount, 0)})</b>\n${outLines.join("\n")}</blockquote>`,
     ];
