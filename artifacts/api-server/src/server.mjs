@@ -4924,7 +4924,11 @@ const server = http.createServer(async (req, res) => {
               replyMarkup: { force_reply: true, selective: true, input_field_placeholder: '18000 500' },
             });
             if (promptSent?.messageId) {
-              pendingAmtEdits.set(`${cbChatId}:${promptSent.messageId}`, { txId: tx.id, cardMessageId: cbMsgId, createdAt: Date.now() });
+              const nowMs = Date.now();
+              for (const [k, v] of pendingAmtEdits.entries()) {
+                if (nowMs - (v?.createdAt || 0) > 30 * 60 * 1000) pendingAmtEdits.delete(k);
+              }
+              pendingAmtEdits.set(`${cbChatId}:${promptSent.messageId}`, { txId: tx.id, cardMessageId: cbMsgId, createdAt: nowMs });
             }
             return sendJson(res, 200, { ok: true, handled: 'cb-tx-edit-amt', promptMessageId: promptSent?.messageId || null });
           }
@@ -7214,6 +7218,7 @@ async function bootstrapTelegramBotOnStart() {
           { command: 'status', description: '📊 ดูแบนเนอร์สรุปยอดสะสมวันนี้' },
           { command: 'welcome', description: '✨ การ์ดต้อนรับ & ปุ่มเมนูทางลัด' },
           { command: 'wallet', description: '🔐 ผูกกระเป๋าโอนออกของร้านตัดบิลออโต้' },
+          { command: 'clearbal', description: '🧹 ล้างยอดสะสมห้อง (ยืนยัน 2 ขั้น · เก็บประวัติบิล)' },
           { command: 'closecycle', description: '🔄 ปิดกะ/เปิดรอบงานใหม่ & ส่งรายงานสรุป' },
           { command: 'admin', description: '🛡️ จัดการรายชื่อแอดมินประจำห้อง' },
           { command: 'bots', description: '🤖 สถานะระบบบอทอัจฉริยะ' },

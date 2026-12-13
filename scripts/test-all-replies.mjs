@@ -824,6 +824,8 @@ try {
       assert.equal(cmd.res.json.handled, 'clearbal-denied');
       const cmd2 = await sendMsg('/clearbal', { chatId: CH, from: ADMIN_USER });
       assert.equal(cmd2.res.json.handled, 'clearbal-ask');
+      await new Promise((r) => setTimeout(r, 350));
+      drainTgCalls();
       pass('Accident Fix: Edit Amounts (THB/USDT, Telegram+Desk) + 2-Step Clear Balance + Admin Guard + History Kept');
     }
 

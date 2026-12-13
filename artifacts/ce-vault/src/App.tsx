@@ -410,14 +410,16 @@ export default function App() {
   }, [selectedTx?.id, selectedTx?.usdtSent, selectedTx?.usdtExpected, selectedTx?.rate, activeRooms]);
 
   async function handleClearBalance() {
-    if (!window.confirm('ล้างยอดรวมทั้งหมดเป็น 0? (ประวัติบิลยังอยู่)')) return;
-    if (!window.confirm('ยืนยันอีกครั้ง — ล้างยอดตอนนี้เลย?')) return;
+    const targetChatId = selectedTx?.chatId || undefined;
+    const roomLabel = selectedTx?.roomTitle || (targetChatId ? `ห้อง ${targetChatId}` : 'ห้องหลัก');
+    if (!window.confirm(`ล้างยอดรวมของ ${roomLabel} เป็น 0? (ประวัติบิลยังอยู่)`)) return;
+    if (!window.confirm(`ยืนยันอีกครั้ง — ล้างยอด ${roomLabel} ตอนนี้เลย?`)) return;
     setLoadingAction('clear-balance');
     try {
       const res = await fetch('/api/dashboard/clear-balance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirm: 'CLEAR' }),
+        body: JSON.stringify({ confirm: 'CLEAR', ...(targetChatId ? { chatId: targetChatId } : {}) }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -426,7 +428,7 @@ export default function App() {
       }
       setSummary(data.summary);
       setTransactions(data.transactions);
-      showToast(`🧹 ล้างยอดแล้ว ${data.count ?? 0} บิล (ประวัติยังอยู่)`);
+      showToast(`🧹 ล้างยอด ${roomLabel} แล้ว ${data.count ?? 0} บิล (ประวัติยังอยู่)`);
     } catch (e) {
       showToast(`❌ เชื่อมต่อ API ไม่สำเร็จ: ${String(e)}`);
     } finally {
