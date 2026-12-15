@@ -1580,6 +1580,16 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
     return jsonRes(201, { ok: true, tx: newTx, summary: computeSummary(state), transactions: state.transactions });
   }
 
+  if (method === 'POST' && pathname === '/api/pin/sync-telegram') {
+    return jsonRes(200, {
+      ok: true,
+      updated: false,
+      pinnedBank: state.pinnedBank,
+      limitThb: state.limitThb,
+      message: `โหมดออฟไลน์: แสดงบัญชีล่าสุด ${state.pinnedBank.code} · ${state.pinnedBank.account}`,
+    });
+  }
+
   const txMatch = pathname.match(/^\/api\/transactions\/([^/]+)\/([a-z-]+)$/);
   if (method === 'POST' && txMatch) {
     const txId = decodeURIComponent(txMatch[1]);
@@ -1594,6 +1604,7 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       override: ['MISMATCH', 'REVIEW', 'OCR'],
       recheck: ['MISMATCH', 'REVIEW', 'OCR'],
       reject: ['READY', 'PENDING', 'REVIEW', 'OCR', 'MISMATCH', 'DUPLICATE'],
+      cancel: ['READY', 'PENDING', 'SETTLED', 'SHORT', 'REVIEW', 'OCR', 'MISMATCH'],
       reverse: ['SETTLED', 'SHORT'],
       settle: ['READY', 'PENDING', 'SHORT'],
       'recover-short': ['SHORT'],
@@ -1644,6 +1655,12 @@ async function handleLocalApi(pathname: string, searchParams: URLSearchParams, i
       else if (diff <= 0.005) tx.status = 'SETTLED';
       else tx.status = tx.status === 'PENDING' ? 'PENDING' : 'SHORT';
       tx.notes = `แก้ยอด (${tx.status}) · โดย DESK${body.reason ? ` · ${body.reason}` : ''}`;
+    } else if (action === 'cancel') {
+      const hadPayout = tx.status === 'SETTLED' || tx.status === 'SHORT' || Number(tx.usdtSent || 0) > 0;
+      tx.status = hadPayout ? 'REVERSED' : 'REJECTED';
+      tx.usdtSent = 0;
+      tx.settlements = [];
+      tx.notes = `🚫 ยกเลิกบิล (${body.reason || 'ยกเลิกจาก Desk'})`;
     } else if (action === 'reopen') {
       if (tx.status === 'REVERSED') {
         tx.usdtSent = 0;

@@ -409,6 +409,31 @@ export default function App() {
     }
   }, [selectedTx?.id, selectedTx?.usdtSent, selectedTx?.usdtExpected, selectedTx?.rate, activeRooms]);
 
+  async function handleSyncPinFromTelegram(overrideChatId?: string) {
+    const targetChatId = overrideChatId ?? selectedTx?.chatId ?? undefined;
+    setLoadingAction('pin-sync-telegram');
+    try {
+      const res = await fetch('/api/pin/sync-telegram', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(targetChatId ? { chatId: targetChatId } : {}),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(`❌ ${data.message || 'อัปเดตบัญชีจากกลุ่ม Telegram ไม่สำเร็จ'}`);
+      } else {
+        if (data.pinnedBank) {
+          setSummary((prev) => (prev ? { ...prev, pinnedBank: data.pinnedBank } : prev));
+        }
+        showToast(data.message || '🔄 อัปเดตบัญชีจากกลุ่ม Telegram แล้ว');
+      }
+    } catch {
+      showToast('❌ เชื่อมต่อ API ไม่สำเร็จ');
+    } finally {
+      setLoadingAction(null);
+    }
+  }
+
   async function handleClearBalance(overrideChatId?: string, overrideLabel?: string) {
     const targetChatId = overrideChatId ?? selectedTx?.chatId ?? undefined;
     const roomLabel =
@@ -1750,6 +1775,14 @@ export default function App() {
                   </div>
 
                   <div style={{ display: 'flex', gap: '7px', flexWrap: 'wrap' }}>
+                    <CeButton
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleSyncPinFromTelegram()}
+                      loading={loadingAction === 'pin-sync-telegram'}
+                    >
+                      🔄 อัปเดต บช จากกลุ่ม
+                    </CeButton>
                     {summary?.pinnedBank.account && (
                       <CeButton
                         variant="outline"
@@ -2521,7 +2554,7 @@ export default function App() {
                           gap: '10px',
                         }}
                       >
-                        <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--g, #d4af37)' }}>✏️ แก้ยอด (กรณีอุบัติเหตุ)</div>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--g, #d4af37)' }}>✏️ แก้ไขบิล / ยกเลิกบิล</div>
                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                           <input
                             type="number"
@@ -2538,7 +2571,7 @@ export default function App() {
                             style={{ flex: 1, minWidth: '120px', padding: '8px', borderRadius: '8px', border: '1px solid var(--br)', background: 'transparent', color: 'inherit' }}
                           />
                         </div>
-                        <div style={{ display: 'flex', gap: '8px' }}>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                           <CeButton
                             variant="ghost"
                             size="sm"
@@ -2552,7 +2585,18 @@ export default function App() {
                             }}
                             loading={loadingAction === `${selectedTx.id}:edit`}
                           >
-                            บันทึกยอดใหม่
+                            ✏️ บันทึกแก้ไขบิล
+                          </CeButton>
+                          <CeButton
+                            variant="danger"
+                            size="sm"
+                            onClick={async () => {
+                              if (!window.confirm(`ยืนยันยกเลิกบิล ${selectedTx.id} (${selectedTx.thb.toLocaleString()} THB)?`)) return;
+                              await handleTxAction(selectedTx.id, 'cancel', { reason: 'ยกเลิกบิลจาก Desk' });
+                            }}
+                            loading={loadingAction === `${selectedTx.id}:cancel`}
+                          >
+                            🚫 ยกเลิกบิล
                           </CeButton>
                           <CeButton
                             variant="ghost"

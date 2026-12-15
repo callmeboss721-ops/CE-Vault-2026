@@ -1220,23 +1220,24 @@ function isDuplicateTelegramUpdate(updateId) {
   return false;
 }
 
-async function restoreRoomPinFromTelegram(chatId) {
+async function restoreRoomPinFromTelegram(chatId, { force = false } = {}) {
   const token = String(CFG.integrations?.telegram?.token || '').trim();
   const key = String(chatId || '').trim();
-  if (!token || !key || key === '1' || telegramPinSyncDone.has(key)) return false;
+  if (!token || !key || key === '1') return false;
+  if (!force && telegramPinSyncDone.has(key)) return false;
   telegramPinSyncDone.add(key);
 
   const room = getRoom(state, key);
-  if (room?.hasExplicitPin) return false;
+  if (!force && room?.hasExplicitPin) return false;
 
   try {
     const r = await fetch(`https://api.telegram.org/bot${token}/getChat?chat_id=${encodeURIComponent(key)}`, {
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(4000),
     });
     const j = await r.json().catch(() => null);
     if (!r.ok || !j?.ok || !j?.result) return false;
 
-    if (j.result.title && !room.title) {
+    if (j.result.title && (!room.title || force)) {
       room.title = j.result.title;
     }
     const pinnedMsg = j.result.pinned_message;
@@ -1245,19 +1246,22 @@ async function restoreRoomPinFromTelegram(chatId) {
       room.pinnedCardMessageId = pinnedMsg.message_id;
     }
     const rawCaption = String(pinnedMsg.caption || pinnedMsg.text || '').trim();
-    const parsed = parsePinnedCardForRestore(rawCaption, room.limitThb || state.limitThb || 500000);
+    const fallbackLimit = room.limitThb || state.limitThb || 500000;
+    const parsed =
+      parsePinnedCardForRestore(rawCaption, fallbackLimit) ||
+      parseSmartPinText(rawCaption, fallbackLimit);
     if (!parsed || !parsed.account) return false;
 
     const restoredPin = {
       code: parsed.code,
-      name: parsed.name,
+      name: parsed.name || parsed.thaiBank || parsed.code,
       account: parsed.account,
-      holder: parsed.holder,
-      updatedAt: 'กู้คืนอัตโนมัติ',
+      holder: parsed.holder || '',
+      updatedAt: force ? `ซิงก์จากกลุ่ม ${nowHHMM()} น.` : 'กู้คืนอัตโนมัติ',
     };
     room.pinnedBank = restoredPin;
     room.hasExplicitPin = true;
-    room.limitThb = parsed.limitThb;
+    room.limitThb = parsed.limitThb || fallbackLimit;
     if (parsed.rate && Number.isFinite(parsed.rate) && parsed.rate > 0 && room.rateMode === 'inherit') {
       room.rate = parsed.rate;
       room.rateMode = 'manual';
@@ -1266,7 +1270,7 @@ async function restoreRoomPinFromTelegram(chatId) {
     const isMainOps = key === String(CFG.integrations.telegram.chatId || '').trim();
     if (isMainOps || !state.pinnedBank?.account) {
       state.pinnedBank = { ...restoredPin };
-      state.limitThb = parsed.limitThb;
+      state.limitThb = room.limitThb;
       if (isMainOps && parsed.rate && state.rateMode !== 'manual') {
         state.rate = parsed.rate;
         state.rateMode = 'manual';
@@ -1275,12 +1279,19 @@ async function restoreRoomPinFromTelegram(chatId) {
     const idx = state.banks.findIndex(
       (b) => String(b.code).toUpperCase() === parsed.code.toUpperCase() && b.account === parsed.account
     );
-    if (idx < 0) {
+    if (idx >= 0) {
+      state.banks[idx] = {
+        code: parsed.code,
+        name: restoredPin.name,
+        account: parsed.account,
+        holder: restoredPin.holder,
+      };
+    } else {
       state.banks.unshift({
         code: parsed.code,
-        name: parsed.name,
+        name: restoredPin.name,
         account: parsed.account,
-        holder: parsed.holder,
+        holder: restoredPin.holder,
       });
     }
     saveState(state);
@@ -3425,6 +3436,40 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // Real-time PIN sync from Telegram group pinned_message: POST /api/pin/sync-telegram
+    if (req.method === 'POST' && pathname === '/api/pin/sync-telegram') {
+      const body = await parseJsonBody(req);
+      const targetChatId = String(body.chatId || CFG.integrations?.telegram?.chatId || '').trim();
+      if (!CFG.integrations?.telegram?.token || !targetChatId) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'telegram_not_configured',
+          message: 'ยังไม่ได้ตั้งค่า Telegram Bot Token หรือ Chat ID',
+        });
+      }
+      const updated = await restoreRoomPinFromTelegram(targetChatId, { force: true });
+      const syncRoom = getRoom(state, targetChatId);
+      const activePin = syncRoom?.pinnedBank?.account ? syncRoom.pinnedBank : state.pinnedBank;
+      if (!updated) {
+        return sendJson(res, 200, {
+          ok: true,
+          updated: false,
+          chatId: targetChatId,
+          pinnedBank: activePin,
+          limitThb: syncRoom?.limitThb || state.limitThb,
+          message: 'ไม่พบข้อความบัญชีที่ปักหมุดใหม่ในกลุ่ม Telegram (คงบัญชีเดิมไว้)',
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        updated: true,
+        chatId: targetChatId,
+        pinnedBank: activePin,
+        limitThb: syncRoom?.limitThb || state.limitThb,
+        message: `อัปเดตบัญชีจากกลุ่ม Telegram แล้ว: ${activePin.code} · ${activePin.account}`,
+      });
+    }
+
     // Transaction actions: /api/transactions/:id/:action
     const txMatch = pathname.match(/^\/api\/transactions\/([^/]+)\/([a-z-]+)$/);
     if (req.method === 'POST' && txMatch) {
@@ -3443,6 +3488,7 @@ const server = http.createServer(async (req, res) => {
         override: ['MISMATCH', 'REVIEW', 'OCR'],
         recheck: ['MISMATCH', 'REVIEW', 'OCR'],
         reject: ['READY', 'PENDING', 'REVIEW', 'OCR', 'MISMATCH', 'DUPLICATE'],
+        cancel: ['READY', 'PENDING', 'SETTLED', 'SHORT', 'REVIEW', 'OCR', 'MISMATCH'],
         reverse: ['SETTLED', 'SHORT'],
         settle: ['READY', 'PENDING', 'SHORT'],
         'recover-short': ['SHORT'],
@@ -3492,6 +3538,13 @@ const server = http.createServer(async (req, res) => {
       if (action === 'edit') {
         const r = applyTxAmountEdit(tx, { thb: body.thb, usdtSent: body.usdtSent, actor: body.operator || 'DESK', reason: body.reason });
         if (!r.ok) return sendJson(res, 400, { ok: false, error: r.error, message: r.message });
+      } else if (action === 'cancel') {
+        const hadPayout = tx.status === 'SETTLED' || tx.status === 'SHORT' || Number(tx.usdtSent || 0) > 0;
+        tx.status = hadPayout ? 'REVERSED' : 'REJECTED';
+        tx.usdtSent = 0;
+        tx.settlements = [];
+        tx.cancelledAt = new Date().toISOString();
+        tx.notes = `🚫 ยกเลิกบิล (${body.reason || 'ยกเลิกโดยแอดมิน'})`;
       } else if (action === 'reopen') {
         if (tx.status === 'REVERSED') {
           tx.usdtSent = 0;
@@ -3979,6 +4032,7 @@ const server = http.createServer(async (req, res) => {
         // Customer-allowed read-only buttons; all mutating buttons require Admin Guard
         const isCustomerSafeCb =
           data === 'pin:show' ||
+          data === 'pin:sync' ||
           data === 'rate:refresh' ||
           data === 'summary:show' ||
           data === 'status:refresh' ||
@@ -4002,6 +4056,96 @@ const server = http.createServer(async (req, res) => {
             );
             return sendJson(res, 200, { ok: true, handled: 'cb-admin-denied', data });
           }
+        }
+
+        // 0-pin-sync. อัปเดตบัญชีรับเงิน (PIN) จากข้อความที่ปักหมุดในกลุ่ม Telegram แบบเรียลไทม์
+        if (data === 'pin:sync') {
+          const synced = await restoreRoomPinFromTelegram(cbChatId, { force: true });
+          const activePin = room.pinnedBank?.account ? room.pinnedBank : state.pinnedBank;
+          if (!synced || !activePin?.account) {
+            await answerCallbackQuery(CFG, cb.id, '⚠️ ไม่พบข้อความบัญชีที่ปักหมุดในกลุ่มนี้', true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-pin-sync-empty' });
+          }
+          await answerCallbackQuery(CFG, cb.id, `🔄 อัปเดต บช แล้ว: ${activePin.code} · ${activePin.account}`);
+          const pinMeta = findBankMeta(activePin.code);
+          const pinPayload = formatPinCard({
+            code: activePin.code,
+            thaiBank: pinMeta?.thai,
+            account: activePin.account,
+            holder: activePin.holder,
+            limitThb: room.limitThb || state.limitThb,
+            rate: getEffectiveRoomRate(state, cbChatId),
+            notice: CFG.customBotNotice || undefined,
+          });
+          const sent = await sendTelegramPayload(CFG, pinPayload, {
+            event: 'cb-pin-sync',
+            overrideChatId: cbChatId,
+            replyMarkup: rateAndSummaryKeyboard(),
+          });
+          return sendJson(res, 200, { ok: true, handled: 'cb-pin-sync-ok', pinnedBank: activePin, sent });
+        }
+
+        // 0-tx-cancel. ยกเลิกบิล 2-step: tx:cancel:<id> | tx:cancel_ok:<id> | tx:cancel_no:<id> (แอดมินเท่านั้น)
+        const txCancelMatch = data.match(/^tx:(cancel|cancel_ok|cancel_no):(.+)$/);
+        if (txCancelMatch) {
+          const [, cAct, targetTxId] = txCancelMatch;
+          const targetTx = state.transactions.find((t) => t.id === targetTxId);
+          if (!targetTx) {
+            await answerCallbackQuery(CFG, cb.id, `⚠️ ไม่พบบิล ${targetTxId}`, true);
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-cancel-missing' });
+          }
+          if (cAct === 'cancel_no') {
+            await answerCallbackQuery(CFG, cb.id, '✕ ไม่ยกเลิกบิล');
+            await updateCardInPlace(cbChatId, cbMsgId, `◈ <b>CE VAULT · คงบิลเดิมไว้</b>\n<blockquote>บิล <code>${escapeHtml(targetTx.id)}</code> ยังคงสถานะ <b>${escapeHtml(targetTx.status)}</b></blockquote>`, { inline_keyboard: [] });
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-cancel-no' });
+          }
+          if (cAct === 'cancel') {
+            if (targetTx.status === 'REJECTED' || targetTx.status === 'REVERSED') {
+              await answerCallbackQuery(CFG, cb.id, `บิลนี้ถูกยกเลิกไปแล้ว (${targetTx.status})`, true);
+              return sendJson(res, 200, { ok: true, handled: 'cb-tx-cancel-already' });
+            }
+            await answerCallbackQuery(CFG, cb.id, '⚠️ กดยืนยันอีกครั้งเพื่อยกเลิกบิล');
+            const confirmText = [
+              `◈ <b>CE VAULT · ยืนยันยกเลิกบิล</b>`,
+              `<blockquote>🧾 บิล: <code>${escapeHtml(targetTx.id)}</code>`,
+              `💵 ยอด: <b>${fmtNum(targetTx.thb, 0)} THB</b> (${fmtNum(targetTx.usdtExpected)} USDT)`,
+              `📌 สถานะเดิม: <b>${escapeHtml(targetTx.status)}</b></blockquote>`,
+              `<i>กดยืนยันเพื่อหักบิลนี้ออกจากยอดรวมห้องทันที</i>`,
+            ].join('\n');
+            const sent = await sendTelegramPayload(CFG, { text: confirmText, parse_mode: 'HTML' }, {
+              event: 'tx-cancel-confirm',
+              overrideChatId: cbChatId,
+              replyMarkup: {
+                inline_keyboard: [[
+                  { text: '✅ ยืนยันยกเลิกบิล', callback_data: safeCallback('tx:cancel_ok', targetTx.id) },
+                  { text: '✕ ไม่ยกเลิก', callback_data: safeCallback('tx:cancel_no', targetTx.id) },
+                ]],
+              },
+            });
+            return sendJson(res, 200, { ok: true, handled: 'cb-tx-cancel-ask', sent });
+          }
+          // tx:cancel_ok
+          const hadPayout = targetTx.status === 'SETTLED' || targetTx.status === 'SHORT' || Number(targetTx.usdtSent || 0) > 0;
+          targetTx.status = hadPayout ? 'REVERSED' : 'REJECTED';
+          targetTx.usdtSent = 0;
+          targetTx.settlements = [];
+          targetTx.cancelledAt = new Date().toISOString();
+          targetTx.notes = `🚫 ยกเลิกบิลโดย ${cbActor}`;
+          saveState(state);
+          const tNow = getRoomDailyTotals(cbChatId);
+          await answerCallbackQuery(CFG, cb.id, `🚫 ยกเลิกบิล ${targetTx.id} แล้ว`);
+          await updateCardInPlace(
+            cbChatId,
+            cbMsgId,
+            [
+              `◈ <b>CE VAULT · ยกเลิกบิลเรียบร้อย</b>`,
+              `<blockquote>🚫 บิล <code>${escapeHtml(targetTx.id)}</code> (${fmtNum(targetTx.thb, 0)} THB) → <b>${escapeHtml(targetTx.status)}</b>`,
+              `👤 โดย <b>${escapeHtml(cbActor)}</b>`,
+              `📊 ยอดห้องล่าสุด: รับ ${fmtNum(tNow.todayInThb, 0)} THB · ส่ง ${fmtNum(tNow.todaySentUsdt)} USDT · ค้าง ${fmtNum(tNow.todayNetPendingUsdt)} USDT</blockquote>`,
+            ].join('\n'),
+            { inline_keyboard: [] }
+          );
+          return sendJson(res, 200, { ok: true, handled: 'cb-tx-cancel-ok', txId: targetTx.id, status: targetTx.status });
         }
 
         // 0-clr. ล้างยอดห้อง 2-step: clr:ask | clr:ok | clr:cancel (แอดมินเท่านั้น)

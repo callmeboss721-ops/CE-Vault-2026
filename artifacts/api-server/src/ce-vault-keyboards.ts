@@ -208,7 +208,7 @@ function baseKeyboardForStatus(
   }
 }
 
-/** keyboardForStatus + แถวแอดมิน: แก้ยอด / ล้างยอด (ตรวจสิทธิ์แอดมินฝั่ง callback) */
+/** keyboardForStatus + แถวแอดมิน: แก้ไขบิล / ยกเลิกบิล / อัปเดต บช / ล้างยอด (ตรวจสิทธิ์แอดมินฝั่ง callback) */
 export function keyboardForStatus(
   status: string,
   txId: string,
@@ -220,7 +220,11 @@ export function keyboardForStatus(
     inline_keyboard: [
       ...kb.inline_keyboard,
       [
-        { text: "✏️ แก้ยอด", callback_data: safeCallback("tx:edit_amt", txId) },
+        { text: "✏️ แก้ไขบิล", callback_data: safeCallback("tx:edit_amt", txId) },
+        { text: "🚫 ยกเลิกบิล", callback_data: safeCallback("tx:cancel", txId) },
+      ],
+      [
+        { text: "🔄 อัปเดต บช", callback_data: "pin:sync" },
         { text: "🧹 ล้างยอด", callback_data: "clr:ask" },
       ],
     ],
